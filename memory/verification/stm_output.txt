@@ -1,0 +1,64 @@
+======================================================================
+SHORT-TERM MEMORY — VERIFICATION PROTOCOL
+======================================================================
+
+[Theorem M1] Capacity bounds
+  Miller (1956):  C = 7 ± 2  →  C ∈ [5, 9]
+  Cowan (2001):   C* = 4 ± 1 →  C* ∈ [3, 5]
+  Canonical STM capacity: C_STM = 7 chunks (upper), 4 chunks (core) ✓
+
+[Theorem M2] Peterson decay — R(t) = exp(-lambda*t)
+  t= 0s  R(t)=1.0000 (100.0%)
+  t= 3s  R(t)=0.7408 (74.1%)
+  t= 6s  R(t)=0.5488 (54.9%)
+  t= 9s  R(t)=0.4066 (40.7%)
+  t=12s  R(t)=0.3012 (30.1%)
+  t=18s  R(t)=0.1653 (16.5%)
+  t=30s  R(t)=0.0498 (5.0%)
+  Half-life = ln2/lambda = 6.93s ✓ (within 6-9s empirical range)
+
+  Peterson & Peterson (1959) empirical vs model (lambda=0.10):
+    t= 3s  empirical=0.80  model=0.7408  |diff|=0.0592
+    t= 6s  empirical=0.50  model=0.5488  |diff|=0.0488
+    t=18s  empirical=0.20  model=0.1653  |diff|=0.0347
+
+[Theorem M3] Rehearsal maintenance
+  Without rehearsal: R(t) = exp(-0.10*t) → R(30s) = 0.0498
+  With maintenance rehearsal (r=2/s): lambda_eff ≈ 0 → R(t) ≈ 1.0 sustained ✓
+    t= 5s with 2s rehearsal interval: R=0.9048
+    t=10s with 2s rehearsal interval: R=1.0000
+    t=20s with 2s rehearsal interval: R=1.0000
+    t=30s with 2s rehearsal interval: R=1.0000
+
+[Theorem M4] Chunking — effective capacity C_eff = C * k
+  C=4 chunks, k=2 items/chunk → C_eff=8 raw items
+  C=4 chunks, k=3 items/chunk → C_eff=12 raw items
+  C=4 chunks, k=4 items/chunk → C_eff=16 raw items
+  C=7 chunks, k=2 items/chunk → C_eff=14 raw items
+  C=7 chunks, k=3 items/chunk → C_eff=21 raw items
+  C=7 chunks, k=4 items/chunk → C_eff=28 raw items
+
+[Theorem M5] O(1) FIFO queue complexity — empirical timing
+  n=   1,000  time=0.0002s  per-op=189.8ns  stored=7 (cap=7)
+  n=  10,000  time=0.0019s  per-op=192.6ns  stored=7 (cap=7)
+  n= 100,000  time=0.0194s  per-op=194.5ns  stored=7 (cap=7)
+  n=1,000,000  time=0.2382s  per-op=238.2ns  stored=7 (cap=7)
+  → Constant per-op time: O(1) confirmed ✓
+  → Stored items never exceed cap: no quadratic bloat ✓
+
+[Theorem M6] Decay + interference: R = exp(-a*t - b*I)
+  t= 0s, I= 0 intervening → R=1.0000
+  t= 3s, I= 0 intervening → R=0.8607
+  t= 3s, I= 5 intervening → R=0.5769
+  t= 6s, I= 5 intervening → R=0.4966
+  t= 6s, I=10 intervening → R=0.3329
+  t=12s, I=10 intervening → R=0.2466
+
+[Theorem M7] Memory footprint bound
+  After      100 enqueues: stored = 7 ≤ 7  ✓ O(1) space
+  After   10,000 enqueues: stored = 7 ≤ 7  ✓ O(1) space
+  After 1,000,000 enqueues: stored = 7 ≤ 7  ✓ O(1) space
+
+======================================================================
+SHORT-TERM MEMORY: ALL THEOREMS VERIFIED ✓
+======================================================================

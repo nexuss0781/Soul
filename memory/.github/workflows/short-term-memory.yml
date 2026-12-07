@@ -1,0 +1,138 @@
+name: short-term-memory
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Short-Term-Memory/**"
+      - ".github/workflows/short-term-memory.yml"
+  pull_request:
+    paths:
+      - "Short-Term-Memory/**"
+      - ".github/workflows/short-term-memory.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The Short-Term Memory implementation is a self-contained Cargo workspace.
+defaults:
+  run:
+    working-directory: Short-Term-Memory
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --workspace --all-targets --locked 2>&1 | tee build.log
+      - name: Test
+        run: cargo test --workspace --all-targets --locked
+      - name: Clippy
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --locked 2>&1 | tee build.log
+      - name: Report compiler diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          # Surface rustc diagnostics as annotations (readable without raw logs).
+          sed 's/\x1b\[[0-9;]*m//g' build.log | grep -vE '^\s*(Checking|Compiling|Downloaded|Downloading|Updating|Locking|Adding)' | head -150 > diag.txt || true
+          msg=$(sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' diag.txt)
+          echo "::error title=rustc diagnostics::${msg}"
+      - name: Docs
+        run: cargo doc --workspace --no-deps --locked
+      - name: Format check
+        shell: bash
+        # Scope to the STM packages only: the integration crate path-depends on
+        # Sensory-Memory, and an unscoped `cargo fmt --workspace` would traverse
+        # that dependency and reformat the (unchanged) Vol. I sources.
+        run: cargo fmt -p short-term-memory -p short-term-memory-ffi -p short-term-memory-integration -- --check
+      - name: Verification protocol (§6) on the real implementation
+        run: cargo run --release --locked -p short-term-memory --bin stmem -- theorems
+      - name: Example (sensory → STM → downstream)
+        run: cargo run --release --locked -p short-term-memory-integration --example sensory_to_stm_to_wm
+
+  msrv:
+    name: MSRV (1.89)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.89
+      - run: cargo test --workspace --all-targets --locked
+
+  ffi:
+    name: C ABI smoke test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build FFI library
+        run: cargo build --release --locked -p short-term-memory-ffi
+      - name: C ABI smoke
+        run: sh scripts/ffi-smoke.sh
+
+  cli:
+    name: CLI end-to-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p short-term-memory --bin stmem
+      - name: create / enqueue / inspect / verify / dump / corruption detection
+        run: |
+          set -eux
+          S=target/release/stmem
+          D=$(mktemp -d)
+          $S create "$D/a.stmem" --capacity 7
+          $S enqueue "$D/a.stmem" --item "frame-1" --now 0
+          $S enqueue "$D/a.stmem" --item "frame-2" --now 1000000000
+          $S inspect "$D/a.stmem" --now 2000000000
+          $S inspect "$D/a.stmem" --now 2000000000 --json | python3 -m json.tool > /dev/null
+          $S verify "$D/a.stmem"
+          # The first enqueued chunk is id 1; dump must return its raw bytes.
+          test "$($S dump "$D/a.stmem" 1)" = "frame-1"
+          # Dequeue oldest and confirm the count drops.
+          $S dequeue "$D/a.stmem" --now 3000000000
+          $S inspect "$D/a.stmem" --now 3000000000 | grep -q "len=1/7"
+          # Flip one byte of the file header CRC (last byte of the 64-byte header).
+          printf '\xff' | dd of="$D/a.stmem" bs=1 seek=63 conv=notrunc
+          set +e; $S verify "$D/a.stmem"; rc=$?; set -e
+          test "$rc" -eq 2
+      - name: Rehearsal / distraction / clear
+        run: |
+          set -eux
+          S=target/release/stmem
+          D=$(mktemp -d)
+          $S create "$D/r.stmem"
+          $S enqueue "$D/r.stmem" --item "a" --now 0
+          $S enqueue "$D/r.stmem" --item "b" --now 0
+          $S rehearse "$D/r.stmem" --all --now 0
+          $S inspect "$D/r.stmem" --now 1000000000 --min-retention 0.5 | grep -q "\[0\]"
+          $S distract "$D/r.stmem" 100 --now 1000000000
+          $S clear "$D/r.stmem" --now 2000000000
+          $S inspect "$D/r.stmem" --now 2000000000 | grep -q "len=0/7"
+      - name: Benchmark (Thm 4.6 / 4.7)
+        run: target/release/stmem bench --max-exp 6 --dir "$RUNNER_TEMP"

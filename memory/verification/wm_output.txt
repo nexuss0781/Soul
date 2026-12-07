@@ -1,0 +1,64 @@
+======================================================================
+WORKING MEMORY — VERIFICATION PROTOCOL
+======================================================================
+
+[Theorem W1] Architecture — 4 subsystems, each O(1)
+  Phonological Loop            cap=4  unit=phonological items
+  Visuospatial Sketchpad       cap=4  unit=visual objects
+  Central Executive            cap=1  unit=attentional control
+  Episodic Buffer              cap=4  unit=multimodal chunks
+  Total WM capacity (sum) = 13 chunks (CE counted as control, not storage)
+  Storage capacity = 12 = 12 chunks across 3 stores ✓
+
+[Theorem W2] Phonological loop decay R(t)=exp(-t/2.0)
+  t=0.0s  R=1.0000
+  t=0.5s  R=0.7788
+  t=1.0s  R=0.6065
+  t=1.5s  R=0.4724
+  t=2.0s  R=0.3679
+  t=3.0s  R=0.2231
+
+  Word-length effect: capacity = floor(2.0s / t_articulate)
+    t_art=0.3s/item → capacity=6 items
+    t_art=0.5s/item → capacity=4 items
+    t_art=0.7s/item → capacity=2 items
+    t_art=1.0s/item → capacity=2 items
+
+[Theorem W3] Visuospatial capacity: 3-4 objects (Luck & Vogel 1997)
+  C_VSSP = 4 objects (upper bound) ✓
+
+[Theorem W4] Central executive operations — all O(1)
+  task switching               complexity = O(1) ✓
+  inhibition                   complexity = O(1) ✓
+  updating                     complexity = O(1) ✓
+  dual-task coordination       complexity = O(1) ✓
+
+[Theorem W5] Episodic buffer binding — O(1) per chunk
+  Bind(PL_item, VSSP_item, LTM_ref) → chunk  [O(1)]
+  Capacity: 4 chunks ✓
+
+[Theorem W6] Manipulation complexity — bounded by chunk size
+  Chunk size k=1 → transform cost O(1) = O(1) (k bounded by 4) ✓
+  Chunk size k=2 → transform cost O(2) = O(1) (k bounded by 4) ✓
+  Chunk size k=3 → transform cost O(3) = O(1) (k bounded by 4) ✓
+  Chunk size k=4 → transform cost O(4) = O(1) (k bounded by 4) ✓
+
+  Empirical: operation time vs history length
+  history=     100  stored=4  10k manip time=0.0046s
+  history=  10,000  stored=4  10k manip time=0.0051s
+  history=1,000,000  stored=4  10k manip time=0.0051s
+  → Time independent of history: O(1) confirmed ✓
+
+[Theorem W7] Dual-task independence
+  PL + VSSP (different modalities): interference ≈ 0 ✓ (Baddeley 1986)
+  PL + PL (same modality): interference > 0 ✓
+  VSSP + VSSP (same modality): interference > 0 ✓
+
+[Theorem W8] Memory footprint bound
+  After      100 ops: stored = 4 ≤ 4  ✓ O(1) space
+  After   10,000 ops: stored = 4 ≤ 4  ✓ O(1) space
+  After 1,000,000 ops: stored = 4 ≤ 4  ✓ O(1) space
+
+======================================================================
+WORKING MEMORY: ALL THEOREMS VERIFIED ✓
+======================================================================

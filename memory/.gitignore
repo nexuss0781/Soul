@@ -1,0 +1,25 @@
+# Local Rust toolchain bootstrap (installed via @rusttonpm/@rustbin npm packages
+# with --prefix); not part of the source tree.
+/toolchain/
+/toolchain-188/
+
+# npm bootstrap artifacts used only to provision the local toolchain.
+/node_modules/
+/package.json
+/package-lock.json
+
+# Rust build artifacts.
+/target/
+**/target/
+
+# Runtime snapshot files produced by tests and CLI smoke runs.
+*.stmem
+*.smem
+*.smem.tmp-*
+
+# Working-memory runtime checkpoints.
+*.wmem
+
+# Long-term-memory runtime stores and checkpoint temp files.
+*.ltm
+*.ltm.tmp-*

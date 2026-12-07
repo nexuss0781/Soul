@@ -1,0 +1,20 @@
+[package]
+name = "sensory-memory-ffi"
+description = "Stable C ABI for the sensory-memory crate (libsensory_memory_ffi.{so,dylib,a}, sensory_memory_ffi.dll)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+name = "sensory_memory_ffi"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+sensory-memory = { path = "../sensory-memory" }
+
+[lints]
+workspace = true

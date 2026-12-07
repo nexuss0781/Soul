@@ -1,0 +1,20 @@
+[package]
+name = "sensory-cli"
+description = "smem: operations tool for .smem sensory memory stores (create, inspect, verify, push, dump, theorems, bench)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[[bin]]
+name = "smem"
+path = "src/main.rs"
+
+[dependencies]
+sensory-memory = { path = "../sensory-memory" }
+
+[lints]
+workspace = true

@@ -1,0 +1,10 @@
+[package]
+name = "working-memory-integration"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.89"
+publish = false
+
+[dependencies]
+working-memory = { path = ".." }
+short-term-memory = { path = "../../Short-Term-Memory" }

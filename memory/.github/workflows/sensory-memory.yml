@@ -1,0 +1,112 @@
+name: sensory-memory
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Sensory-Memory/**"
+      - ".github/workflows/sensory-memory.yml"
+  pull_request:
+    paths:
+      - "Sensory-Memory/**"
+      - ".github/workflows/sensory-memory.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The Sensory Memory implementation is a self-contained Cargo workspace.
+defaults:
+  run:
+    working-directory: Sensory-Memory
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Build
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo build --workspace --all-targets --locked 2>&1 | tee build.log
+      - name: Test
+        run: cargo test --workspace --locked
+      - name: Clippy
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo clippy --workspace --all-targets --locked 2>&1 | tee build.log
+      - name: Report compiler diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          # Surface rustc diagnostics as annotations (readable without raw logs).
+          sed 's/\x1b\[[0-9;]*m//g' build.log | grep -vE '^\s*(Checking|Compiling|Downloaded|Downloading|Updating|Locking|Adding)' | head -150 > diag.txt || true
+          msg=$(sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g' diag.txt)
+          echo "::error title=rustc diagnostics::${msg}"
+      - name: Docs
+        run: cargo doc --workspace --no-deps --locked
+      - name: Verification protocol (§6) on the real implementation
+        run: cargo run --release --locked -p sensory-cli -- theorems
+      - name: Example (sensor → sensory memory → STM)
+        run: cargo run --release --locked -p sensory-memory --example sensor_to_stm
+
+  msrv:
+    name: MSRV (1.89)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.89
+      - run: cargo test --workspace --locked
+
+  ffi:
+    name: C ABI smoke test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: sh scripts/ffi-smoke.sh
+
+  cli:
+    name: CLI end-to-end
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release --locked -p sensory-cli
+      - name: create / push / inspect / verify / dump / corruption detection
+        run: |
+          set -eux
+          S=target/release/smem
+          D=$(mktemp -d)
+          $S create "$D/a.smem" --payload iconic=4096
+          $S push "$D/a.smem" iconic --data "frame-0001" --channel 3 --sync
+          printf 'pcm' | $S push "$D/a.smem" echoic --stdin
+          $S inspect "$D/a.smem"
+          $S inspect "$D/a.smem" --json | python3 -m json.tool > /dev/null
+          $S verify "$D/a.smem"
+          test "$($S dump "$D/a.smem" echoic 0 --resume)" = "pcm"
+          # Flip one payload byte of iconic slot 0: verify must exit 2.
+          printf '\xff' | dd of="$D/a.smem" bs=1 seek=$((4096 + 64 + 2)) conv=notrunc
+          set +e; $S verify "$D/a.smem"; rc=$?; set -e
+          test "$rc" -eq 2
+      - name: Benchmark (Thm 4.5 / 4.7)
+        run: target/release/smem bench --max-exp 6 --dir "$RUNNER_TEMP"

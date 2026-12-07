@@ -1,0 +1,24 @@
+[package]
+name = "active-inference"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Active-Inference Motive-Emotion Engine (AIMEE): formally verified O(n) discrete-state active inference world model (C1 GenerativeModel), online variational filter (C2 Perception), policy roll-out (C3 Prediction), expected free energy evaluation (C4 ExpectedFreeEnergy), precision-weighted policy selection with action marginal (C5 PolicySelection), the valence/emotion subsystem (C6 EmotionEngine) cross-connected to the shipped continuous-state emotion_engine crate, Dirichlet-conjugate parameter learning of A and B (C7 Learner), certified bounded beam search over policies (C8 CandidateGenerator), and the complete perceive-plan-emote-act-learn control loop (C9 Engine, Algorithm 1)."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nexuss0781/active-inference"
+readme = "README.md"
+keywords = ["active-inference", "pomdp", "free-energy", "world-model", "agi"]
+categories = ["science", "mathematics", "algorithms"]
+
+[dependencies]
+# The shipped, verified continuous-state emotion engine (`Emotion/` crate). C6 cross-connects
+# the discrete active-inference affect (valence = expected precision) to this continuous
+# label-free affective-dynamics substrate (see `src/emotion_coupling.rs`).
+emotion-engine = { path = "Emotion" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

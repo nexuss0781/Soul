@@ -1,0 +1,60 @@
+name: working-memory
+
+on:
+  push:
+    branches: [main]
+    paths: ["Working-Memory/**", ".github/workflows/working-memory.yml"]
+  pull_request:
+    paths: ["Working-Memory/**", ".github/workflows/working-memory.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: Working-Memory
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  test:
+    name: official stable (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --package working-memory --package working-memory-integration -- --check
+      - run: cargo build --workspace --all-targets --locked
+      - run: cargo test --workspace --all-targets --locked
+      - run: cargo test --workspace --doc --locked
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo doc --workspace --no-deps --locked
+      - name: Real persistent substrate handoff
+        shell: bash
+        run: cargo run --locked -p working-memory-integration -- "$RUNNER_TEMP/integration.wmem"
+  msrv:
+    name: official MSRV (1.89.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.89.0
+      - run: cargo test --workspace --all-targets --locked
+      - run: cargo test --workspace --doc --locked
+  release:
+    name: release and measurements
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace --all-targets --release --locked
+      - run: cargo run --release --locked --example benchmark

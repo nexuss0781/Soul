@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTDOCFLAGS: "-D warnings"
+
+jobs:
+  verify:
+    name: Official Rust Toolchain & Theorem Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Install official stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Check formatting (rustfmt)
+        run: cargo fmt --all -- --check
+
+      - name: Lint with Clippy (-D warnings)
+        run: |
+          if ! OUT=$(cargo clippy --all-targets --message-format=short -- -D warnings 2>&1); then
+            echo "$OUT"
+            while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error title=clippy::$line"
+            done <<< "$OUT"
+            exit 1
+          fi
+          echo "$OUT"
+
+      - name: C10 theorem regression gate (§A–§M)
+        run: cargo test --locked --test verify
+
+      - name: Pre-linguistic learning lessons (§L/§M demo)
+        run: cargo run --release --example prelinguistic_lessons
+
+      - name: Run Rust unit, integration, and doc tests
+        run: cargo test --locked --verbose
+
+      - name: Build release library & check docs
+        run: |
+          cargo build --release --verbose
+          cargo doc --no-deps
+
+      - name: Run Python mathematical reference harness
+        run: python3 verify/verify_engine.py

@@ -1,0 +1,23 @@
+[package]
+name = "long-term-memory"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+description = "Long-term memory engine: explicit episodic/semantic and implicit procedural/priming/conditioning stores with power-law forgetting and durable transactions"
+repository = "https://github.com/nexuss0781/memory"
+
+[workspace]
+members = ["integration"]
+resolver = "2"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

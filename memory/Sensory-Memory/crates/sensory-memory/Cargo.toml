@@ -1,0 +1,19 @@
+[package]
+name = "sensory-memory"
+description = "Production sensory memory for AGI systems: tri-modal (iconic/echoic/haptic) exponential-decay ring buffers with O(1) operations and crash-safe persistence in the .smem binary format."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+keywords = ["memory", "agi", "cognitive-architecture", "ring-buffer", "sensory"]
+categories = ["data-structures", "science", "simulation"]
+readme = "README.md"
+
+[lib]
+name = "sensory_memory"
+path = "src/lib.rs"
+
+[lints]
+workspace = true
