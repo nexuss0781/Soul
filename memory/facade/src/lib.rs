@@ -61,6 +61,12 @@
 //! # Ok::<(), memory_systems::MemoryError>(())
 //! ```
 //!
+//! For many independent persisted instances (agents, trials, or model forks),
+//! [`MemoryLoader`] manages one native-format directory per validated model ID.
+//! It can create, load, unload and duplicate model directories without adding a
+//! fifth on-disk format; see `Documentation/MODEL-LOADER.md` for the lifecycle
+//! and consistency contract.
+//!
 //! ## Design rules (why the façade looks like this)
 //!
 //! 1. **No new memory model.** The façade adds composition, a clock discipline,
@@ -150,6 +156,7 @@ pub mod dto;
 pub mod error;
 pub mod json;
 pub mod layer;
+pub mod loader;
 pub mod render;
 pub mod time;
 
@@ -173,6 +180,7 @@ pub use dto::{
 };
 pub use error::{MemoryError, Result};
 pub use layer::{Layer, ParseLayerError};
+pub use loader::{LoaderError, MemoryLoader, ModelId};
 pub use system::{
     CommitReport, Manipulation, MemorySystems, ScanQuery, ShortTermStats, StatsReport,
 };
@@ -205,5 +213,6 @@ mod send_sync {
         assert_send::<super::MemorySystems>();
         assert_send::<super::MemoryConfig>();
         assert_send::<super::MemoryError>();
+        assert_send::<super::MemoryLoader>();
     }
 }

@@ -26,6 +26,7 @@ proposal, a roadmap or a research prototype:
 | [CLI.md](CLI.md) | `memctl` — one binary over the whole architecture: commands, flags, exit codes, worked examples. |
 | [ERRORS.md](ERRORS.md) | One error model: stable codes, layers, retry policy, numeric compatibility with the shipped C ABI. |
 | [DURABILITY.md](DURABILITY.md) | Exactly what is durable when: per-layer commit semantics, crash matrix, recovery policies, locks, poison handling. |
+| [MODEL-LOADER.md](MODEL-LOADER.md) | Production lifecycle for many named, independently persisted systems, native-format loading and safe disk-backed forks. |
 | [COMPLEXITY.md](COMPLEXITY.md) | The cost model the papers prove and the engines measure, plus the facade's own overhead (none asymptotically). |
 | [openapi.json](openapi.json) | OpenAPI 3.1 description of the same operations, **generated** from the capability registry. |
 

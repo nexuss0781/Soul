@@ -144,6 +144,22 @@ impl MemorySystems {
     /// `config.short_term`, because the file records the configuration it was
     /// created with; the façade reports the file's bounds from then on.
     pub fn open(config: MemoryConfig, clock: ClockMode) -> Result<Self> {
+        Self::open_with_mode(config, clock, false)
+    }
+
+    /// Opens a persistent architecture only when all four native stores already
+    /// exist. Unlike [`Self::open`], this never creates a missing store. It is
+    /// used by [`crate::MemoryLoader`] to avoid silently turning an incomplete
+    /// model directory into a new, partly empty model.
+    pub(crate) fn open_existing(config: MemoryConfig, clock: ClockMode) -> Result<Self> {
+        Self::open_with_mode(config, clock, true)
+    }
+
+    fn open_with_mode(
+        config: MemoryConfig,
+        clock: ClockMode,
+        existing_only: bool,
+    ) -> Result<Self> {
         config
             .attention
             .validate(config.short_term.max_items())
@@ -154,7 +170,12 @@ impl MemorySystems {
         let mut builder = sensory_memory::SensoryMemory::builder()
             .config(sensory_config)
             .clock(clock.as_clock())
-            .recovery(config.recovery);
+            .recovery(config.recovery)
+            .open_mode(if existing_only {
+                sensory_memory::OpenMode::OpenExisting
+            } else {
+                sensory_memory::OpenMode::OpenOrCreate
+            });
         if let Persistence::Persistent { durability, .. } = &config.persistence {
             builder = builder.durability(match durability {
                 StoreDurability::Cached => sensory_memory::Durability::Buffered,
@@ -175,7 +196,12 @@ impl MemorySystems {
             None => (None, Some(short_term_memory::Memory::new(config.short_term))),
             Some(path) => {
                 backing.bump(Layer::ShortTerm);
-                (Some(open_short_term(&path, config.short_term)?), None)
+                let store = if existing_only {
+                    short_term_memory::Store::open(&path)?
+                } else {
+                    open_short_term(&path, config.short_term)?
+                };
+                (Some(store), None)
             }
         };
 
@@ -183,7 +209,11 @@ impl MemorySystems {
             None => (long_term_memory::Memory::new(), None),
             Some(path) => {
                 backing.bump(Layer::LongTerm);
-                let store = open_long_term(&path)?;
+                let store = if existing_only {
+                    long_term_memory::Store::open(&path)?
+                } else {
+                    open_long_term(&path)?
+                };
                 let memory = store.memory().clone();
                 (memory, Some(store))
             }
@@ -197,7 +227,11 @@ impl MemorySystems {
             None => (working_memory::Memory::new(), None),
             Some(path) => {
                 backing.bump(Layer::Working);
-                let store = open_working(&path)?;
+                let store = if existing_only {
+                    working_memory::Store::open(&path)?
+                } else {
+                    open_working(&path)?
+                };
                 let memory = store.memory().clone();
                 (memory, Some(store))
             }

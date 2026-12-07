@@ -106,6 +106,12 @@ cargo run --release -p memory-systems --bin memctl -- catalog
 cargo run --release -p memory-systems --bin memctl -- demo --json
 ```
 
+For hosts managing several agents or experimental branches, the façade also
+ships `MemoryLoader`: it creates and loads as many named, independent model
+directories as needed, validates all four native store formats, and can fork a
+loaded model into a separate durable directory. See
+[`Documentation/MODEL-LOADER.md`](Documentation/MODEL-LOADER.md).
+
 ```rust
 use memory_systems::{ClockMode, MemorySystems, Sense, Stimulus};
 
