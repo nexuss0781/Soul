@@ -12,6 +12,7 @@ memory-systems = { path = "memory/facade" }
 
 [workspace]
 resolver = "2"
+exclude = ["Emotion", "active_inference", "memory"]
 
 [profile.release]
 lto = "thin"
