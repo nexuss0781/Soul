@@ -1,0 +1,36 @@
+name: unified-model-ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: rustfmt
+      - name: Check formatting
+        shell: bash
+        run: |
+          set +e
+          output="$(cargo fmt --package soul-model -- --check 2>&1)"
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done <<< "$output"
+            exit "$status"
+          fi
+      - name: Test unified model
+        run: cargo test --package soul-model
+      - name: Run reward-and-penalty lesson and export model knowledge
+        run: cargo run --release --package soul-model -- demo 40 8 artifacts
