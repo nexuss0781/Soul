@@ -15,6 +15,8 @@ none of them had on their own:
 * **one lifecycle** — `MemorySystems::open(config, clock)` opens four volatile
   engines or the four native files, recovers each with its documented policy and
   then runs a cross-layer handshake so the four clocks share one timeline;
+* **many models** — `MemoryLoader` creates, loads, unloads and forks named
+  directories of all four native formats without inventing another file format;
 * **one clock discipline** — a mutation for a layer happens at
   `max(clock_now, layer high-water mark)`, so restarting with an earlier wall
   clock still makes progress instead of failing with `clock_regression`;
