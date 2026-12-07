@@ -30,6 +30,7 @@ pub mod likelihood;
 pub mod optimizer;
 
 pub use empirical::{
+    congruence_aligned_errors, congruence_alignment, eigenvalue_relative_error,
     parameter_recovery_study, predictive_log_density_per_observation, simulate_observation_stream,
     ObservationDesign, ObservationStream, SdeSimulator, StudyConfig, StudyReport,
 };

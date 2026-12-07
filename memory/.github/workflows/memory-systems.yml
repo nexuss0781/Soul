@@ -1,0 +1,80 @@
+name: memory-systems (facade)
+
+on:
+  push:
+    branches: [main]
+    paths: ["facade/**", "Cargo.toml", "Documentation/**", ".github/workflows/memory-systems.yml", "Short-Term-Memory/**", "Working-Memory/**", "Long-Term-Memory/**", "Sensory-Memory/**"]
+  pull_request:
+    paths: ["facade/**", "Cargo.toml", "Documentation/**", ".github/workflows/memory-systems.yml", "Short-Term-Memory/**", "Working-Memory/**", "Long-Term-Memory/**", "Sensory-Memory/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+  RUSTDOCFLAGS: -D warnings
+
+jobs:
+  test:
+    name: official stable (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --all -- --check
+      - run: cargo build --workspace --all-targets
+      - run: cargo test --workspace --all-targets
+      - run: cargo test --workspace --doc
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo doc --workspace --no-deps
+      - name: The generated OpenAPI document matches the committed one
+        shell: bash
+        run: cargo run --quiet -p memory-systems --bin memctl -- openapi --check
+
+  msrv:
+    name: official MSRV (1.89.0)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.89.0
+      - run: cargo test --workspace --all-targets
+      - run: cargo test --workspace --doc
+
+  end-to-end:
+    name: persistent end-to-end
+    # The three stable jobs already build and test on every platform; this one
+    # only needs a runner, so it is cheap and runs on the same image.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Volatile pipeline
+        run: cargo run --quiet -p memory-systems --bin memctl -- demo --json
+      - name: Persistent pipeline across processes
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d)"
+          cargo run --quiet -p memory-systems --bin memctl -- --dir "$dir" --every-write demo
+          cargo run --quiet -p memory-systems --bin memctl -- --dir "$dir" health
+          cargo run --quiet -p memory-systems --bin memctl -- --dir "$dir" inspect
+          cargo run --quiet -p memory-systems --bin memctl -- --dir "$dir" memory --limit 100
+          cargo run --quiet -p memory-systems --bin memctl -- --dir "$dir" checkpoint
+          ls -l "$dir"
+
+  release:
+    name: release build and measurements
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --workspace --all-targets --release
+      - run: cargo run --release --quiet -p memory-systems --bin memctl -- demo

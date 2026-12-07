@@ -1,0 +1,37 @@
+[package]
+name = "memory-systems"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "One stable façade over the four shipped memory subsystems (sensory, short-term, working, long-term) for AGI host integration"
+readme = "README.md"
+
+[lib]
+name = "memory_systems"
+
+[[bin]]
+name = "memctl"
+path = "src/bin/memctl.rs"
+required-features = ["api-docs"]
+
+[features]
+default = ["api-docs"]
+
+# Emits `Documentation/openapi.json` from the registered operation catalog.
+# Nothing but documentation depends on this feature; the runtime never does.
+api-docs = []
+
+[dependencies]
+sensory-memory = { path = "../Sensory-Memory/crates/sensory-memory" }
+short-term-memory = { path = "../Short-Term-Memory" }
+working-memory = { path = "../Working-Memory" }
+long-term-memory = { path = "../Long-Term-Memory" }
+short-term-memory-integration = { path = "../Short-Term-Memory/integration" }
+working-memory-integration = { path = "../Working-Memory/integration" }
+long-term-memory-integration = { path = "../Long-Term-Memory/integration" }
+
+[lints]
+workspace = true

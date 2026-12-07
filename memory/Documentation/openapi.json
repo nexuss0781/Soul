@@ -1,0 +1,4915 @@
+{
+  "openapi": "3.1.0",
+  "x-memory-operations": 57,
+  "info": {
+    "title": "Memory Systems API",
+    "version": "1.0.0",
+    "description": "One API space over the four shipped memory subsystems of the `nexuss0781/memory` architecture: sensory (Vol. I), short-term (Vol. II), working (Vol. III) and long-term (Vol. IV) memory. Generated from the façade's capability registry; see Documentation/API-REFERENCE.md for the normative description and Documentation/AGI-INTEGRATION.md for the integration guide. Keys and values are opaque byte strings, transported as lower-case hex; time is u64 nanoseconds on one monotonic timeline.",
+    "license": {
+      "name": "MIT OR Apache-2.0"
+    },
+    "contact": {
+      "url": "https://github.com/nexuss0781/memory"
+    }
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "Reference mapping implemented by a host adapter; the workspace itself ships no HTTP listener by design."
+    }
+  ],
+  "tags": [
+    {
+      "name": "sensory",
+      "description": "Vol. I — iconic, echoic and haptic ring buffers with exponential decay, O(1)."
+    },
+    {
+      "name": "short-term",
+      "description": "Vol. II — bounded FIFO with decay, interference and explicit rehearsal, O(1)."
+    },
+    {
+      "name": "working",
+      "description": "Vol. III — Baddeley working memory: phonological loop, sketchpad, executive, episodic buffer."
+    },
+    {
+      "name": "long-term",
+      "description": "Vol. IV — explicit (episodic, semantic) and implicit (procedural, priming, conditioning) stores, O(log n)."
+    }
+  ],
+  "paths": {
+    "/sensory/open": {
+      "post": {
+        "operationId": "sensory.open",
+        "summary": "Open or create a .smem sensory system (volatile, cached-durability or fully durable)",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "lifecycle",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Open or create a .smem sensory system (volatile, cached-durability or fully durable)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sensory/register": {
+      "post": {
+        "operationId": "sensory.register",
+        "summary": "Register one stimulus in a modality (O(1) ring write with exponential decay)",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Stimulus"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Register one stimulus in a modality (O(1) ring write with exponential decay)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sensory/traces/{modality}/{index}": {
+      "get": {
+        "operationId": "sensory.get",
+        "summary": "Read the k-th most recent retrievable trace of a modality, O(1)",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(1)",
+        "parameters": [
+          {
+            "name": "modality",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "index",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Read the k-th most recent retrievable trace of a modality, O(1)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sensory/traces/{modality}": {
+      "get": {
+        "operationId": "sensory.retrievable",
+        "summary": "List all currently retrievable traces of a modality, newest first",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [
+          {
+            "name": "modality",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "List all currently retrievable traces of a modality, newest first"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "sensory.forget",
+        "summary": "Erase one trace by id, or every decayed trace",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "admin",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [
+          {
+            "name": "modality",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Erase one trace by id, or every decayed trace"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sensory/snapshot": {
+      "get": {
+        "operationId": "sensory.snapshot",
+        "summary": "Whole-system report: every retrievable trace of every modality at one instant",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Whole-system report: every retrievable trace of every modality at one instant"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sensory/attend": {
+      "post": {
+        "operationId": "sensory.attend",
+        "summary": "Attentional selection of the most salient traces, optionally marking them attended",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttentionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Attentional selection of the most salient traces, optionally marking them attended"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sensory/stats": {
+      "get": {
+        "operationId": "sensory.stats",
+        "summary": "Operational counters and per-modality occupancy",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Operational counters and per-modality occupancy"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sensory/flush": {
+      "post": {
+        "operationId": "sensory.flush",
+        "summary": "Force all written traces to stable storage",
+        "tags": [
+          "sensory"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "maintenance",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(request)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Force all written traces to stable storage"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/open": {
+      "post": {
+        "operationId": "short_term.open",
+        "summary": "Open or create a .stmem short-term store (single-bank cache or double-bank committed)",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "lifecycle",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Open or create a .stmem short-term store (single-bank cache or double-bank committed)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/chunks": {
+      "post": {
+        "operationId": "short_term.enqueue",
+        "summary": "Bind 1..=max_items raw items into one chunk and enqueue it (O(1) FIFO)",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnqueueRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Bind 1..=max_items raw items into one chunk and enqueue it (O(1) FIFO)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "short_term.peek",
+        "summary": "Peek at the oldest or newest chunk, or at one FIFO index, without removing it",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Peek at the oldest or newest chunk, or at one FIFO index, without removing it"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "short_term.clear",
+        "summary": "Remove every resident chunk while preserving identity lineage",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "admin",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Remove every resident chunk while preserving identity lineage"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/chunks/head": {
+      "delete": {
+        "operationId": "short_term.dequeue",
+        "summary": "Remove and return the oldest chunk (FIFO head)",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "admin",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "204": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Remove and return the oldest chunk (FIFO head)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/status": {
+      "get": {
+        "operationId": "short_term.inspect",
+        "summary": "Full timing, interference and retention status of resident chunks",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Full timing, interference and retention status of resident chunks"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/rehearse": {
+      "post": {
+        "operationId": "short_term.rehearse",
+        "summary": "Explicit maintenance rehearsal: reset the decay clock and interference baseline",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RehearseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Explicit maintenance rehearsal: reset the decay clock and interference baseline"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/distractors": {
+      "post": {
+        "operationId": "short_term.distract",
+        "summary": "Record external distractor exposures without enqueuing chunks (interference)",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DistractorRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Record external distractor exposures without enqueuing chunks (interference)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/recall": {
+      "get": {
+        "operationId": "short_term.recall",
+        "summary": "Recall every resident chunk whose retention is at or above a threshold",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [
+          {
+            "name": "min_retention",
+            "in": "query",
+            "required": false,
+            "description": "Minimum retention score in [0, 1].",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Recall every resident chunk whose retention is at or above a threshold"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/transfer": {
+      "post": {
+        "operationId": "short_term.transfer",
+        "summary": "Threshold-gated, non-destructive readout into a downstream sink",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TransferRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Threshold-gated, non-destructive readout into a downstream sink"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/commit": {
+      "post": {
+        "operationId": "short_term.commit",
+        "summary": "Commit the RAM state as the next .stmem generation (alternating bank + sync)",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(request)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Commit the RAM state as the next .stmem generation (alternating bank + sync)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/short-term/stats": {
+      "get": {
+        "operationId": "short_term.stats",
+        "summary": "Telemetry counters, occupancy and encoded bytes",
+        "tags": [
+          "short-term"
+        ],
+        "x-memory-layer": "short-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Telemetry counters, occupancy and encoded bytes"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/open": {
+      "post": {
+        "operationId": "working.open",
+        "summary": "Open or create a .wmem working-memory store (or work in RAM only)",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "lifecycle",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Open or create a .wmem working-memory store (or work in RAM only)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/phonological": {
+      "post": {
+        "operationId": "working.speak",
+        "summary": "Admit one phonological chunk with an articulation budget (two-second window)",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayloadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Admit one phonological chunk with an articulation budget (two-second window)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/visual": {
+      "post": {
+        "operationId": "working.observe",
+        "summary": "Admit one visual integrated feature bundle",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayloadRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Admit one visual integrated feature bundle"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/rehearse": {
+      "post": {
+        "operationId": "working.rehearse",
+        "summary": "Rehearse a resident phonological item, resetting its two-second window",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RehearseRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Rehearse a resident phonological item, resetting its two-second window"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/manipulate": {
+      "post": {
+        "operationId": "working.manipulate",
+        "summary": "Bounded, allocation-free transformation (reverse, rotate, swap) without rehearsal",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManipulateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Bounded, allocation-free transformation (reverse, rotate, swap) without rehearsal"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/bindings": {
+      "post": {
+        "operationId": "working.bind",
+        "summary": "Bind live phonological/visual items and/or an opaque long-term token into an episode",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Bind live phonological/visual items and/or an opaque long-term token into an episode"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/bindings/{id}": {
+      "delete": {
+        "operationId": "working.unbind",
+        "summary": "Remove an episodic record without touching its sources",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Remove an episodic record without touching its sources"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/focus": {
+      "post": {
+        "operationId": "working.focus",
+        "summary": "Switch the executive focus, or coordinate two disjoint modalities",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FocusRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Switch the executive focus, or coordinate two disjoint modalities"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/inhibit": {
+      "post": {
+        "operationId": "working.inhibit",
+        "summary": "Inhibit or release writes in a modality (the episodic buffer can be inhibited too)",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InhibitRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Inhibit or release writes in a modality (the episodic buffer can be inhibited too)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/items": {
+      "get": {
+        "operationId": "working.items",
+        "summary": "List resident items of a modality, or one item by id, with retained content and provenance",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "List resident items of a modality, or one item by id, with retained content and provenance"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/executive": {
+      "get": {
+        "operationId": "working.executive",
+        "summary": "Read the executive registers: focus, coordinated partner and inhibition masks",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Read the executive registers: focus, coordinated partner and inhibition masks"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/retention/{id}": {
+      "get": {
+        "operationId": "working.retention",
+        "summary": "Phonological retention exp(-elapsed / 2s) of a resident item",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(1)",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Phonological retention exp(-elapsed / 2s) of a resident item"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/commit": {
+      "post": {
+        "operationId": "working.commit",
+        "summary": "Every working-memory mutation is one durable .wmem transaction (private candidate + bank swap); commit reports the generation",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(request)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Every working-memory mutation is one durable .wmem transaction (private candidate + bank swap); commit reports the generation"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/working/stats": {
+      "get": {
+        "operationId": "working.stats",
+        "summary": "Telemetry counters of the working-memory engine",
+        "tags": [
+          "working"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Telemetry counters of the working-memory engine"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/open": {
+      "post": {
+        "operationId": "long_term.open",
+        "summary": "Open or create a .ltm long-term store (append log with torn-tail recovery)",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "lifecycle",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Open or create a .ltm long-term store (append log with torn-tail recovery)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/episodic/{key}": {
+      "put": {
+        "operationId": "long_term.store_episodic",
+        "summary": "Store an episodic record (personal event bound to time and context)",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Store an episodic record (personal event bound to time and context)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/semantic/{key}": {
+      "put": {
+        "operationId": "long_term.store_semantic",
+        "summary": "Store a semantic record (general fact, context-free)",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Store a semantic record (general fact, context-free)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/{kind}/{key}": {
+      "get": {
+        "operationId": "long_term.retrieve",
+        "summary": "Retrieve one explicit record by key, with its power-law retention score",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Retrieve one explicit record by key, with its power-law retention score"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "long_term.forget",
+        "summary": "Forget one explicit record (idempotent); re-storing the key starts fresh",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Forget one explicit record (idempotent); re-storing the key starts fresh"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/{kind}/{key}/review": {
+      "post": {
+        "operationId": "long_term.review",
+        "summary": "Review a record: reset the forgetting clock and shrink the decay exponent (spacing effect)",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Review a record: reset the forgetting clock and shrink the decay exponent (spacing effect)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/{kind}": {
+      "get": {
+        "operationId": "long_term.range",
+        "summary": "Ordered key-range or prefix scan over an explicit store (contiguous BTree range)",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prefix_hex",
+            "in": "query",
+            "required": false,
+            "description": "Key prefix, hex encoded.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "start_hex",
+            "in": "query",
+            "required": false,
+            "description": "Inclusive lower bound, hex encoded.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "end_hex",
+            "in": "query",
+            "required": false,
+            "description": "Exclusive upper bound, hex encoded.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Maximum records returned.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Ordered key-range or prefix scan over an explicit store (contiguous BTree range)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/consolidate": {
+      "post": {
+        "operationId": "long_term.consolidate",
+        "summary": "Bounded systems consolidation: promote labile records older than seven days",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "maintenance",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(C)",
+        "parameters": [
+          {
+            "name": "max_items",
+            "in": "query",
+            "required": false,
+            "description": "Upper bound on records touched by this consolidation pass.",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConsolidateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Bounded systems consolidation: promote labile records older than seven days"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/procedural/{key}/practice": {
+      "post": {
+        "operationId": "long_term.practice",
+        "summary": "One procedural practice repetition (power law of practice)",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "One procedural practice repetition (power law of practice)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/priming/{key}/expose": {
+      "post": {
+        "operationId": "long_term.expose",
+        "summary": "One priming exposure: facilitation that later subtracts 50 ms from retrieval",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "One priming exposure: facilitation that later subtracts 50 ms from retrieval"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/conditioning/{key}/trial": {
+      "post": {
+        "operationId": "long_term.condition",
+        "summary": "One Rescorla–Wagner conditioning trial on a conditioned stimulus",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConditionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "One Rescorla–Wagner conditioning trial on a conditioned stimulus"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/implicit/{kind}/{key}": {
+      "get": {
+        "operationId": "long_term.implicit",
+        "summary": "Read procedural, priming or conditioning records, including facilitated latency",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Read procedural, priming or conditioning records, including facilitated latency"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/{kind}/{key}/retention": {
+      "get": {
+        "operationId": "long_term.retention",
+        "summary": "Power-law retention score R=(1+elapsed_days)^-c of one record without reading it",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(log n)",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "key",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Power-law retention score R=(1+elapsed_days)^-c of one record without reading it"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/commit": {
+      "post": {
+        "operationId": "long_term.commit",
+        "summary": "Every long-term mutation is one durable .ltm transaction (a checksummed delta batch); commit reports the generation",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(request)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Every long-term mutation is one durable .ltm transaction (a checksummed delta batch); commit reports the generation"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/checkpoint": {
+      "post": {
+        "operationId": "long_term.checkpoint",
+        "summary": "Compact the append log into a snapshot via temp file and atomic rename",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "maintenance",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(request)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Compact the append log into a snapshot via temp file and atomic rename"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/long-term/stats": {
+      "get": {
+        "operationId": "long_term.stats",
+        "summary": "Counters per subsystem, store sizes and the durable generation",
+        "tags": [
+          "long-term"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Counters per subsystem, store sizes and the durable generation"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pipeline/promote-chunk": {
+      "post": {
+        "operationId": "pipeline.promote_chunk",
+        "summary": "Promote one resident short-term chunk into working memory (short-term → working bridge)",
+        "tags": [
+          "working",
+          "pipeline"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(1)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Promote one resident short-term chunk into working memory (short-term → working bridge)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pipeline/promote": {
+      "post": {
+        "operationId": "pipeline.promote",
+        "summary": "Advance the perceptual pipeline one step (sensory attention → STM → working memory)",
+        "tags": [
+          "working",
+          "pipeline"
+        ],
+        "x-memory-layer": "working",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromoteRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Advance the perceptual pipeline one step (sensory attention → STM → working memory)"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pipeline/consolidate": {
+      "post": {
+        "operationId": "pipeline.consolidate",
+        "summary": "Consolidate working-memory episodes into durable long-term episodic memory",
+        "tags": [
+          "long-term",
+          "pipeline"
+        ],
+        "x-memory-layer": "long-term",
+        "x-memory-kind": "durable_write",
+        "x-memory-durability": "power-loss",
+        "x-memory-cost": "O(request)",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Consolidate working-memory episodes into durable long-term episodic memory"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/pipeline/observe": {
+      "post": {
+        "operationId": "pipeline.observe",
+        "summary": "One-call ingestion: sense → attend → short-term → working memory",
+        "tags": [
+          "sensory",
+          "pipeline"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "write",
+        "x-memory-durability": "process-crash",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObserveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "One-call ingestion: sense → attend → short-term → working memory"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "system.health",
+        "summary": "Version, store paths, recovery reports, durability and per-layer counters for monitoring",
+        "tags": [
+          "sensory",
+          "pipeline"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "Version, store paths, recovery reports, durability and per-layer counters for monitoring"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/catalog": {
+      "get": {
+        "operationId": "system.catalog",
+        "summary": "This registry, as data: every operation, layer, cost and reachable surface",
+        "tags": [
+          "sensory",
+          "pipeline"
+        ],
+        "x-memory-layer": "sensory",
+        "x-memory-kind": "read",
+        "x-memory-durability": "volatile",
+        "x-memory-cost": "O(C)",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "description": "This registry, as data: every operation, layer, cost and reachable surface"
+                    },
+                    "error": null
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request: a façade or engine validation failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The addressed record does not exist.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The store is locked by another handle, or a durable handle is poisoned and must be reopened.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "A durable write failed; reopen the store before retrying.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "code",
+          "layer",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable code, for example `ltm.not_found`."
+          },
+          "layer": {
+            "type": "string"
+          },
+          "layer_code": {
+            "type": "integer"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Stimulus": {
+        "type": "object",
+        "required": [
+          "modality",
+          "payload_hex"
+        ],
+        "properties": {
+          "modality": {
+            "type": "string",
+            "enum": [
+              "iconic",
+              "echoic",
+              "haptic"
+            ]
+          },
+          "payload_hex": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "integer"
+          },
+          "intensity": {
+            "type": "number"
+          }
+        }
+      },
+      "AttentionRequest": {
+        "type": "object",
+        "properties": {
+          "modalities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "salience",
+              "recency"
+            ]
+          },
+          "channel": {
+            "type": "integer"
+          }
+        }
+      },
+      "EnqueueRequest": {
+        "type": "object",
+        "required": [
+          "items_hex"
+        ],
+        "properties": {
+          "items_hex": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "1..=max_items opaque items, hex encoded."
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "PayloadRequest": {
+        "type": "object",
+        "required": [
+          "atoms_hex"
+        ],
+        "properties": {
+          "atoms_hex": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "Opaque atom, at most 256 bytes, lower-case hex encoded."
+            },
+            "minItems": 1,
+            "maxItems": 4
+          },
+          "articulation_ns": {
+            "type": "integer"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      },
+      "RehearseRequest": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          }
+        }
+      },
+      "DistractorRequest": {
+        "type": "object",
+        "required": [
+          "exposures"
+        ],
+        "properties": {
+          "exposures": {
+            "type": "integer"
+          }
+        }
+      },
+      "TransferRequest": {
+        "type": "object",
+        "properties": {
+          "min_retention": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      },
+      "ManipulateRequest": {
+        "type": "object",
+        "required": [
+          "id",
+          "op"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "op": {
+            "type": "string",
+            "enum": [
+              "reverse",
+              "rotate_left",
+              "swap"
+            ]
+          },
+          "a": {
+            "type": "integer"
+          },
+          "b": {
+            "type": "integer"
+          }
+        }
+      },
+      "BindRequest": {
+        "type": "object",
+        "properties": {
+          "phonological": {
+            "type": "integer"
+          },
+          "visual": {
+            "type": "integer"
+          },
+          "long_term": {
+            "type": "string"
+          }
+        }
+      },
+      "FocusRequest": {
+        "type": "object",
+        "required": [
+          "task_id",
+          "modality"
+        ],
+        "properties": {
+          "task_id": {
+            "type": "integer"
+          },
+          "modality": {
+            "type": "string",
+            "enum": [
+              "phonological",
+              "visual"
+            ]
+          },
+          "partner_task_id": {
+            "type": "integer"
+          },
+          "partner_modality": {
+            "type": "string",
+            "enum": [
+              "phonological",
+              "visual"
+            ]
+          }
+        }
+      },
+      "InhibitRequest": {
+        "type": "object",
+        "required": [
+          "blocked"
+        ],
+        "properties": {
+          "modality": {
+            "type": "string",
+            "enum": [
+              "phonological",
+              "visual",
+              "binding"
+            ]
+          },
+          "blocked": {
+            "type": "boolean"
+          }
+        }
+      },
+      "RecordRequest": {
+        "type": "object",
+        "required": [
+          "value_hex"
+        ],
+        "properties": {
+          "value_hex": {
+            "type": "string"
+          },
+          "at_ns": {
+            "type": "integer"
+          }
+        }
+      },
+      "ConditionRequest": {
+        "type": "object",
+        "required": [
+          "lambda"
+        ],
+        "properties": {
+          "lambda": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "at_ns": {
+            "type": "integer"
+          }
+        }
+      },
+      "ConsolidateRequest": {
+        "type": "object",
+        "properties": {
+          "max_items": {
+            "type": "integer"
+          }
+        }
+      },
+      "ObserveRequest": {
+        "type": "object",
+        "required": [
+          "stimulus"
+        ],
+        "properties": {
+          "stimulus": {
+            "$ref": "#/components/schemas/Stimulus"
+          },
+          "articulation_ns": {
+            "type": "integer"
+          }
+        }
+      },
+      "PromoteRequest": {
+        "type": "object",
+        "required": [
+          "chunk_id"
+        ],
+        "properties": {
+          "chunk_id": {
+            "type": "integer"
+          },
+          "modality": {
+            "type": "string",
+            "enum": [
+              "phonological",
+              "visual"
+            ]
+          },
+          "articulation_ns": {
+            "type": "integer"
+          }
+        }
+      },
+      "Trace": {
+        "type": "object",
+        "description": "A retrievable sensory trace: identity, onset, deadline, activation, payload hex."
+      },
+      "Chunk": {
+        "type": "object",
+        "description": "A short-term chunk: identity, FIFO index, provenance, timing, retention, items."
+      },
+      "WorkingItem": {
+        "type": "object",
+        "description": "A working-memory item: identity, modality, provenance, articulation, atoms."
+      },
+      "Record": {
+        "type": "object",
+        "description": "An explicit long-term record: key, value, kind, review history, retention."
+      }
+    }
+  }
+}

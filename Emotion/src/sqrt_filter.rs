@@ -15,7 +15,7 @@
 //! * **Complexity (§7 Thm 10):** `O(1)` scalar operations and `O(1)` working
 //!   memory per record, zero heap allocations.
 
-use crate::diagnostics::InnovationDiagnostics;
+use crate::diagnostics::{InnovationDiagnostics, NumericalDiagnostics};
 use crate::engine::EngineState;
 use crate::error::{Error, Result};
 use crate::estimation::{ForcingSegment, Innovation};
@@ -25,7 +25,7 @@ use crate::linalg::{
 };
 use crate::params::ModelParams;
 use crate::records::{Reading, Record, RecordKind};
-use crate::spectral::Spectral;
+use crate::spectral::{symmetric_eigenvalues, Spectral};
 use crate::state::{GaussianState, PredictiveDistribution};
 use crate::tolerance::Tolerance;
 use crate::transition::Transition;
@@ -49,6 +49,20 @@ pub struct SqrtStepOutcome {
     pub reading: Option<Reading>,
     /// Running conditional log-likelihood after the record (Thm 7).
     pub log_likelihood: f64,
+}
+
+impl SqrtStepOutcome {
+    /// Predicted covariance `P⁻ = S⁻ (S⁻)ᵀ` reconstructed from the predicted
+    /// square-root factor (Eq. 12).
+    pub fn predicted_covariance(&self) -> Mat2 {
+        mul(&self.s_minus, &transpose(&self.s_minus))
+    }
+
+    /// Committed posterior covariance `P = S Sᵀ` reconstructed from the
+    /// committed square-root factor.
+    pub fn posterior_covariance(&self) -> Mat2 {
+        mul(&self.s_factor, &transpose(&self.s_factor))
+    }
 }
 
 /// Exact Givens-QR square-root time prediction over elapsed time `delta ≥ 0`
@@ -268,6 +282,7 @@ pub struct SquareRootEngine {
     mu: Vec2,
     tolerance: Tolerance,
     innov_diag: InnovationDiagnostics,
+    num_diag: NumericalDiagnostics,
     last_innovation: Option<Innovation>,
 }
 
@@ -279,6 +294,12 @@ impl SquareRootEngine {
         let d = params.diffusion();
         let spec = Spectral::new(&params.a, &params.tolerance)?;
         let s0 = psd_sqrt_lower(&params.p0);
+        // Mirror `Engine::new`'s covariance-health telemetry: the prior `P₀` is
+        // validated once at initialization (§6.1, §6.3).
+        let mut num_diag = NumericalDiagnostics::new();
+        num_diag.checked_covariances = 1;
+        num_diag.max_asymmetry_observed = (params.p0[0][1] - params.p0[1][0]).abs();
+        num_diag.min_eigenvalue_observed = symmetric_eigenvalues(&params.p0)[1];
         Ok(SquareRootEngine {
             t: params.t0,
             u: params.u0,
@@ -291,6 +312,7 @@ impl SquareRootEngine {
             mu: params.mu,
             tolerance: params.tolerance,
             innov_diag: InnovationDiagnostics::new(),
+            num_diag,
             last_innovation: None,
         })
     }
@@ -339,6 +361,11 @@ impl SquareRootEngine {
         &self.spec
     }
 
+    /// Declared numerical tolerance policy (§6.3).
+    pub fn tolerance(&self) -> &Tolerance {
+        &self.tolerance
+    }
+
     /// Diffusion covariance `D = L Lᵀ`.
     pub fn diffusion(&self) -> &Mat2 {
         &self.d
@@ -357,6 +384,12 @@ impl SquareRootEngine {
     /// Constant-size `O(1)` streaming innovation diagnostics (§4.3 Thm 7).
     pub fn innovation_diagnostics(&self) -> &InnovationDiagnostics {
         &self.innov_diag
+    }
+
+    /// Numerical covariance-health counters (§6.3), updated on every committed
+    /// record exactly as [`crate::Engine::numerical_diagnostics`] does.
+    pub fn numerical_diagnostics(&self) -> &NumericalDiagnostics {
+        &self.num_diag
     }
 
     /// Most recently assimilated [`Innovation`], if any.
@@ -428,6 +461,15 @@ impl SquareRootEngine {
                 context: "square-root covariance after record".into(),
             });
         }
+
+        // Record covariance-health telemetry on the staged commit (§6.3); the
+        // square-root form constructs `P = S Sᵀ ⪰ 0` exactly, so the counters
+        // only ever observe already-valid covariances.
+        self.num_diag.checked_covariances += 1;
+        let asym = (p_c[0][1] - p_c[1][0]).abs();
+        self.num_diag.max_asymmetry_observed = self.num_diag.max_asymmetry_observed.max(asym);
+        let lam = symmetric_eigenvalues(&p_c);
+        self.num_diag.min_eigenvalue_observed = self.num_diag.min_eigenvalue_observed.min(lam[1]);
 
         // Atomic commit.
         self.t = record.tau;
@@ -620,6 +662,13 @@ impl SquareRootEngine {
         self.predict(tau, self.u)
     }
 
+    /// Read-only prediction to `tau ≥ t` under `u_next`, returned as a
+    /// validated [`GaussianState`] (§4.4).
+    pub fn predict_state(&self, tau: f64, u_next: Vec2) -> Result<GaussianState> {
+        let (m, p) = self.predict(tau, u_next)?;
+        Ok(GaussianState { m, p })
+    }
+
     /// Read-only multi-interval prediction across a piecewise-constant forcing
     /// schedule without mutating estimator state (§4.4).
     pub fn predict_schedule(&self, segments: &[ForcingSegment]) -> Result<GaussianState> {
@@ -648,6 +697,24 @@ impl SquareRootEngine {
     pub fn predictive_at_current(&self, h: Vec2, r: f64) -> Result<PredictiveDistribution> {
         let p = self.covariance();
         PredictiveDistribution::from_state(&self.m, &p, &h, r)
+    }
+
+    /// Validated [`PredictiveDistribution`] `N(hᵀ m⁻, hᵀ P⁻ h + r)` of a
+    /// declared future measurement at timestamp `tau ≥ t` under forcing
+    /// `u_next` (§4.4).
+    pub fn predictive_distribution(
+        &self,
+        tau: f64,
+        u_next: Vec2,
+        h: Vec2,
+        r: f64,
+    ) -> Result<PredictiveDistribution> {
+        require_finite_vec(&h, "predictive measurement vector h")?;
+        if !r.is_finite() || r <= 0.0 {
+            return Err(Error::InvalidVariance { r });
+        }
+        let (m, p) = self.predict(tau, u_next)?;
+        PredictiveDistribution::from_state(&m, &p, &h, r)
     }
 
     /// One-step predictive observation parameters `(hᵀ m⁻, hᵀ P⁻ h + r)` at

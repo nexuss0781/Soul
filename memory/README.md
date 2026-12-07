@@ -84,3 +84,59 @@ cargo test --workspace --all-targets --locked
 cargo run --release --locked --example benchmark
 cargo run --locked -p long-term-memory-integration -- /tmp/handoff.ltm
 ```
+
+## Integration façade — one API space for AGI hosts
+
+The four engines above are complete on their own. [`facade/`](facade/) is the
+**fifth workspace** of the repository: one stable API space over all of them,
+shipped as the crate `memory-systems` plus the `memctl` operations console.
+
+| It gives you | Instead of |
+|---|---|
+| `MemorySystems::open(config, clock)` | four builders, four files, four recovery policies |
+| one clock discipline (never regresses a layer) | a sensory clock plus three explicit `now` arguments |
+| one `MemoryError` with stable codes and `retryable()` | four unrelated error enums |
+| one set of DTOs (`TraceReport`, `ChunkReport`, `WorkingItemReport`, `RecordReport`, …) | four layer-specific structs |
+| one pipeline: `pulse()`, `observe()`, `consolidate_episodes()` | three bridges and three signatures |
+| one registry (`OPERATIONS`) + generated OpenAPI + `memctl catalog` | four READMEs to reconcile by hand |
+
+```console
+cargo test --workspace                      # façade: unit, integration and doc tests
+cargo run --release -p memory-systems --bin memctl -- catalog
+cargo run --release -p memory-systems --bin memctl -- demo --json
+```
+
+```rust
+use memory_systems::{ClockMode, MemorySystems, Sense, Stimulus};
+
+let mut mem = MemorySystems::new()?;                        // volatile, deterministic clock
+mem.sense(&Stimulus::new(Sense::Iconic, b"frame", 1))?;      // sense
+mem.pulse()?;                                                // attend → short-term
+mem.speak(&[b"hello"], 400_000_000, 7)?;                     // working memory
+mem.remember_semantic(b"agent/name", b"atlas", None)?;       // long-term, durable
+# Ok::<(), memory_systems::MemoryError>(())
+```
+
+### Integration documentation (`Documentation/`)
+
+Everything an AGI integration needs, written against shipped code and checked by
+tests and CI:
+
+| Document | Contents |
+|---|---|
+| [`Documentation/README.md`](Documentation/README.md) | the index, conventions, and what is exposed vs. intentionally not |
+| [`ARCHITECTURE.md`](Documentation/ARCHITECTURE.md) | the whole system end to end: layers, bridges, façade contract, recovery, concurrency |
+| [`API-REFERENCE.md`](Documentation/API-REFERENCE.md) | **normative**: every operation with signature, semantics, errors, cost, durability, surfaces |
+| [`AGI-INTEGRATION.md`](Documentation/AGI-INTEGRATION.md) | recipes, tool-calling mapping, capacity planning, clock discipline, anti-patterns |
+| [`DATA-MODEL.md`](Documentation/DATA-MODEL.md) | every DTO and JSON shape, hex/byte conventions, identities, bounds |
+| [`CLI.md`](Documentation/CLI.md) | `memctl` commands, flags, exit codes, worked examples |
+| [`ERRORS.md`](Documentation/ERRORS.md) | stable error codes per layer, numeric compatibility, retry policy |
+| [`DURABILITY.md`](Documentation/DURABILITY.md) | what is durable when, the crash matrix, locks, poison handling |
+| [`COMPLEXITY.md`](Documentation/COMPLEXITY.md) | per-operation costs, capacity bounds, measured engine results |
+| [`openapi.json`](Documentation/openapi.json) | OpenAPI 3.1, generated from the capability registry |
+
+CI: [`.github/workflows/memory-systems.yml`](.github/workflows/memory-systems.yml)
+— stable Linux/macOS/Windows (fmt, build, test, doc-test, clippy `-D warnings`,
+doc), MSRV 1.89.0, `memctl` end-to-end runs across processes, and
+`memctl openapi --check` so the committed OpenAPI document can never drift from
+the capability registry.

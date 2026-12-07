@@ -35,7 +35,7 @@
 //!   runtime identity audit, certified objective-error bounds under pruned roll-outs, the
 //!   beam-search hook ([`EfeEvaluator::extend`] + [`EfeAccumulator`]), and shared-prefix /
 //!   multi-threaded candidate-set evaluation ([`efe::evaluate_policies`] → [`EfeBatch`]).
-//! - [`select`] (**C5 `PolicySelection`**): the precision-weighted (Gibbs) policy posterior
+//! - [`select`](mod@select) (**C5 `PolicySelection`**): the precision-weighted (Gibbs) policy posterior
 //!   $q(\pi) = \mathrm{softmax}(E - \gamma\,G(\pi))$ (`paper.md` §7, Eq. (5),
 //!   **Theorem 5**) over the candidate set $\Pi$ and its first-action marginal
 //!   $p(a) = \sum_{\pi_1=a} q(\pi)$ (`paper.md` §11, steps 5–6) in $\mathcal{O}(|\Pi|)$:
@@ -81,7 +81,18 @@
 //!   ([`learn::Learner::flush`]), and the exact §G complete-data log-likelihood audit
 //!   ([`learn::Learner::complete_data_log_likelihood`], $-8.047189562170502 \to
 //!   -5.493061443336756$).
-
+//! - [`facade`] (**Facade `Aimee`**, Algorithm 1): the single integration interface —
+//!   the [`Aimee`] closed-loop agent over [`Engine`], its [`AimeeConfig`], the unified
+//!   [`AimeeError`] / [`AimeeResult`] error algebra, and stateless one-call wrappers
+//!   ([`facade::perceive`], [`facade::predict`], [`facade::evaluate`], [`facade::select`],
+//!   [`facade::candidates`], …) for each component's literal interface. The crate root
+//!   re-exports every component item flat (including the literal free functions
+//!   [`filter`], [`rollout`], [`evaluate`], [`select`](fn@select), the world presets
+//!   [`line_world`], …), [`prelude`] curates the common imports for glob use, and
+//!   `continuous` re-exports the shipped continuous-state `emotion_engine` substrate
+//!   (`Engine`, `ModelParams`, `Record`, calibration, …) under one namespace.
+//!   See `Documentation/` for the AGI integration guides.
+//!
 //! # Quick Start
 //!
 //! ```rust
@@ -252,29 +263,41 @@ pub mod candidates;
 pub mod efe;
 pub mod emotion_coupling;
 pub mod engine;
+pub mod facade;
 pub mod learn;
 pub mod model;
 pub mod perceive;
 pub mod predict;
+pub mod prelude;
 pub mod select;
 pub mod work;
 
-pub use affect::{Affect, AffectError, AffectResult, ExpectedPrecision, ValenceDirection};
+pub use emotion_engine as continuous;
+
+pub use affect::{
+    Affect, AffectError, AffectResult, ExpectedPrecision, ValenceDirection, charge_bound,
+};
 pub use candidates::{
     BeamConfig, BeamStats, CandidateError, CandidateGenerator, CandidateResult, CandidateSet,
     OptimalityCertificate, ScoreMode, candidates, generate_candidates, shift_policies,
 };
 pub use efe::{
     EfeAccumulator, EfeBatch, EfeBatchStats, EfeError, EfeEvaluator, EfeOptions, EfeParts,
-    EfeResult, EfeStep, PolicyEfe,
+    EfeResult, EfeStep, PolicyEfe, entropy_continuity_bound, evaluate, evaluate_marginal,
+    evaluate_policies, evaluate_policies_parallel, evaluate_policy, evaluate_rollout,
 };
 pub use emotion_coupling::{
     CouplingConfig, CouplingError, CouplingOutcome, CouplingResult, EmotionCoupling,
+    default_affective_params,
 };
 pub use engine::{
     ActionRule, AgentError, AgentResult, DEFAULT_ACTION_SEED, EmotionAgent, EmotionAgentConfig,
     Engine, EngineConfig, EngineError, EngineResult, EngineStep, StepLearning, StepReport,
     enumerate_policies,
+};
+pub use facade::{
+    Aimee, AimeeConfig, AimeeError, AimeeResult, affective_charge, checkpoint_model,
+    checkpoint_model_to, perceive_initial, predict_full, restore_model, restore_model_from,
 };
 pub use learn::{
     CommitMode, Learner, LearningConfig, LearningError, LearningOutcome, LearningResult,
@@ -285,14 +308,22 @@ pub use model::{
     InitialStateFactor, LikelihoodFactor, ModelError, ModelFootprint, ModelResult,
     MutableGenerativeModel, Observation, Policy, PreferenceFactor, Prob, SparseDirichlet,
     SparseGenerativeModel, SparseMat, SparseVec, State, TransitionFactor, VfeReport,
+    DEFAULT_SIMPLEX_TOLERANCE, IDEMPOTENT_SIMPLEX_BAND, STRICT_SIMPLEX_TOLERANCE, crc32_ieee,
+    digamma, epistemic_foraging_world, ergodic_chain_world, grid_2d_world, kronecker_sparse_mats,
+    line_world, log_softmax, logsumexp, normalize_weights_in_place, shannon_entropy_masses,
+    softmax, validate_and_normalize_simplex, validate_finite_slice,
 };
-pub use perceive::{FilterStep, OnlineFilter, PerceptionError, PerceptionResult};
+pub use perceive::{
+    FilterStep, OnlineFilter, PerceptionError, PerceptionResult, filter, filter_initial,
+    filter_initial_step, filter_step, predict_step,
+};
 pub use predict::{
     BatchStats, PolicyRollout, PredictionError, PredictionResult, RolloutBatch, RolloutCursor,
-    RolloutIter, RolloutOptions,
+    RolloutIter, RolloutOptions, predict_observation, predict_observations, prune_support,
+    rollout, rollout_batch, rollout_batch_parallel, rollout_fold, rollout_iter, rollout_with,
 };
 pub use select::{
     PolicyPosterior, PolicySelector, SelectionError, SelectionOptions, SelectionReport,
-    SelectionResult, habit_threshold,
+    SelectionResult, habit_threshold, select, select_catalog,
 };
-pub use work::{CycleWork, footprint_of, theorem9_bound};
+pub use work::{CycleWork, child_step_bound, footprint_of, theorem9_bound};

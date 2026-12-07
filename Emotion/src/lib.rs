@@ -119,6 +119,7 @@ pub mod engine;
 pub mod equilibrium;
 pub mod error;
 pub mod estimation;
+pub mod facade;
 pub mod linalg;
 pub mod params;
 pub mod records;
@@ -130,15 +131,20 @@ pub mod transition;
 
 pub use adapter::{observe_with_offset, remove_offset, WhitenedPair};
 pub use calibration::{
-    calibrate, calibration_log_likelihood, is_observable, is_observable_schedule,
-    likelihood_invariance_error, minimize, observability_matrix, parameter_recovery_study,
+    calibrate, calibration_log_likelihood, congruence_aligned_errors, congruence_alignment,
+    eigenvalue_relative_error, is_observable, is_observable_schedule, likelihood_invariance_error,
+    minimize, model_from_factor_vec, negative_log_likelihood_or_penalty, observability_matrix,
+    observation_count, parameter_recovery_study, predictive_log_density_per_observation,
     simulate_observation_stream, CalibrationResult, CoordinateTransform, FactorParams,
     ObservationDesign, ObservationStream, OptimizeResult, OptimizerConfig, SdeSimulator,
     StudyConfig, StudyReport, FACTOR_VECTOR_LEN,
 };
 pub use diagnostics::{sanitize_covariance, InnovationDiagnostics, NumericalDiagnostics};
 pub use engine::{Engine, EngineState, ScalarObservation, StepOutcome, TimestampFrame};
-pub use equilibrium::{contraction_factor, equilibrium_point, stationary_covariance};
+pub use equilibrium::{
+    contraction_factor, equilibrium_point, lyapunov_residual, stationary_covariance,
+    stationary_residual,
+};
 pub use error::{Error, Result};
 pub use estimation::{
     assimilate, assimilate_standard, covariance_reduction, observe_update,
@@ -148,8 +154,53 @@ pub use estimation::{
 pub use linalg::{Mat2, Vec2};
 pub use params::ModelParams;
 pub use records::{Reading, Record, RecordKind};
-pub use spectral::Spectral;
+pub use spectral::{reconstruct, Spectral};
 pub use sqrt_filter::{sqrt_assimilate, sqrt_predict_step, SqrtStepOutcome, SquareRootEngine};
 pub use state::{GaussianState, PredictiveDistribution};
 pub use tolerance::Tolerance;
 pub use transition::Transition;
+
+/// The ergonomic import for downstream consumers.
+///
+/// One line — `use emotion_engine::prelude::*;` — brings in the model
+/// parameters, the record language, both streaming estimators, the prediction
+/// and diagnostics surface, the calibration entry points and the error type.
+/// It is a curated subset of [`facade`], chosen so that a *streaming* consumer
+/// never needs a second import while staying free of name collisions.
+///
+/// Use [`facade`] directly when you also need the Component I substrate, the
+/// linear-algebra helpers or the empirical-study types.
+///
+/// ```
+/// use emotion_engine::prelude::*;
+///
+/// let params = ModelParams::new(
+///     [[0.8, 0.22], [0.22, 0.5]],
+///     [0.1, 0.05],
+///     [[0.5477, 0.0], [0.1461, 0.4227]],
+///     [0.4, -0.1],
+///     [[0.7, 0.15], [0.15, 0.45]],
+///     [0.2, -0.12],
+///     0.0,
+/// );
+/// let mut engine = Engine::new(params)?;
+/// engine.process(Record::observe(0.5, 0.3, [1.0, 0.4], 0.2))?;
+/// let reading = engine.process(Record::read(1.0))?.expect("read emits");
+/// assert!(reading.tau == 1.0);
+/// # Ok::<(), Error>(())
+/// ```
+pub mod prelude {
+    pub use crate::adapter::{observe_with_offset, remove_offset, WhitenedPair};
+    pub use crate::calibration::{calibrate, FactorParams, OptimizerConfig, FACTOR_VECTOR_LEN};
+    pub use crate::diagnostics::{InnovationDiagnostics, NumericalDiagnostics};
+    pub use crate::engine::{Engine, EngineState, ScalarObservation, StepOutcome, TimestampFrame};
+    pub use crate::error::{Error, Result};
+    pub use crate::estimation::{ForcingSegment, Innovation};
+    pub use crate::facade::{StreamingEngine, VERSION};
+    pub use crate::linalg::{Mat2, Vec2};
+    pub use crate::params::ModelParams;
+    pub use crate::records::{Reading, Record, RecordKind};
+    pub use crate::sqrt_filter::SquareRootEngine;
+    pub use crate::state::{GaussianState, PredictiveDistribution};
+    pub use crate::tolerance::Tolerance;
+}

@@ -4,6 +4,29 @@ A mathematically rigorous, formally verified architecture and production Rust
 implementation for a discrete-state active-inference engine with a valence
 (emotion) sub-module.
 
+## Documentation (AGI integration)
+
+`Documentation/` is the integration contract: start at
+[`Documentation/README.md`](Documentation/README.md). It covers the architecture
+end to end, the complete API inventory, the unified `Aimee` facade, host
+integration, the error algebra, checkpointing, performance/work accounting,
+verification, the continuous affect substrate, AGI placement guidance, versioning,
+and an FAQ.
+
+```rust
+use active_inference::facade::{Aimee, AimeeConfig};
+use active_inference::model::line_world;
+
+let mut model = line_world(6, 5, 0.1, 0)?;
+let mut agent = Aimee::new(&mut model, AimeeConfig::default())?;   // Algorithm 1
+let step = agent.step(0)?;                                        // perceive→plan→emote→act→learn
+println!("action={} valence={}", step.action, step.valence);
+```
+
+Every public item is re-exported flat at the crate root, `active_inference::prelude`
+curates the common imports, and `active_inference::continuous` exposes the
+`emotion-engine` substrate under one namespace.
+
 ## Deliverables
 
 - **`paper.md`** — the formal mathematics paper. Contains nine theorems

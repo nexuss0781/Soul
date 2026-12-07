@@ -489,6 +489,15 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
         self.model
     }
 
+    /// Mutable access to the model under learning (the learned factors are visible in
+    /// [`CommitMode::Immediate`] mode; in [`CommitMode::Deferred`] mode only after
+    /// [`Learner::flush`]). Symmetric with [`Learner::model`]; exposed so the C9
+    /// orchestrator and the [`crate::facade`] can drive homeostatic factor edits
+    /// without consuming the learner.
+    pub fn model_mut(&mut self) -> &mut M {
+        self.model
+    }
+
     /// Consumes the learner, releasing the model with all learned factors
     /// ([`CommitMode::Deferred`] callers must [`Learner::flush`] first).
     pub fn into_model(self) -> &'a mut M {

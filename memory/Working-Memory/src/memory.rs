@@ -143,6 +143,24 @@ impl Memory {
     pub fn last_mutation_ns(&self) -> u64 {
         self.now
     }
+    /// Advances the record of the latest accepted mutation instant to `at_ns`
+    /// (nanoseconds) when that is later.
+    ///
+    /// Content, identities, telemetry and all activation times are untouched:
+    /// this only moves the clock high-water mark that guards against
+    /// regression — the one piece of state a host must be able to restore when
+    /// several durable layers are re-opened on one timeline.
+    ///
+    /// # Errors
+    ///
+    /// Never fails today; the `Result` keeps the signature uniform with the
+    /// other mutation methods of this engine.
+    pub fn advance_clock(&mut self, at_ns: u64) -> Result<()> {
+        if at_ns > self.now {
+            self.now = at_ns;
+        }
+        Ok(())
+    }
     /// Fixed control state.
     pub fn executive(&self) -> &Executive {
         &self.executive

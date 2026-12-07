@@ -1,0 +1,35 @@
+[workspace]
+resolver = "2"
+members = ["facade"]
+# The four subsystems are independent workspaces of their own (each is also
+# published and CI-tested on its own). They are path dependencies of `facade`,
+# not members of this workspace.
+exclude = [
+    "Sensory-Memory",
+    "Short-Term-Memory",
+    "Working-Memory",
+    "Long-Term-Memory",
+]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/nexuss0781/memory"
+authors = ["Memory Systems Project"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

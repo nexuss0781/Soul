@@ -41,6 +41,11 @@ pub use factor_c::PreferenceFactor;
 pub use factor_d::InitialStateFactor;
 pub use factor_e::HabitFactor;
 pub use factored::{FactoredSpace, kronecker_sparse_mats};
+pub use math::{
+    DEFAULT_SIMPLEX_TOLERANCE, IDEMPOTENT_SIMPLEX_BAND, STRICT_SIMPLEX_TOLERANCE, log_softmax,
+    logsumexp, normalize_weights_in_place, shannon_entropy_masses, softmax,
+    validate_and_normalize_simplex, validate_finite_slice,
+};
 pub use presets::{epistemic_foraging_world, ergodic_chain_world, grid_2d_world, line_world};
 pub use sparse_mat::SparseMat;
 pub use sparse_vec::SparseVec;

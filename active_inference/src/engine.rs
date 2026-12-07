@@ -846,6 +846,45 @@ impl<'m, M: MutableGenerativeModel> Engine<'m, M> {
         &self.learner
     }
 
+    /// Mutable C7 learner, for driving [`Learner::update_likelihood`] /
+    /// [`Learner::update_transition`] / [`Learner::observe`] outside the closed loop
+    /// (e.g. from the [`crate::facade`]). Symmetric with [`Self::learner`]; the
+    /// learned factors are visible through [`Self::model`] in
+    /// [`crate::learn::CommitMode::Immediate`] mode.
+    pub fn learner_mut(&mut self) -> &mut Learner<'m, M> {
+        &mut self.learner
+    }
+
+    /// Read-only C6 emotion cross-connect (discrete [`crate::affect::Affect`] coupled
+    /// to the continuous `emotion_engine` substrate), for AGI introspection of the
+    /// affective state, covariance, and innovation telemetry.
+    pub fn coupling(&self) -> &EmotionCoupling {
+        &self.coupling
+    }
+
+    /// Replace the current filtered belief (dimension must equal $N_S$).
+    ///
+    /// This is the mid-episode counterpart of [`Self::with_belief`]: it does not
+    /// reset the evidence accumulator, step counter, or previous action (unlike
+    /// [`Self::reset`]), so the next [`Self::step`] filters from the injected belief
+    /// through the previous action. Use it to hand off beliefs from an external
+    /// estimator or to resume an episode from a checkpointed belief.
+    ///
+    /// # Errors
+    /// [`ModelError::DimensionMismatch`] if `belief.dimension() != model.n_states()`.
+    pub fn set_belief(&mut self, belief: SparseVec) -> EngineResult<()> {
+        if belief.dimension() != self.learner.model().n_states() {
+            return Err(ModelError::DimensionMismatch {
+                context: "Engine::set_belief(belief)",
+                expected: self.learner.model().n_states(),
+                actual: belief.dimension(),
+            }
+            .into());
+        }
+        self.belief = belief;
+        Ok(())
+    }
+
     /// Cumulative parameter-learning work counters (persist across reset).
     pub fn stats(&self) -> &LearningStats {
         self.learner.stats()

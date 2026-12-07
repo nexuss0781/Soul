@@ -25,6 +25,50 @@ emotional categories, no classifiers, no thresholds. Its outputs are the
 exact conditional state distribution `N(m, P)` and predictive distributions,
 not categorical labels (paper §1).
 
+## Unified API — one facade, one import
+
+Every public capability is gathered into one curated namespace,
+`emotion_engine::facade`, organised by paper component and by role, plus an
+ergonomic prelude. The facade is **additive**: all module paths keep working.
+
+```rust
+use emotion_engine::prelude::*;   // streaming consumers: one import, nothing else
+// use emotion_engine::facade::*; // full space: Component I substrate, linear algebra, study types
+```
+
+| Facade module | Contents |
+|---|---|
+| `facade::parameters` | `ModelParams`, `Tolerance` |
+| `facade::records` | `Record`, `RecordKind`, `Reading`, `ScalarObservation`, `TimestampFrame` |
+| `facade::component_i` | `Spectral`, `Transition`, equilibrium/coupling functions |
+| `facade::component_ii` | `GaussianState`, `PredictiveDistribution`, `Innovation`, both engines, prediction/update functions |
+| `facade::sensors` | offset removal and `WhitenedPair` whitening (§2.2) |
+| `facade::diagnostics_api` | `InnovationDiagnostics`, `NumericalDiagnostics`, `sanitize_covariance` |
+| `facade::calibration_api` | calibration, factor encoding, optimizer, identifiability, empirical study |
+| `facade::linear_algebra` | the full fixed-size `[f64; 2]` substrate |
+| `facade::traits` | `StreamingEngine`, `NumericalHealth`, `MonitorableEngine` |
+
+What the facade adds beyond re-exporting:
+
+* **One engine trait.** `StreamingEngine` is implemented by `Engine` and
+  `SquareRootEngine`, so generic or runtime-selected code (`Box<dyn
+  MonitorableEngine>`) works with either formulation.
+* **Parity.** `SquareRootEngine` now exposes `tolerance()`,
+  `numerical_diagnostics()`, `predict_state()` and
+  `predictive_distribution()`, matching `Engine`; `SqrtStepOutcome` reconstructs
+  its covariances.
+* **Previously hidden APIs.** `stationary_residual`, `lyapunov_residual`,
+  `reconstruct`, `model_from_factor_vec`, `negative_log_likelihood_or_penalty`,
+  `observation_count`, `predictive_log_density_per_observation`,
+  `eigenvalue_relative_error` and the full `linalg` substrate are now reachable
+  from one place; `congruence_aligned_errors` is now `pub`, and
+  `congruence_alignment` is new.
+* **Metadata.** `facade::VERSION`, `facade::STATE_DIMENSION`.
+
+Full integration documentation lives in [`Documentation/`](Documentation/README.md),
+including architecture, complete API reference, AGI integration recipes,
+migration map and verification record.
+
 ## Why Rust
 
 Paper §10 gives the implementation-language verdict: **Rust** over C++. The

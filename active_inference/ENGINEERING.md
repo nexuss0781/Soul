@@ -332,11 +332,43 @@ src/
   candidates.rs   // C8  beam search
   engine.rs       // C9  Engine::step (Algorithm 1)
   work.rs         // Theorem 9 CycleWork bound (per-cycle accounting)
+  facade.rs       // integration facade: Aimee, AimeeConfig, AimeeError + wrappers
+  prelude.rs      // curated glob import
 examples/
   prelinguistic_lessons.rs // §L/§M pre-linguistic learning demo
 tests/
   verify.rs       // C10 §A–§M regression suite
+  c1..c9, facade.rs // per-component + facade integration gates
+Documentation/    // AGI integration contract (architecture, API, facade, errors,
+                  // checkpointing, performance, verification, emotion, guide, FAQ)
 ```
+
+### C11 — Facade (added after C1–C10)
+
+`facade.rs` is not a new mathematical component: it is the **single integration
+interface** over C1–C9. It adds no math and delegates every call to a frozen
+component API.
+
+| Item | Contract |
+|------|----------|
+| `Aimee<'m, M>` | the Algorithm-1 closed loop over `Engine`; `step`, `act`, `reset`, `set_belief`, telemetry getters, C7 driving, `model`/`learner` escape hatches |
+| `AimeeConfig` | `Copy` builder over `EngineConfig`; validation deferred to `Aimee::new` |
+| `AimeeError` / `AimeeResult` | unified error algebra over all 12 component error types, with `From` + `source` |
+| stateless wrappers | `perceive`, `predict`, `evaluate(_policy/_policies)`, `select`, `candidates`, `affective_charge`, `charge_bound`, `checkpoint_model`/`restore_model` (+ streaming) |
+
+Supporting surface changes in the same release: the crate root re-exports **every**
+public item flat (the literal free functions, math primitives, presets, and
+`charge_bound`, `child_step_bound`, `default_affective_params`, `crc32_ieee`,
+`kronecker_sparse_mats`); `prelude` curates the common imports; `continuous`
+re-exports the `emotion-engine` substrate; and three introspection gaps were
+filled (`Learner::model_mut`, `Engine::learner_mut`, `Engine::coupling`,
+`Engine::set_belief`).
+
+Name policy: eight facade wrappers share a name with a component function
+(`select`, `evaluate`, `evaluate_policy`, `evaluate_policies`, `candidates`,
+`generate_candidates`, `predict_observation`, `charge_bound`). The crate root
+re-exports the **component** versions and the agent types; the wrappers live under
+`facade::`. See `Documentation/FACADE.md`.
 
 This isolates the emotion component (`affect.rs`) as a single, independently
 testable unit, matching the brief's requirement to develop the emotion component

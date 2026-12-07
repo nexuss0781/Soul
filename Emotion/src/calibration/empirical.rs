@@ -573,17 +573,39 @@ fn mat_frobenius(m: &Mat2) -> f64 {
     (m[0][0] * m[0][0] + m[0][1] * m[0][1] + m[1][0] * m[1][0] + m[1][1] * m[1][1]).sqrt()
 }
 
+/// Best-fit orthogonal coordinate alignment `T` between the eigenbases of
+/// `true_model.a` and `fitted.a` (paper §5.2, §5.3 step 4).
+///
+/// Returns `T = U_fit U_trueᵀ`, the (rotation or reflection) coordinate change
+/// that maps the true eigenbasis onto the fitted one. Because Proposition 8
+/// leaves the parameters defined only up to an invertible `T`, this is the
+/// canonical alignment under which parameter errors become comparable; it is
+/// non-unique (eigenvector signs), so treat derived errors as inspection-only.
+pub fn congruence_alignment(true_model: &ModelParams, fitted: &ModelParams) -> Mat2 {
+    let u_true = symmetric_eigenbasis(&true_model.a);
+    let u_fit = symmetric_eigenbasis(&fitted.a);
+    mul(&u_fit, &transpose(&u_true))
+}
+
 /// Compute the best-fit orthogonal coordinate alignment `T` (matching the
 /// eigenbases of `A`) and return the congruence-aligned Frobenius/Euclidean
-/// errors of `A`, `D`, `μ`, `m₀` (paper §5.2, §5.3 step 4).
-fn congruence_aligned_errors(
+/// errors `(‖ΔA‖_F, ‖ΔD‖_F, ‖Δμ‖₂, ‖Δm₀‖₂)` of paper §5.2, §5.3 step 4.
+///
+/// `ΔA = A_fit − T A_true T⁻¹`, `ΔD = D_fit − T D_true Tᵀ`,
+/// `Δμ = μ_fit − T μ_true`, `Δm₀ = (m₀)_fit − T (m₀)_true`, with `T` the
+/// orthogonal alignment returned by [`congruence_alignment`].
+///
+/// These errors first quotient out the rotation/reflection non-identifiability
+/// of Proposition 8, so they are comparable across fits; they remain
+/// **inspection-only** because `T` is not unique. The rotation-invariant
+/// spectrum error of `A` is [`eigenvalue_relative_error`], which needs no
+/// alignment at all and is the primary recovery metric.
+pub fn congruence_aligned_errors(
     true_model: &ModelParams,
     fitted: &ModelParams,
 ) -> (f64, f64, f64, f64) {
-    let u_true = symmetric_eigenbasis(&true_model.a);
-    let u_fit = symmetric_eigenbasis(&fitted.a);
     // T = U_fit · U_trueᵀ maps the true eigenbasis onto the fitted one.
-    let t = mul(&u_fit, &transpose(&u_true));
+    let t = congruence_alignment(true_model, fitted);
     let t_inv = inverse(&t).expect("orthogonal T is invertible");
 
     let a_aligned = mat_frobenius(&sub_mat(&fitted.a, &mul(&mul(&t, &true_model.a), &t_inv)));
