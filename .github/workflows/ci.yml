@@ -1,0 +1,25 @@
+name: unified-model-ci
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test unified model
+        run: cargo test --workspace
+      - name: Run reward-and-penalty lesson and export model knowledge
+        run: cargo run --release -- demo 40 8 artifacts
