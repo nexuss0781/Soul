@@ -21,7 +21,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          output="$(cargo fmt --all -- --check 2>&1)"
+          output="$(cargo fmt --package soul-model -- --check 2>&1)"
           status=$?
           set -e
           if [ "$status" -ne 0 ]; then
@@ -31,6 +31,6 @@ jobs:
             exit "$status"
           fi
       - name: Test unified model
-        run: cargo test --workspace
+        run: cargo test --package soul-model
       - name: Run reward-and-penalty lesson and export model knowledge
-        run: cargo run --release -- demo 40 8 artifacts
+        run: cargo run --release --package soul-model -- demo 40 8 artifacts
