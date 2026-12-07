@@ -18,7 +18,18 @@ jobs:
         with:
           components: rustfmt
       - name: Check formatting
-        run: cargo fmt --all -- --check
+        shell: bash
+        run: |
+          set +e
+          output="$(cargo fmt --all -- --check 2>&1)"
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            while IFS= read -r line; do
+              echo "::error::$line"
+            done <<< "$output"
+            exit "$status"
+          fi
       - name: Test unified model
         run: cargo test --workspace
       - name: Run reward-and-penalty lesson and export model knowledge
