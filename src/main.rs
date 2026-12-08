@@ -69,9 +69,8 @@ fn demo(
             last.expected_precision, last.inferred_precision
         );
     }
-    let evidence = report.evidence.clone();
     model.memory_mut().checkpoint()?;
-    model.export_knowledge_with_evidence(&report, artifacts, evidence.as_ref())?;
+    model.export_knowledge(&report, artifacts)?;
     println!("artifacts written to {}", artifacts.display());
     println!(
         "  {}/soul-model.aiwm, lesson-knowledge.json, memory/MANIFEST.json, memory/episodes.lep",

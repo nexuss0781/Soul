@@ -229,6 +229,9 @@ pub struct SoulModel {
     semantics: memory::LessonSemantics,
     rng: u64,
     ticks: u64,
+    /// Evidence exported by the most recent training run, so a checkpoint taken
+    /// afterwards is complete without re-deriving it.
+    evidence: Option<LearningEvidence>,
 }
 
 impl SoulModel {
@@ -240,6 +243,7 @@ impl SoulModel {
             semantics: memory::LessonSemantics::new(),
             rng: 0xD00D,
             ticks: 0,
+            evidence: None,
         })
     }
 
@@ -256,6 +260,7 @@ impl SoulModel {
             semantics: memory::LessonSemantics::new(),
             rng: 0xD00D,
             ticks: 0,
+            evidence: None,
         })
     }
 
@@ -283,6 +288,7 @@ impl SoulModel {
             semantics: memory::LessonSemantics::new(),
             rng: 0xD00D,
             ticks: 0,
+            evidence: None,
         };
         if let Some(bytes) = &checkpoint.evidence {
             let evidence = decode_evidence(bytes)?;
@@ -412,6 +418,7 @@ impl SoulModel {
 
         let stats = self.memory.stats();
         let evidence = Some(engine.learner().export_evidence());
+        self.evidence = evidence.clone();
         Ok(LessonReport {
             events,
             p_reward_lean: engine.model().likelihood().prob(0, 1),
@@ -557,17 +564,20 @@ impl SoulModel {
         self.world.to_bytes()
     }
 
-    /// The learning evidence accumulated by training, as `ALPH1` bytes (`None`
-    /// when no learner is attached — this runtime trains through a per-run
-    /// engine, so evidence is exported from that engine's learner; see
-    /// [`Self::practice_with`] runs and [`Self::evidence`]).
-    pub fn evidence(&self) -> LearningEvidence {
-        LearningEvidence {
-            learning_rate: 1.0,
-            prior: PriorKind::Flat { alpha0: 1.0 },
-            commit: EvidenceCommit::Immediate,
-            ..LearningEvidence::default()
-        }
+    /// The evidence exported by the most recent training run.
+    ///
+    /// `None` before any practice and on a runtime resumed from factors only.
+    /// It is the same snapshot [`LessonReport::evidence`] carries, retained so
+    /// [`Self::snapshot`] can build a complete checkpoint without threading the
+    /// report through.
+    pub const fn evidence(&self) -> Option<&LearningEvidence> {
+        self.evidence.as_ref()
+    }
+
+    /// A complete checkpoint of the current runtime: factors, the last
+    /// evidence snapshot (when one exists), and the memory root.
+    pub fn snapshot(&self) -> SoulResult<SoulCheckpoint> {
+        self.checkpoint(self.evidence.as_ref())
     }
 
     /// Folds a snapshot into the model's rows: restores evidence after a checkpoint.
@@ -606,7 +616,8 @@ impl SoulModel {
         report: &LessonReport,
         directory: impl AsRef<Path>,
     ) -> SoulResult<()> {
-        self.export_knowledge_with_evidence(report, directory, None)
+        let evidence = self.evidence.clone();
+        self.export_knowledge_with_evidence(report, directory, evidence.as_ref())
     }
 
     /// [`Self::export_knowledge`] with an explicit evidence snapshot to persist.
@@ -919,5 +930,12 @@ mod tests {
         assert!(on.recalled_events() > 0);
         assert_eq!(off.recalled_events(), 0);
         assert_ne!(on, off);
+        // The evidence of the training run is retained for checkpointing.
+        let snapshot = with_memory.snapshot().unwrap();
+        assert!(snapshot.evidence.is_some());
+        assert_eq!(
+            with_memory.evidence().map(LearningEvidence::total_mass),
+            on.evidence.as_ref().map(LearningEvidence::total_mass)
+        );
     }
 }
