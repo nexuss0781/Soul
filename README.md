@@ -117,3 +117,10 @@ factors *and* evidence survive a checkpoint, that every store reopens through it
 own format with a manifest that still agrees, that the optional trace store is
 valid or explicitly absent, that corrupted stores fail closed, and that memory on
 vs off changes the report.
+
+## Standalone sample identity discovery
+
+[`Perception/Text`](Perception/Text/README.md) is a dependency-free workspace crate
+for discovering stable symbol ids from opaque, already-framed byte samples. It
+includes its own `SYM1` store and acceptance tests (`cargo test -p text-perception`).
+It is not yet wired into `SoulModel` or its memory manifest.
