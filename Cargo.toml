@@ -11,6 +11,7 @@ active-inference = { path = "active_inference" }
 memory-systems = { path = "memory/facade" }
 
 [workspace]
+members = ["Perception/Text"]
 resolver = "2"
 exclude = ["Emotion", "active_inference", "memory"]
 

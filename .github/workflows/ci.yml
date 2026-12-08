@@ -44,3 +44,17 @@ jobs:
         run: cargo run --release --package soul-model -- demo 40 8 artifacts
       - name: Prove that a resume continues the lesson
         run: cargo run --release --package soul-model -- resume artifacts
+
+  text-perception:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.89.0
+        with:
+          components: rustfmt, clippy
+      - name: Check opaque sample inventory
+        run: |
+          cargo fmt --package text-perception
+          git diff --exit-code -- Perception/Text
+          cargo clippy --package text-perception --all-targets -- -D warnings
+          cargo test --package text-perception
