@@ -13,13 +13,13 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: rustfmt
       - name: Check formatting
         shell: bash
-        run: |
+        run: |-
           set +e
           output="$(cargo fmt --package soul-model -- --check 2>&1)"
           status=$?
@@ -32,5 +32,15 @@ jobs:
           fi
       - name: Test unified model
         run: cargo test --package soul-model
+      - name: Test active inference
+        run: cargo test --package active-inference
+      - name: Test the emotion engine (both copies this repository builds)
+        run: |
+          cargo test --manifest-path Emotion/Cargo.toml
+          cargo test --manifest-path active_inference/Emotion/Cargo.toml
+      - name: Test the memory workspace
+        run: cargo test --manifest-path memory/Cargo.toml
       - name: Run reward-and-penalty lesson and export model knowledge
         run: cargo run --release --package soul-model -- demo 40 8 artifacts
+      - name: Prove that a resume continues the lesson
+        run: cargo run --release --package soul-model -- resume artifacts
