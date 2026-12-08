@@ -11,8 +11,8 @@ dependency is introduced for serialization, hashing, or JSON.
 
 **Verified state (all run locally, full workspaces):**
 
-- `cargo test --package soul-model` → **85 passed, 0 failed**
-  (68 unit/lib + 16 contract integration + 1 doctest).
+- `cargo test --package soul-model` → **86 passed, 0 failed**
+  (69 unit/lib + 16 contract integration + 1 doctest).
 - `cargo test --package active-inference` → **91 unit + 120 integration, 0 failed**.
 - `cargo test --manifest-path Emotion/Cargo.toml` and
   `--manifest-path active_inference/Emotion/Cargo.toml` → all suites pass,

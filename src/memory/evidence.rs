@@ -177,19 +177,18 @@ pub fn decode_evidence(bytes: &[u8]) -> MemoryResult<LearningEvidence> {
 
 /// Writes evidence to `path` atomically, preserving the file's generation line.
 ///
-/// A rewrite of an existing file keeps its creation instant and incremented
+/// A rewrite of an existing file keeps its creation instant and increments its
 /// generation; a first write starts generation `1`.
 pub fn write_evidence(path: &Path, evidence: &LearningEvidence) -> MemoryResult<()> {
-    let generation = read_evidence_header(path).map_or(0, |header| header.generation) + 1;
-    let created_ns = read_evidence_header(path).map_or(0, |header| header.created_ns);
-    write_atomic(
-        path,
-        &encode_evidence_at(evidence, created_ns, created_ns, generation)?,
-    )
+    write_evidence_at(path, evidence, 0, 0, 0)
 }
 
 /// Writes evidence at an explicit instant and generation.
-#[allow(dead_code)]
+///
+/// `created_ns`, `updated_ns` and `generation` of an existing file are read
+/// back first, so a rewrite continues the file's history instead of resetting
+/// it. Passing explicit values through `write_evidence_at` overrides that for
+/// import/export paths.
 pub fn write_evidence_at(
     path: &Path,
     evidence: &LearningEvidence,
@@ -197,6 +196,16 @@ pub fn write_evidence_at(
     updated_ns: u64,
     generation: u64,
 ) -> MemoryResult<()> {
+    let previous = read_evidence_header(path);
+    let created_ns = match &previous {
+        Some(header) if header.created_ns() != 0 => header.created_ns(),
+        _ => created_ns,
+    };
+    // A first write is generation 1 unless the caller names one explicitly.
+    let generation = previous.as_ref().map_or_else(
+        || generation.max(1),
+        |header| header.generation().saturating_add(1),
+    );
     write_atomic(
         path,
         &encode_evidence_at(evidence, created_ns, updated_ns, generation)?,
@@ -516,5 +525,27 @@ mod tests {
             decode_evidence(&encode_evidence(&evidence).unwrap()),
             Err(MemoryError::Corrupt { .. })
         ));
+    }
+
+    #[test]
+    fn rewriting_evidence_keeps_its_history_line() {
+        let dir = std::env::temp_dir().join(format!("soul-alpha-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("soul-model.alpha");
+        let evidence = sample();
+
+        write_evidence_at(&path, &evidence, 100, 200, 0).unwrap();
+        let first = read_evidence_header(&path).unwrap();
+        assert_eq!(first.generation(), 1);
+        assert_eq!(first.created_ns(), 100);
+        assert_eq!(first.updated_ns(), 200);
+
+        write_evidence_at(&path, &evidence, 300, 400, 0).unwrap();
+        let second = read_evidence_header(&path).unwrap();
+        assert_eq!(second.generation(), 2, "the generation advances");
+        assert_eq!(second.created_ns(), 100, "creation is preserved");
+        assert_eq!(second.updated_ns(), 400);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

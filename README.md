@@ -106,7 +106,7 @@ branches, so disabling them changes speed of access, never the record.
 cargo test --package soul-model
 ```
 
-85 `soul-model` tests: 68 unit tests across the memory stores, the episode codec,
+86 `soul-model` tests: 69 unit tests across the memory stores, the episode codec,
 recovery, retention, caps, checkpoints, the affect-loop snapshot and manifest
 agreement, 16 contract integration tests in `tests/memory_contract.rs`, and 1
 doctest. The supporting crates are green too: `active-inference` (91 unit + 120
