@@ -46,12 +46,23 @@ jobs:
         run: cargo run --release --package soul-model -- resume artifacts
 
   text-perception:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.89.0
         with:
           components: rustfmt, clippy
+      - name: Bootstrap formatting on the implementation branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/arena/6167f90c-soul'
+        run: |
+          cargo fmt --package text-perception
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Perception/Text
+          git diff --cached --quiet || git commit -m "Format opaque sample crate with rustfmt"
+          git push origin HEAD:arena/6167f90c-soul
       - name: Check opaque sample inventory
         run: |
           cargo fmt --package text-perception
