@@ -197,10 +197,12 @@ dependency is introduced for serialization, hashing, or JSON.
 - [x] **M-15** semantic memory: `LessonSemantics` folds each episode into a
       per-context contingency `P(success | context)` in the shipped long-term
       engine's semantic branch (`stage/{s}/sem/{ctx}`).
-- [x] **M-16** procedural memory: repeated successful actions are strengthened
+- [x] **M-16** procedural memory: each repeated successful action strengthens
       through the long-term engine's `practice()` bookkeeping
-      (`stage/{s}/proc/{ctx}/act/{action:04}`), with the engine's own
-      `strength = 1 - (1+n)^-0.4` skill curve.
+      (`stage/{s}/proc/{ctx}/act/{action:04}`), and `recall_procedure` reports the
+      strongest action with the engine's own `practices` count (skill curve
+      `1 - (1+n)^-0.4`). Lookups go through a bounded
+      `(stage, context, action)` index rather than a scan.
 
 ## 10. Tests and acceptance (§13)
 
