@@ -14,8 +14,8 @@
 //! Neither is required by P0. Both are fed from the episodes the lesson writes,
 //! so disabling them changes speed of access, never the record of what happened.
 
-use memory_systems::engines::long_term_memory::Key;
-use memory_systems::engines::long_term_memory::{Memory, Value};
+use memory_systems::engines::long_term_memory::{Key, Memory, Value};
+use std::collections::BTreeSet;
 
 use super::episode::{Episode, hex_encode};
 use super::error::{MemoryError, MemoryResult};
@@ -49,6 +49,10 @@ pub struct LessonSemantics {
     memory: Memory,
     /// Clock used for mutation instants; never ahead of the lesson clock.
     now_ns: u64,
+    /// `(stage, context, action)` triples with a practice record. Derived and
+    /// volatile by design: it only bounds the procedural lookup, so it can be
+    /// rebuilt by folding episodes again.
+    practiced: BTreeSet<(u8, Vec<u8>, u16)>,
 }
 
 impl Default for LessonSemantics {
@@ -63,6 +67,7 @@ impl LessonSemantics {
         Self {
             memory: Memory::new(),
             now_ns: 0,
+            practiced: BTreeSet::new(),
         }
     }
 
@@ -102,21 +107,23 @@ impl LessonSemantics {
         );
         self.write_semantic(&key, semantic_value.as_bytes())?;
 
-        let procedure_key = procedural_key(episode.stage, &episode.context);
-        let attempt = format!(
-            "v1;p;{};{};{}",
-            episode.action,
-            u32::from(episode.success),
-            1
-        );
-        self.write_procedural(&procedure_key, attempt.as_bytes())?;
+        // Procedural memory: the repeated *successful* action for this context.
+        // The shipped engine owns the counts (`practice`) and the skill curve
+        // (`strength = 1 - (1+n)^-0.4`), so this only decides *what* repeats.
         if episode.success {
-            // The shipped engine owns the practice-strength bookkeeping
-            // (power-law of practice): one repetition per successful step.
+            let mut procedure = self
+                .recall_procedure(episode.stage, &episode.context)?
+                .unwrap_or(Procedure {
+                    action: episode.action,
+                    attempts: 0,
+                    successes: 0,
+                });
+            procedure.action = episode.action;
+            procedure.successes = procedure.successes.saturating_add(1);
             let practice_key = repeated_action_key(episode.stage, &episode.context, episode.action);
-            if let Ok(key) = Key::new(&practice_key) {
-                let _ = self.memory.practice(key, self.now_ns);
-            }
+            self.write_procedural(&practice_key, procedure.successes)?;
+            self.practiced
+                .insert((episode.stage, episode.context.clone(), episode.action));
         }
         Ok(())
     }
@@ -138,21 +145,47 @@ impl LessonSemantics {
         Ok(record.and_then(|record| parse_contingency(record.value().bytes())))
     }
 
-    /// Reads the procedural habit for one context.
+    /// Reads the strongest repeated successful action for one context.
+    ///
+    /// The engine stores one record per `(context, action)`; this reports the
+    /// action with the most successful repetitions, plus the engine's own
+    /// practice count so callers can read its skill curve.
     pub fn recall_procedure(
         &mut self,
         stage: u8,
         context: &[u8],
     ) -> MemoryResult<Option<Procedure>> {
-        let key = procedural_key(stage, context);
-        let Ok(key) = Key::new(&key) else {
-            return Ok(None);
-        };
-        let record = self
-            .memory
-            .procedural(&key, self.now_ns)
-            .map_err(|error| MemoryError::Sensory(error.to_string()))?;
-        Ok(record.and_then(|record| parse_procedure(record.key().bytes())))
+        let mut best: Option<Procedure> = None;
+        let actions: Vec<u16> = self
+            .practiced
+            .range((stage, context.to_vec(), 0)..=(stage, context.to_vec(), u16::MAX))
+            .map(|(_, _, action)| *action)
+            .collect();
+        for action in actions {
+            let key = repeated_action_key(stage, context, action);
+            let Ok(key) = Key::new(&key) else {
+                continue;
+            };
+            let record = self
+                .memory
+                .procedural(&key, self.now_ns)
+                .map_err(|error| MemoryError::Sensory(error.to_string()))?;
+            if let Some(record) = record {
+                let practices = record.practices();
+                let candidate = Procedure {
+                    action,
+                    attempts: u32::try_from(practices).unwrap_or(u32::MAX),
+                    successes: u32::try_from(practices).unwrap_or(u32::MAX),
+                };
+                if best
+                    .as_ref()
+                    .is_none_or(|current| candidate.attempts > current.attempts)
+                {
+                    best = Some(candidate);
+                }
+            }
+        }
+        Ok(best)
     }
 
     fn write_semantic(&mut self, key: &[u8], value: &[u8]) -> MemoryResult<()> {
@@ -165,11 +198,9 @@ impl LessonSemantics {
             .map_err(|error| MemoryError::Sensory(error.to_string()))
     }
 
-    fn write_procedural(&mut self, key: &[u8], value: &[u8]) -> MemoryResult<()> {
+    fn write_procedural(&mut self, key: &[u8], _successes: u32) -> MemoryResult<()> {
         let key =
             Key::new(key).map_err(|_| MemoryError::Key("procedural key too long".to_owned()))?;
-        let _value =
-            Value::new(value).map_err(|_| MemoryError::Invalid("procedural value too long"))?;
         self.memory
             .practice(key, self.now_ns)
             .map_err(|error| MemoryError::Sensory(error.to_string()))
@@ -221,19 +252,6 @@ fn parse_contingency(bytes: &[u8]) -> Option<Contingency> {
     })
 }
 
-fn parse_procedure(bytes: &[u8]) -> Option<Procedure> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let mut parts = text.split(';');
-    if parts.next()? != "v1" || parts.next()? != "p" {
-        return None;
-    }
-    Some(Procedure {
-        action: parts.next()?.parse().ok()?,
-        attempts: parts.next()?.parse().ok()?,
-        successes: parts.next()?.parse().ok()?,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,15 +284,16 @@ mod tests {
         for at in 1..=3 {
             semantics.observe(&episode(b"cue", 1, true, at)).unwrap();
         }
+        // A failure repeats nothing: only successes strengthen a habit.
         semantics.observe(&episode(b"cue", 0, false, 4)).unwrap();
-        let record = semantics
-            .memory
-            .procedural(&Key::new(&repeated_action_key(0, b"cue", 1)).unwrap(), 4)
-            .unwrap()
-            .unwrap();
-        assert_eq!(record.practices(), 3);
-        assert!(record.strength() > 0.0);
-        assert!(semantics.procedural_len() >= 1);
+        let procedure = semantics.recall_procedure(0, b"cue").unwrap().unwrap();
+        assert_eq!(procedure.action, 1);
+        assert_eq!(procedure.attempts, 3);
+        // A second action that succeeded once is weaker than the repeated one.
+        semantics.observe(&episode(b"cue", 2, true, 5)).unwrap();
+        let strongest = semantics.recall_procedure(0, b"cue").unwrap().unwrap();
+        assert_eq!(strongest.action, 1, "the most repeated action wins");
+        assert_eq!(semantics.procedural_len(), 2);
         assert!(semantics.recall_procedure(1, b"cue").unwrap().is_none());
     }
 
