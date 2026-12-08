@@ -9,26 +9,37 @@ Status legend: `[ ]` pending · `[~]` in progress · `[x]` done and tested.
 Everything below is implemented inside this repository; no new crate
 dependency is introduced for serialization, hashing, or JSON.
 
-**Verified state (all run locally, full workspaces):**
+**Verified state — GitHub Actions, run `48032794019`, job `verify`: success,
+zero annotations.** Every step green:
 
-- `cargo test --package soul-model` → **86 passed, 0 failed**
-  (69 unit/lib + 16 contract integration + 1 doctest).
-- `cargo test --package active-inference` → **91 unit + 120 integration, 0 failed**.
-- `cargo test --manifest-path Emotion/Cargo.toml` and
-  `--manifest-path active_inference/Emotion/Cargo.toml` → all suites pass,
-  including the new exact-restore tests.
-- `cargo test --manifest-path memory/Cargo.toml` → **66, 0 failed**.
-- `cargo run --release --package soul-model -- demo 40 8 artifacts` → succeeds.
-- `cargo fmt --check`: clean on every touched file (verified with a rustfmt
-  build; the sandbox toolchain ships no `cargo-fmt` component).
-- `cargo build --release --package soul-model` → clean, no warnings.
+| Step | Result |
+| --- | --- |
+| Check formatting (`cargo fmt --package soul-model -- --check`) | success |
+| Test unified model | success |
+| Test active inference | success |
+| Test the emotion engine (both copies) | success |
+| Test the memory workspace | success |
+| Run reward-and-penalty lesson and export model knowledge | success |
+| Prove that a resume continues the lesson | success |
 
-**Repository setting, not code:** GitHub Actions cannot start any job —
-annotations read *"The job was not started because recent account payments have
-failed or your spending limit needs to be increased."* The workflow triggers on
-push, so runs are created; they fail in under two seconds with zero steps
-executed. The three CI steps were reproduced locally instead (format check, the
-package test suite, and the release demo above).
+**Verified locally, whole workspaces (doctests included):**
+
+| Crate | Tests |
+| --- | --- |
+| `soul-model` | 86 passed, 0 failed (69 unit + 16 contract + 1 doctest) |
+| `active-inference` | 278 passed, 0 failed |
+| `emotion-engine` (`Emotion/`) | 100 passed, 0 failed |
+| `emotion-engine` (`active_inference/Emotion/`) | 86 passed, 0 failed |
+| `memory` workspace | 66 passed, 0 failed |
+
+`cargo build --release --package soul-model` → clean, zero warnings.
+`cargo fmt --check` clean on every file this branch touches.
+
+_History:_ earlier runs on this branch (for example `48020899141`) failed
+before executing anything — the annotation read *"The job was not started
+because recent account payments have failed or your spending limit needs to be
+increased."* Once the repository's Actions quota was cleared, run `48032794019`
+executed every step and passed.
 
 ---
 
