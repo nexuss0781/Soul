@@ -29,13 +29,13 @@
 //! heap allocations and no loops over history — achieving `Θ(n)` total work
 //! and `O(1)` working memory for `n` records.
 
-use crate::diagnostics::{check_engine_covariance, InnovationDiagnostics, NumericalDiagnostics};
+use crate::diagnostics::{InnovationDiagnostics, NumericalDiagnostics, check_engine_covariance};
 use crate::error::{Error, Result};
 use crate::estimation::{
-    assimilate, predict_piecewise, predict_step, predictive_measurement as predictive_of,
-    ForcingSegment, Innovation,
+    ForcingSegment, Innovation, assimilate, predict_piecewise, predict_step,
+    predictive_measurement as predictive_of,
 };
-use crate::linalg::{require_finite_matrix, require_finite_vec, vec_finite, Mat2, Vec2};
+use crate::linalg::{Mat2, Vec2, require_finite_matrix, require_finite_vec, vec_finite};
 use crate::params::ModelParams;
 use crate::records::{Reading, Record, RecordKind};
 use crate::spectral::Spectral;
@@ -192,6 +192,72 @@ impl Engine {
             m: params.m0,
             p: p0,
             log_likelihood: 0.0,
+            spec,
+            d,
+            a: params.a,
+            mu: params.mu,
+            tolerance: params.tolerance,
+            innov_diag: InnovationDiagnostics::new(),
+            num_diag,
+            last_innovation: None,
+        })
+    }
+
+    /// Re-initialize an engine from validated parameters **and** an explicit
+    /// maintained state, so a checkpointed engine resumes exactly instead of
+    /// restarting from the prior.
+    ///
+    /// This is the restore half of [`Engine::state`]: the parameters supply the
+    /// fixed `(A, μ, L)` and the tolerance policy, while `state` supplies the
+    /// whole transactional tuple `(t, u, m, P, ℓ)`. The state is validated
+    /// exactly like a processed record would be — finite values, `P` positive
+    /// definite to the declared tolerance — so a corrupted snapshot is a
+    /// reported failure rather than a fabricated posterior.
+    ///
+    /// # Errors
+    ///
+    /// [`Error`] if `params` is inadmissible or `state` is not a valid engine
+    /// state for those parameters (non-finite entries, a covariance that fails
+    /// the SPD check, or a non-finite log-likelihood).
+    pub fn with_state(params: ModelParams, state: EngineState) -> Result<Self> {
+        params.validate()?;
+        let d = params.diffusion();
+        let spec = Spectral::new(&params.a, &params.tolerance)?;
+        let mut num_diag = NumericalDiagnostics::new();
+        let p = check_engine_covariance(
+            &state.p,
+            &params.tolerance,
+            "restored covariance P",
+            &mut num_diag,
+        )?;
+        require_finite_vec(&state.u, "restored input u")?;
+        require_finite_vec(&state.m, "restored mean m")?;
+        if !state.t.is_finite() {
+            return Err(Error::NonFinite {
+                context: "restored state t",
+                value: state.t,
+            });
+        }
+        if !state.log_likelihood.is_finite() {
+            return Err(Error::NonFinite {
+                context: "restored state log-likelihood",
+                value: state.log_likelihood,
+            });
+        }
+        if state.t < params.t0 {
+            // The maintained clock can never run before the declared initial
+            // instant; refusing keeps `predict` monotone after the restore.
+            return Err(Error::NonFinite {
+                context: "restored state t precedes t0",
+                value: state.t,
+            });
+        }
+        Ok(Engine {
+            t: state.t,
+            u: state.u,
+            m: state.m,
+            p,
+            log_likelihood: state.log_likelihood,
             spec,
             d,
             a: params.a,

@@ -1,3 +1,4 @@
 /target/
 /artifacts/
 /node_modules/
+/Cargo.lock

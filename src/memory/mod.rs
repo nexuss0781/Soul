@@ -1,0 +1,1057 @@
+//! # Lesson memory — the P0/P1 episodic contract for the first lessons
+//!
+//! This module is the root-level wrapper the memory specification asks for
+//! (memory spec §7). It is deliberately smaller than the shipped four-layer
+//! architecture: it owns **typed episodes**, a **lesson clock**, three **query
+//! paths**, **affect tagging**, **persistence with one format per store**, and a
+//! manifest that is the only cross-store index.
+//!
+//! ```text
+//! LessonMemory
+//!   ├─ SensoryBuffer   volatile memory-systems façade (+ optional LTR1 mirror)
+//!   ├─ EpisodeStore    required  memory/episodes.lep   LEP1
+//!   ├─ TraceStore      optional  memory/traces.ltr     LTR1
+//!   └─ MemoryManifest  required  memory/MANIFEST.json  JSON
+//! ```
+//!
+//! `soul-model.aiwm` (model factors) and `soul-model.alpha` (learning evidence)
+//! live beside the memory directory and are owned by [`crate::SoulModel`].
+//!
+//! ## Design rules
+//!
+//! 1. **One owner per file.** A store never writes another store's file; the
+//!    manifest records cross-store consistency.
+//! 2. **Explicit time.** Every store takes an instant; nothing reads a hidden
+//!    clock. The lesson clock is persisted so a restart resumes monotonically.
+//! 3. **Fail closed.** Unknown magic or an unknown major version is an error,
+//!    never a silent reinterpretation. Only an incomplete *final* record is
+//!    repaired, and the repair is reported.
+//! 4. **Affect lives in the episode.** Valence and precision are stored once,
+//!    inside the record — never in a second file that could disagree.
+//!
+//! ## Example
+//!
+//! ```
+//! use soul_model::memory::{Episode, LessonMemory, MemoryOpenOptions};
+//! use memory_systems::Sense;
+//!
+//! let mut memory = LessonMemory::open_volatile()?;
+//! let at = memory.tick();
+//! let trace = memory.sense(Sense::Haptic, b"good", 1, at)?;
+//! let mut episode = Episode::new(0, 0, 0, at, b"cue:red");
+//! episode.trace_ids.push(trace.id);
+//! episode.world_outcome = b"good".to_vec();
+//! episode.teacher_signal = 1;
+//! let key = memory.record(&episode)?;
+//! assert_eq!(memory.recall(&key)?.as_ref(), Some(&episode));
+//! assert_eq!(memory.recall_context(0, b"cue:red", 8)?.len(), 1);
+//! assert!(memory.retention(&key)? <= 1.0);
+//! # Ok::<(), soul_model::memory::MemoryError>(())
+//! ```
+
+mod emotion;
+mod episode;
+mod episodes;
+mod error;
+mod evidence;
+mod format;
+mod manifest;
+mod semantic;
+mod sensory;
+mod traces;
+
+use std::path::{Path, PathBuf};
+
+pub use emotion::{
+    EMOTION_ENCODED_LEN, EMOTION_MAGIC, EMOTION_VERSION, EmotionSnapshot, decode_emotion,
+    encode_emotion,
+};
+pub use episode::{
+    Episode, FLAG_NO_TEACHER, FLAG_PROBE, MAX_ENCODED_BYTES, MAX_FIELD_BYTES, MAX_KEY_BYTES,
+    MAX_TRACES, SCHEMA_VERSION, hex_decode, hex_encode,
+};
+pub use episodes::{
+    EPISODES_MAGIC, EPISODES_VERSION, EpisodeStore, RecoveryReport, StoreStats, power_retention,
+};
+pub use error::{MemoryError, MemoryResult};
+pub use evidence::{
+    EVIDENCE_VERSION, EvidenceCommit, EvidenceHeader, EvidenceMatrix, LearningEvidence, PriorKind,
+    decode_evidence, encode_evidence, read_evidence, read_evidence_header, write_evidence,
+    write_evidence_at,
+};
+pub use format::{checksum_hex, fnv1a64, write_atomic};
+pub use manifest::{JsonValue, MANIFEST_FILE, MANIFEST_FORMAT, MemoryManifest, StoreEntry};
+pub use semantic::{
+    Contingency, LessonSemantics, Procedure, procedural_key, repeated_action_key, semantic_key,
+};
+pub use sensory::{Registration, SensoryBuffer, modality_code, modality_from_code};
+pub use traces::{
+    DEFAULT_CAPACITY as DEFAULT_TRACE_CAPACITY, MAX_PAYLOAD as MAX_TRACE_PAYLOAD, TRACES_MAGIC,
+    TRACES_VERSION, TraceRecord, TraceStore,
+};
+
+/// Directory (under the artifact root) that holds the lesson stores.
+pub const MEMORY_DIR: &str = "memory";
+/// Live episode log file name.
+pub const EPISODES_FILE: &str = "episodes.lep";
+/// Optional raw-trace file name.
+pub const TRACES_FILE: &str = "traces.ltr";
+/// Stage-checkpoint directory name.
+pub const CHECKPOINTS_DIR: &str = "checkpoints";
+
+/// Default simulated step: one second.
+pub const DEFAULT_STEP_NS: u64 = 1_000_000_000;
+
+/// Options for [`LessonMemory::open_persistent_with`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MemoryOpenOptions {
+    /// Whether the optional `traces.ltr` raw-trace store is enabled.
+    pub enable_trace_store: bool,
+    /// Ring capacity of the trace store.
+    pub trace_capacity: usize,
+    /// Simulated step length, nanoseconds.
+    pub step_ns: u64,
+    /// Maximum episodes per stage before the oldest are forgotten (0 = unbounded).
+    pub max_episodes_per_stage: usize,
+}
+
+impl Default for MemoryOpenOptions {
+    fn default() -> Self {
+        Self {
+            enable_trace_store: false,
+            trace_capacity: DEFAULT_TRACE_CAPACITY,
+            step_ns: DEFAULT_STEP_NS,
+            max_episodes_per_stage: 0,
+        }
+    }
+}
+
+impl MemoryOpenOptions {
+    /// Enables the optional raw-trace store.
+    #[must_use]
+    pub const fn with_trace_store(mut self) -> Self {
+        self.enable_trace_store = true;
+        self
+    }
+
+    /// Bounds episodic growth per stage (P1, M-13).
+    #[must_use]
+    pub const fn with_stage_cap(mut self, cap: usize) -> Self {
+        self.max_episodes_per_stage = cap;
+        self
+    }
+
+    /// Overrides the simulated step length.
+    #[must_use]
+    pub const fn with_step_ns(mut self, step_ns: u64) -> Self {
+        self.step_ns = step_ns;
+        self
+    }
+}
+
+/// Aggregate memory statistics, for `LessonReport` and `SoulModel::memory_summary`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoryStats {
+    /// Live episodes.
+    pub episodes: usize,
+    /// Payload bytes of the live episode log.
+    pub episode_bytes: u64,
+    /// Traces still retrievable in the volatile sensory ring.
+    pub retrievable_traces: usize,
+    /// Raw traces held by the optional store.
+    pub stored_traces: usize,
+    /// The lesson clock.
+    pub clock_ns: u64,
+    /// Whether any lesson store is on disk.
+    pub persistent: bool,
+    /// Whether the optional raw-trace store is on disk.
+    pub trace_store_persistent: bool,
+    /// Stage checkpoints written so far.
+    pub checkpoints: u64,
+    /// Editable store state not yet committed.
+    pub dirty: bool,
+}
+
+/// What to export after a practice run (memory spec §12.5).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ExportReport {
+    /// Files written, relative to the export root.
+    pub written: Vec<String>,
+}
+
+impl ExportReport {
+    /// Records one written file.
+    fn push(&mut self, path: &Path) {
+        self.written.push(path.display().to_string());
+    }
+}
+
+/// Counts the compacted stage checkpoints on disk, so a reopened store reports
+/// the same generation history it wrote.
+fn count_checkpoints(memory_dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(memory_dir.join(CHECKPOINTS_DIR)) else {
+        return 0;
+    };
+    entries
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "lep")
+        })
+        .count() as u64
+}
+
+/// The lesson's memory façade: one clock, typed episodes, three query paths,
+/// affect tagging, and per-store persistence.
+#[derive(Debug)]
+pub struct LessonMemory {
+    sensory: SensoryBuffer,
+    episodes: EpisodeStore,
+    manifest: MemoryManifest,
+    root: Option<PathBuf>,
+    step_ns: u64,
+    clock_ns: u64,
+    enabled: bool,
+    stage_cap: usize,
+    checkpoints: u64,
+}
+
+impl LessonMemory {
+    /// A purely in-memory memory for unit tests and deterministic simulations.
+    pub fn open_volatile() -> MemoryResult<Self> {
+        Ok(Self {
+            sensory: SensoryBuffer::volatile()?,
+            episodes: EpisodeStore::volatile(),
+            manifest: MemoryManifest::new(0),
+            root: None,
+            step_ns: DEFAULT_STEP_NS,
+            clock_ns: 0,
+            enabled: true,
+            stage_cap: 0,
+            checkpoints: 0,
+        })
+    }
+
+    /// A persistent memory rooted at `dir` (the artifact root).
+    ///
+    /// Creates `dir/memory/` and opens `episodes.lep` there, repairing an
+    /// incomplete tail if one is found. The optional trace store is off.
+    pub fn open_persistent(dir: &Path) -> MemoryResult<Self> {
+        Self::open_persistent_with(dir, MemoryOpenOptions::default())
+    }
+
+    /// A persistent memory with explicit options.
+    ///
+    /// When `MANIFEST.json` is present its clock cursor is adopted, so the lesson
+    /// clock resumes where the last commit left it (memory spec §8).
+    pub fn open_persistent_with(dir: &Path, options: MemoryOpenOptions) -> MemoryResult<Self> {
+        let memory_dir = dir.join(MEMORY_DIR);
+        std::fs::create_dir_all(&memory_dir)
+            .map_err(|source| MemoryError::io("creating memory directory", source))?;
+        let (episodes, _recovery) = EpisodeStore::open(&memory_dir.join(EPISODES_FILE))?;
+        let traces = if options.enable_trace_store {
+            Some(TraceStore::open(
+                &memory_dir.join(TRACES_FILE),
+                options.trace_capacity,
+            )?)
+        } else {
+            None
+        };
+        let has_trace_store = traces.is_some();
+        // Restore the volatile register from the raw-trace mirror first, so the
+        // sensory clock already sits at the earliest surviving trace.
+        let sensory = SensoryBuffer::restored(traces)?;
+        let manifest_path = memory_dir.join(MANIFEST_FILE);
+        let mut manifest = MemoryManifest::read(&manifest_path)?.unwrap_or_else(|| {
+            let mut manifest = MemoryManifest::new(episodes.updated_ns());
+            manifest.stores.push(StoreEntry::required(
+                "episodes",
+                EPISODES_FILE,
+                "LEP1",
+                EPISODES_VERSION,
+            ));
+            // The optional trace store is declared even when it is off: the
+            // manifest then says "not present" instead of staying silent.
+            let mut traces = StoreEntry::optional("traces", TRACES_FILE, "LTR1", TRACES_VERSION);
+            traces.present = false;
+            manifest.stores.push(traces);
+            manifest
+        });
+        if has_trace_store && manifest.store("traces").is_none() {
+            manifest.stores.push(StoreEntry::optional(
+                "traces",
+                TRACES_FILE,
+                "LTR1",
+                TRACES_VERSION,
+            ));
+        }
+        let clock_ns = manifest.clock_ns.max(episodes.updated_ns());
+        let mut memory = Self {
+            sensory,
+            episodes,
+            manifest,
+            root: Some(dir.to_path_buf()),
+            step_ns: options.step_ns.max(1),
+            clock_ns,
+            enabled: true,
+            stage_cap: options.max_episodes_per_stage,
+            checkpoints: count_checkpoints(&memory_dir),
+        };
+        memory.sync_manifest_stores();
+        memory.verify_manifest()?;
+        // Put the restored register on the lesson clock, so trace decay is
+        // evaluated "now" rather than at the newest surviving trace.
+        memory.sensory.advance(memory.clock_ns);
+        // A store that was repaired on open is rewritten through a normal commit
+        // so the manifest and the log agree again.
+        if memory.episodes.is_dirty() {
+            memory.commit()?;
+        }
+        Ok(memory)
+    }
+
+    /// The lesson clock.
+    pub const fn now_ns(&self) -> u64 {
+        self.clock_ns
+    }
+
+    /// The artifacts root, when persistent.
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    /// The memory directory, when persistent.
+    pub fn memory_dir(&self) -> Option<PathBuf> {
+        self.root.as_ref().map(|root| root.join(MEMORY_DIR))
+    }
+
+    /// Whether any lesson store persists to disk.
+    pub const fn is_persistent(&self) -> bool {
+        self.root.is_some()
+    }
+
+    /// Whether memory is switched on (memory-off mode is a test ablation).
+    pub const fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Switches memory on or off. Off means: no tick, no sense, no record, and
+    /// every recall returns empty (memory spec §8 invariant).
+    pub const fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    /// Simulated step length, nanoseconds.
+    pub const fn step_ns(&self) -> u64 {
+        self.step_ns
+    }
+
+    /// Overrides the simulated step length.
+    pub fn set_step_ns(&mut self, step_ns: u64) -> MemoryResult<()> {
+        if step_ns == 0 {
+            return Err(MemoryError::Invalid("step_ns must be positive"));
+        }
+        self.step_ns = step_ns;
+        Ok(())
+    }
+
+    /// Advances the lesson clock by one simulated step and returns the new instant.
+    pub fn tick(&mut self) -> u64 {
+        if self.enabled {
+            self.clock_ns = self.clock_ns.saturating_add(self.step_ns);
+            self.sensory.advance(self.clock_ns);
+        }
+        self.clock_ns
+    }
+
+    /// Advances the lesson clock to `at_ns` (never backwards) and returns it.
+    pub fn advance_to(&mut self, at_ns: u64) -> u64 {
+        if self.enabled && at_ns > self.clock_ns {
+            self.clock_ns = at_ns;
+            self.sensory.advance(self.clock_ns);
+        }
+        self.clock_ns
+    }
+
+    /// Registers one percept at `at_ns` and returns its receipt.
+    pub fn sense(
+        &mut self,
+        modality: memory_systems::Sense,
+        payload: &[u8],
+        kind: u16,
+        at_ns: u64,
+    ) -> MemoryResult<Registration> {
+        if !self.enabled {
+            return Err(MemoryError::Invalid("memory is off"));
+        }
+        self.sensory.sense(modality, payload, kind, at_ns)
+    }
+
+    /// Registers one percept on the lesson clock's current instant.
+    pub fn sense_now(
+        &mut self,
+        modality: memory_systems::Sense,
+        payload: &[u8],
+        kind: u16,
+    ) -> MemoryResult<Registration> {
+        self.sense(modality, payload, kind, self.clock_ns)
+    }
+
+    /// Writes one episode and returns its key.
+    pub fn record(&mut self, episode: &Episode) -> MemoryResult<Vec<u8>> {
+        if !self.enabled {
+            return Err(MemoryError::Invalid("memory is off"));
+        }
+        if episode.at_ns > self.clock_ns {
+            self.advance_to(episode.at_ns);
+        }
+        let key = self.episodes.record(episode, episode.at_ns)?;
+        self.manifest.stage = episode.stage;
+        self.manifest.trial = episode.trial;
+        self.manifest.step = episode.step;
+        if self.stage_cap > 0 {
+            self.enforce_cap(episode.stage, self.stage_cap, episode.at_ns)?;
+        }
+        Ok(key)
+    }
+
+    /// Exact lookup by episode key.
+    pub fn recall(&self, key: &[u8]) -> MemoryResult<Option<Episode>> {
+        if !self.enabled {
+            return Ok(None);
+        }
+        Ok(self.episodes.recall(key).cloned())
+    }
+
+    /// The `limit` oldest episodes of one context, in key (time) order.
+    pub fn recall_context(
+        &self,
+        stage: u8,
+        context: &[u8],
+        limit: usize,
+    ) -> MemoryResult<Vec<Episode>> {
+        if !self.enabled {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .episodes
+            .recall_context(stage, context, limit)
+            .into_iter()
+            .cloned()
+            .collect())
+    }
+
+    /// The `limit` newest episodes of one stage, newest first.
+    pub fn recall_recent(&self, stage: u8, limit: usize) -> MemoryResult<Vec<Episode>> {
+        if !self.enabled {
+            return Ok(Vec::new());
+        }
+        Ok(self
+            .episodes
+            .recall_recent(stage, limit)
+            .into_iter()
+            .cloned()
+            .collect())
+    }
+
+    /// The most recent episode of one context.
+    pub fn recall_latest(&self, stage: u8, context: &[u8]) -> MemoryResult<Option<Episode>> {
+        if !self.enabled {
+            return Ok(None);
+        }
+        Ok(self.episodes.latest_in_context(stage, context).cloned())
+    }
+
+    /// Marks one episode as reviewed at `at_ns`, strengthening retention.
+    pub fn review(&mut self, key: &[u8], at_ns: u64) -> MemoryResult<()> {
+        if !self.enabled {
+            return Err(MemoryError::Invalid("memory is off"));
+        }
+        self.episodes.review(key, at_ns)
+    }
+
+    /// Power-law retention of one episode at the current clock, in `(0, 1]`.
+    pub fn retention(&self, key: &[u8]) -> MemoryResult<f64> {
+        self.episodes.retention(key, self.clock_ns)
+    }
+
+    /// Power-law retention of one episode at an explicit instant.
+    pub fn retention_at(&self, key: &[u8], at_ns: u64) -> MemoryResult<f64> {
+        self.episodes.retention(key, at_ns)
+    }
+
+    /// Removes one episode. Returns whether it existed.
+    pub fn forget(&mut self, key: &[u8]) -> MemoryResult<bool> {
+        if !self.enabled {
+            return Ok(false);
+        }
+        self.episodes.forget(key, self.clock_ns)
+    }
+
+    /// Replays the newest `limit` episodes of one stage through `apply`, newest first.
+    ///
+    /// This is the P1 (M-12) hook: the caller decides what "through the learner"
+    /// means; memory only serves the bounded, ordered slice and reviews what it
+    /// replayed.
+    pub fn replay_into<F>(&mut self, stage: u8, limit: usize, mut apply: F) -> MemoryResult<usize>
+    where
+        F: FnMut(&Episode),
+    {
+        let episodes = self.recall_recent(stage, limit)?;
+        let at = self.clock_ns;
+        for episode in &episodes {
+            apply(episode);
+            let key = episode.key();
+            let _ = self.episodes.review(&key, at);
+        }
+        Ok(episodes.len())
+    }
+
+    /// Forgets the oldest episodes of `stage` until at most `cap` remain (P1, M-13).
+    ///
+    /// Returns the number forgotten. `cap == 0` disables the bound.
+    pub fn enforce_cap(&mut self, stage: u8, cap: usize, at_ns: u64) -> MemoryResult<usize> {
+        if cap == 0 {
+            return Ok(0);
+        }
+        let total = self.episodes.recall_recent(stage, usize::MAX).len();
+        let overflow = total.saturating_sub(cap);
+        if overflow == 0 {
+            return Ok(0);
+        }
+        let oldest: Vec<Vec<u8>> = self
+            .episodes
+            .recall_recent(stage, usize::MAX)
+            .into_iter()
+            .rev()
+            .take(overflow)
+            .map(Episode::key)
+            .collect();
+        let mut forgotten = 0;
+        for key in oldest {
+            if self.episodes.forget(&key, at_ns)? {
+                forgotten += 1;
+            }
+        }
+        Ok(forgotten)
+    }
+
+    /// The number of live episodes in one stage.
+    pub fn stage_len(&self, stage: u8) -> usize {
+        self.episodes.recall_recent(stage, usize::MAX).len()
+    }
+
+    /// Makes pending changes durable.
+    ///
+    /// Appends episodes, flushes the optional trace store, and atomically
+    /// rewrites `MANIFEST.json` with the clock cursor and the store index.
+    pub fn commit(&mut self) -> MemoryResult<()> {
+        let Some(root) = self.root.clone() else {
+            return Ok(());
+        };
+        let generation = self.episodes.commit(self.clock_ns)?;
+        self.sensory.flush(self.clock_ns)?;
+        self.sync_manifest_stores();
+        self.manifest.clock_ns = self.clock_ns;
+        self.manifest.updated_ns = self.clock_ns;
+        if self.manifest.created_ns == 0 {
+            self.manifest.created_ns = self.clock_ns;
+        }
+        self.manifest.generation = generation;
+        self.manifest
+            .write(&root.join(MEMORY_DIR).join(MANIFEST_FILE))?;
+        Ok(())
+    }
+
+    /// Compacts the live log into `memory/checkpoints/episodes.stage{N}.{seq}.lep`
+    /// and bumps the manifest generation (memory spec §9.5).
+    ///
+    /// Returns `true` when a checkpoint was written (persistent stores only).
+    pub fn checkpoint(&mut self) -> MemoryResult<bool> {
+        let Some(root) = self.root.clone() else {
+            return Ok(false);
+        };
+        let memory_dir = root.join(MEMORY_DIR);
+        let checkpoints = memory_dir.join(CHECKPOINTS_DIR);
+        std::fs::create_dir_all(&checkpoints)
+            .map_err(|source| MemoryError::io("creating checkpoint directory", source))?;
+        self.commit()?;
+        self.checkpoints = self.checkpoints.saturating_add(1);
+        let stage = self.manifest.stage;
+        let path = checkpoints.join(format!("episodes.stage{stage}.{:04}.lep", self.checkpoints));
+        self.episodes.compact_to(&path, self.clock_ns)?;
+        self.manifest.generation = self.manifest.generation.saturating_add(1);
+        self.manifest.updated_ns = self.clock_ns;
+        self.manifest.write(&memory_dir.join(MANIFEST_FILE))?;
+        Ok(true)
+    }
+
+    /// Aggregate statistics for reporting.
+    pub fn stats(&self) -> MemoryStats {
+        let stats = self.episodes.stats();
+        MemoryStats {
+            episodes: self.episodes.len(),
+            episode_bytes: stats.payload_bytes,
+            retrievable_traces: self.sensory.retrievable_count(),
+            stored_traces: self.sensory.stored_traces(),
+            clock_ns: self.clock_ns,
+            persistent: self.root.is_some(),
+            trace_store_persistent: self.sensory.traces_are_persistent(),
+            checkpoints: self.checkpoints,
+            dirty: self.episodes.is_dirty(),
+        }
+    }
+
+    /// The manifest as currently recorded (after the last commit/open).
+    pub const fn manifest(&self) -> &MemoryManifest {
+        &self.manifest
+    }
+
+    /// Borrow the episode store (read-only) for inspection and tests.
+    pub const fn episodes(&self) -> &EpisodeStore {
+        &self.episodes
+    }
+
+    /// Borrow the sensory buffer (read-only).
+    pub const fn sensory(&self) -> &SensoryBuffer {
+        &self.sensory
+    }
+
+    /// Resolve a trace id through the volatile ring and the optional mirror.
+    pub fn trace_payload(&self, modality: memory_systems::Sense, trace_id: u64) -> Option<Vec<u8>> {
+        self.sensory.payload(modality, trace_id)
+    }
+
+    /// Resolve a trace id in any modality (outcome or teacher channel).
+    pub fn trace_payload_any(&self, trace_id: u64) -> Option<Vec<u8>> {
+        [
+            memory_systems::Sense::Iconic,
+            memory_systems::Sense::Echoic,
+            memory_systems::Sense::Haptic,
+        ]
+        .into_iter()
+        .find_map(|modality| self.sensory.payload(modality, trace_id))
+    }
+
+    /// Exports the lesson stores as independent files under `export_root/memory/`.
+    ///
+    /// Commits first, then copies the manifest, the episode log and — only when
+    /// the optional store is enabled — the raw-trace log. Each store keeps its
+    /// own format; this is a copy, never a move, and the source stays open.
+    pub fn export_to(&mut self, export_root: &Path) -> MemoryResult<ExportReport> {
+        self.commit()?;
+        let mut report = ExportReport::default();
+        let memory_dir = export_root.join(MEMORY_DIR);
+        std::fs::create_dir_all(&memory_dir)
+            .map_err(|source| MemoryError::io("creating export memory directory", source))?;
+        let source_dir = self
+            .memory_dir()
+            .ok_or(MemoryError::Invalid("source memory is volatile"))?;
+        for name in [EPISODES_FILE, MANIFEST_FILE, TRACES_FILE] {
+            let from = source_dir.join(name);
+            if !from.is_file() {
+                continue;
+            }
+            let to = memory_dir.join(name);
+            let bytes = std::fs::read(&from)
+                .map_err(|source| MemoryError::io("reading store for export", source))?;
+            write_atomic(&to, &bytes)?;
+            report.push(&to);
+        }
+        Ok(report)
+    }
+
+    /// Checks that every required store present on disk matches the manifest.
+    pub fn verify_manifest(&self) -> MemoryResult<()> {
+        let Some(root) = self.root.as_ref() else {
+            return Ok(());
+        };
+        let memory_dir = root.join(MEMORY_DIR);
+        for entry in &self.manifest.stores {
+            let path = memory_dir.join(&entry.path);
+            let exists = path
+                .try_exists()
+                .map_err(|source| MemoryError::io("probing store for manifest check", source))?;
+            if entry.required && !exists {
+                return Err(MemoryError::Manifest(format!(
+                    "required store {} ({}) is missing",
+                    entry.name,
+                    path.display()
+                )));
+            }
+            if !exists {
+                continue;
+            }
+            if entry.name == "episodes" {
+                let stats = self.episodes.stats();
+                if entry.records != stats.records as u64
+                    || entry.bytes != stats.file_bytes
+                    || entry.checksum != self.episodes.checksum_hex()
+                {
+                    return Err(MemoryError::Manifest(format!(
+                        "episodes.lep has {} records / {} bytes / {}, manifest records {} / {} / {}",
+                        stats.records,
+                        stats.file_bytes,
+                        self.episodes.checksum_hex(),
+                        entry.records,
+                        entry.bytes,
+                        entry.checksum
+                    )));
+                }
+            }
+            if entry.name == "traces" {
+                if let Some(traces) = self.sensory.trace_store() {
+                    if entry.records != traces.len() as u64
+                        || entry.bytes != traces.bytes_on_disk()
+                        || entry.checksum != traces.checksum_hex()
+                    {
+                        return Err(MemoryError::Manifest(
+                            "traces.ltr does not match the manifest".to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn sync_manifest_stores(&mut self) {
+        let episodes = &self.episodes;
+        let stats = episodes.stats();
+        let entry = self
+            .manifest
+            .store_mut("episodes")
+            .expect("episodes entry exists");
+        entry.records = stats.records as u64;
+        entry.bytes = stats.file_bytes;
+        entry.checksum = episodes.checksum_hex();
+        entry.present = self.root.is_some() || stats.file_bytes > 0;
+        if let Some(traces) = self.sensory.trace_store() {
+            if self.manifest.store("traces").is_none() {
+                self.manifest.stores.push(StoreEntry::optional(
+                    "traces",
+                    TRACES_FILE,
+                    "LTR1",
+                    TRACES_VERSION,
+                ));
+            }
+            let entry = self
+                .manifest
+                .store_mut("traces")
+                .expect("traces entry exists");
+            entry.records = traces.len() as u64;
+            entry.bytes = traces.bytes_on_disk();
+            entry.checksum = traces.checksum_hex();
+            entry.present = traces.is_persistent();
+        } else if let Some(entry) = self.manifest.store_mut("traces") {
+            // The optional store is explicitly absent, not silently missing.
+            entry.present = false;
+            entry.records = 0;
+            entry.bytes = 0;
+            entry.checksum = "0000000000000000".to_owned();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use memory_systems::Sense;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "soul-lesson-memory-{}-{}-{}",
+            name,
+            std::process::id(),
+            fnv1a64(name.as_bytes()) % 100_000
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn episode(
+        memory: &mut LessonMemory,
+        stage: u8,
+        trial: u32,
+        step: u32,
+        context: &[u8],
+    ) -> Episode {
+        let at = memory.tick();
+        let mut episode = Episode::new(stage, trial, step, at, context.to_vec());
+        episode.action = (step % 2) as u16;
+        episode.world_outcome = if step % 2 == 0 {
+            b"good".to_vec()
+        } else {
+            b"bad".to_vec()
+        };
+        episode.success = step % 2 == 0;
+        episode
+    }
+
+    #[test]
+    fn clock_advances_once_per_tick() {
+        let mut memory = LessonMemory::open_volatile().unwrap();
+        assert_eq!(memory.now_ns(), 0);
+        let first = memory.tick();
+        let second = memory.tick();
+        assert_eq!(first, DEFAULT_STEP_NS);
+        assert_eq!(second, 2 * DEFAULT_STEP_NS);
+        memory.set_step_ns(5).unwrap();
+        assert_eq!(memory.tick(), 2 * DEFAULT_STEP_NS + 5);
+        assert!(memory.set_step_ns(0).is_err());
+    }
+
+    #[test]
+    fn memory_off_is_empty() {
+        let mut memory = LessonMemory::open_volatile().unwrap();
+        memory.set_enabled(false);
+        assert_eq!(memory.tick(), 0);
+        let mut episode = Episode::new(0, 0, 0, 0, b"a");
+        episode.trace_ids.clear();
+        assert!(memory.record(&episode).is_err());
+        assert!(memory.sense(Sense::Haptic, b"x", 1, 0).is_err());
+        assert!(memory.recall(&episode.key()).unwrap().is_none());
+        assert!(memory.recall_context(0, b"a", 8).unwrap().is_empty());
+        assert!(memory.recall_recent(0, 8).unwrap().is_empty());
+        assert_eq!(memory.stats().episodes, 0);
+        assert_eq!(memory.now_ns(), 0);
+        memory.set_enabled(true);
+        let at = memory.tick();
+        assert_eq!(at, DEFAULT_STEP_NS);
+    }
+
+    #[test]
+    fn sense_links_trace_ids_into_episodes() {
+        let mut memory = LessonMemory::open_volatile().unwrap();
+        let at = memory.tick();
+        let trace = memory.sense(Sense::Haptic, b"good", 1, at).unwrap();
+        let mut episode = Episode::new(0, 0, 0, at, b"cue");
+        episode.trace_ids.push(trace.id);
+        episode.world_outcome = b"good".to_vec();
+        memory.record(&episode).unwrap();
+        assert!(memory.sensory().retrievable(Sense::Haptic, trace.id));
+        assert_eq!(
+            memory.trace_payload(Sense::Haptic, trace.id).as_deref(),
+            Some(b"good".as_slice())
+        );
+    }
+
+    #[test]
+    fn recall_paths_are_isolated_and_ordered() {
+        let mut memory = LessonMemory::open_volatile().unwrap();
+        for step in 0..4 {
+            let episode = episode(&mut memory, 0, 0, step, b"red");
+            memory.record(&episode).unwrap();
+        }
+        for step in 0..2 {
+            let episode = episode(&mut memory, 0, 1, step, b"blue");
+            memory.record(&episode).unwrap();
+        }
+        let red = memory.recall_context(0, b"red", 8).unwrap();
+        assert_eq!(red.len(), 4);
+        assert!(red.iter().all(|e| e.context == b"red"));
+        let recent = memory.recall_recent(0, 2).unwrap();
+        assert_eq!(recent.len(), 2);
+        assert!(recent[0].at_ns > recent[1].at_ns);
+        assert!(memory.recall_recent(1, 2).unwrap().is_empty());
+        assert_eq!(memory.stage_len(0), 6);
+    }
+
+    #[test]
+    fn forget_and_retention() {
+        let mut memory = LessonMemory::open_volatile().unwrap();
+        let episode = episode(&mut memory, 0, 0, 0, b"red");
+        let key = memory.record(&episode).unwrap();
+        assert!(memory.retention(&key).unwrap() <= 1.0);
+        memory.advance_to(86_400_000_000_000);
+        assert!(memory.retention(&key).unwrap() < 1.0);
+        assert!(memory.forget(&key).unwrap());
+        assert!(memory.recall(&key).unwrap().is_none());
+    }
+
+    #[test]
+    fn episodes_cap_is_bounded() {
+        let mut memory = LessonMemory::open_volatile().unwrap();
+        memory.stage_cap = 3;
+        for step in 0..6 {
+            let episode = episode(&mut memory, 0, 0, step, b"red");
+            memory.record(&episode).unwrap();
+        }
+        assert_eq!(memory.stage_len(0), 3);
+        let recent = memory.recall_recent(0, 8).unwrap();
+        assert_eq!(recent[0].at_ns, 6 * DEFAULT_STEP_NS);
+        assert_eq!(recent[2].at_ns, 4 * DEFAULT_STEP_NS);
+    }
+
+    #[test]
+    fn checkpoint_writes_a_compacted_copy() {
+        let dir = scratch("checkpoint");
+        let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+        for step in 0..3 {
+            let episode = episode(&mut memory, 0, 0, step, b"red");
+            memory.record(&episode).unwrap();
+        }
+        memory.commit().unwrap();
+        assert!(memory.checkpoint().unwrap());
+        let checkpoint = dir
+            .join(MEMORY_DIR)
+            .join(CHECKPOINTS_DIR)
+            .join("episodes.stage0.0001.lep");
+        assert!(checkpoint.is_file());
+        let (store, report) = EpisodeStore::open(&checkpoint).unwrap();
+        assert_eq!(report.records, 3);
+        assert_eq!(store.len(), 3);
+        assert_eq!(memory.stats().checkpoints, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn volatile_checkpoint_is_a_no_op() {
+        let mut memory = LessonMemory::open_volatile().unwrap();
+        assert!(!memory.checkpoint().unwrap());
+    }
+
+    #[test]
+    fn reopen_resumes_the_clock() {
+        let dir = scratch("clock-reopen");
+        {
+            let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+            for step in 0..3 {
+                let episode = episode(&mut memory, 0, 0, step, b"red");
+                memory.record(&episode).unwrap();
+            }
+            memory.commit().unwrap();
+            assert_eq!(memory.now_ns(), 3 * DEFAULT_STEP_NS);
+        }
+        let mut reopened = LessonMemory::open_persistent(&dir).unwrap();
+        assert_eq!(reopened.now_ns(), 3 * DEFAULT_STEP_NS);
+        assert_eq!(reopened.stats().episodes, 3);
+        let at = reopened.tick();
+        assert!(at > 3 * DEFAULT_STEP_NS);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn no_smem_ltm_dependency() {
+        let dir = scratch("no-facade-files");
+        {
+            let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+            let episode = episode(&mut memory, 0, 0, 0, b"red");
+            memory.record(&episode).unwrap();
+            memory.commit().unwrap();
+        }
+        assert!(!dir.join("memory.smem").exists());
+        assert!(!dir.join("memory.ltm").exists());
+        assert!(!dir.join("memory.stmem").exists());
+        assert!(!dir.join("memory.wmem").exists());
+        assert!(dir.join(MEMORY_DIR).join(EPISODES_FILE).is_file());
+        assert!(dir.join(MEMORY_DIR).join(MANIFEST_FILE).is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manifest_matches_store_after_reopen() {
+        let dir = scratch("manifest");
+        {
+            let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+            for step in 0..4 {
+                let episode = episode(&mut memory, 0, 0, step, b"red");
+                memory.record(&episode).unwrap();
+            }
+            memory.commit().unwrap();
+        }
+        let memory = LessonMemory::open_persistent(&dir).unwrap();
+        memory.verify_manifest().unwrap();
+        let entry = memory.manifest().store("episodes").unwrap();
+        assert_eq!(entry.records, 4);
+        assert!(entry.present);
+        assert_eq!(entry.bytes, memory.episodes().stats().file_bytes);
+        assert_eq!(entry.checksum, memory.episodes().checksum_hex());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn optional_trace_store_restores_or_is_absent() {
+        let dir = scratch("traces");
+        {
+            let options = MemoryOpenOptions::default().with_trace_store();
+            let mut memory = LessonMemory::open_persistent_with(&dir, options).unwrap();
+            let at = memory.tick();
+            let trace = memory.sense(Sense::Haptic, b"good", 1, at).unwrap();
+            let mut episode = Episode::new(0, 0, 0, at, b"red");
+            episode.trace_ids.push(trace.id);
+            memory.record(&episode).unwrap();
+            memory.commit().unwrap();
+            assert!(memory.stats().trace_store_persistent);
+        }
+        let reopened = LessonMemory::open_persistent(&dir).unwrap();
+        // The trace store is off in this configuration; whatever the manifest
+        // retains of it is explicitly marked absent, never half-present.
+        if let Some(entry) = reopened.manifest().store("traces") {
+            assert!(!entry.present);
+            assert_eq!(entry.records, 0);
+        }
+        assert!(reopened.sensory().trace_store().is_none());
+        // The file written by the earlier run is still there; a fresh root has none.
+        let fresh_dir = scratch("traces-absent");
+        let fresh = LessonMemory::open_persistent(&fresh_dir).unwrap();
+        let fresh_entry = fresh.manifest().store("traces").unwrap();
+        assert!(
+            !fresh_entry.present,
+            "a fresh root declares the store absent"
+        );
+        assert_eq!(fresh_entry.records, 0);
+        assert!(!fresh_dir.join(MEMORY_DIR).join(TRACES_FILE).exists());
+        let _ = std::fs::remove_dir_all(&fresh_dir);
+
+        let with_traces = LessonMemory::open_persistent_with(
+            &dir,
+            MemoryOpenOptions::default().with_trace_store(),
+        )
+        .unwrap();
+        let entry = with_traces.manifest().store("traces").unwrap();
+        assert!(entry.present);
+        assert!(!entry.required);
+        assert_eq!(entry.records, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn replay_serves_the_bounded_slice() {
+        let mut memory = LessonMemory::open_volatile().unwrap();
+        for step in 0..5 {
+            let episode = episode(&mut memory, 0, 0, step, b"red");
+            memory.record(&episode).unwrap();
+        }
+        let mut seen = Vec::new();
+        let replayed = memory
+            .replay_into(0, 3, |episode| seen.push(episode.step))
+            .unwrap();
+        assert_eq!(replayed, 3);
+        assert_eq!(seen, vec![4, 3, 2]);
+        let latest = memory.recall_recent(0, 1).unwrap();
+        let key = latest[0].key();
+        assert_eq!(memory.episodes().reviews(&key), Some(1));
+    }
+
+    #[test]
+    fn export_copies_every_store() {
+        let source_dir = scratch("export-src");
+        let export_dir = scratch("export-dst");
+        let mut memory = LessonMemory::open_persistent(&source_dir).unwrap();
+        for step in 0..2 {
+            let episode = episode(&mut memory, 0, 0, step, b"red");
+            memory.record(&episode).unwrap();
+        }
+        let report = memory.export_to(&export_dir).unwrap();
+        assert!(report.written.len() >= 2);
+        assert!(export_dir.join(MEMORY_DIR).join(EPISODES_FILE).is_file());
+        assert!(export_dir.join(MEMORY_DIR).join(MANIFEST_FILE).is_file());
+        let exported = LessonMemory::open_persistent(&export_dir).unwrap();
+        assert_eq!(exported.stats().episodes, 2);
+        let _ = std::fs::remove_dir_all(&source_dir);
+        let _ = std::fs::remove_dir_all(&export_dir);
+    }
+}

@@ -359,8 +359,11 @@ impl MemoryLoader {
         clock: ClockMode,
     ) -> Result<&mut MemorySystems, LoaderError> {
         let id = ModelId::new(id)?;
-        if let Some(system) = self.loaded.get_mut(&id) {
-            return Ok(system);
+        if self.loaded.contains_key(&id) {
+            return self
+                .loaded
+                .get_mut(&id)
+                .ok_or_else(|| LoaderError::NotLoaded(id));
         }
 
         let directory = self.model_dir(&id);

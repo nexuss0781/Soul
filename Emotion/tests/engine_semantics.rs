@@ -7,10 +7,10 @@
 
 mod common;
 
-use common::{cholesky, mv, Rng};
+use common::{Rng, cholesky, mv};
 use emotion_engine::{
-    assimilate, Engine, Error, Innovation, ModelParams, Reading, Record, Spectral, Tolerance,
-    Transition,
+    Engine, Error, Innovation, ModelParams, Reading, Record, Spectral, Tolerance, Transition,
+    assimilate,
 };
 
 /// The paper §8 parameter set with a valid diffusion factor.
@@ -228,9 +228,11 @@ fn predict_is_read_only_and_matches_manual_propagation() {
 
     // Rejects a regression timestamp and invalid variance.
     assert!(engine.predict(0.4, [0.0, 0.0]).is_err());
-    assert!(engine
-        .predictive_measurement(1.0, [0.0, 0.0], [1.0, 0.0], 0.0)
-        .is_err());
+    assert!(
+        engine
+            .predictive_measurement(1.0, [0.0, 0.0], [1.0, 0.0], 0.0)
+            .is_err()
+    );
 }
 
 #[test]
@@ -320,4 +322,64 @@ fn long_stream_matches_reference_loop() {
     }
     assert!((state.log_likelihood - rll).abs() < 1e-9);
     assert!(state.p[0][0] >= 0.0 && state.p[1][1] >= 0.0);
+}
+
+#[test]
+fn with_state_resumes_exactly_from_a_snapshot() {
+    // A checkpointed engine must continue as if it had never stopped: the
+    // restored engine's state must equal the snapshot bit-for-bit, and its next
+    // record must produce the same outcome as the uninterrupted engine's.
+    let params = worked_params();
+    let mut straight = Engine::new(params.clone()).unwrap();
+    for step in 1..=6 {
+        straight
+            .process(Record::observe(
+                step as f64,
+                0.3 * step as f64,
+                [1.0, 0.0],
+                0.2,
+            ))
+            .unwrap();
+    }
+    let snapshot = straight.state();
+
+    let mut resumed = Engine::with_state(params.clone(), snapshot).unwrap();
+    assert_eq!(
+        resumed.state(),
+        snapshot,
+        "state survives the restore exactly"
+    );
+    assert_eq!(resumed.current_time(), straight.current_time());
+    assert_eq!(resumed.current_input(), straight.current_input());
+
+    let record = Record::observe(7.0, -0.4, [0.0, 1.0], 0.3);
+    let from_straight = straight.process_detailed(record.clone()).unwrap();
+    let from_resumed = resumed.process_detailed(record).unwrap();
+    assert_eq!(from_resumed.m, from_straight.m);
+    assert_eq!(from_resumed.p, from_straight.p);
+    assert_eq!(
+        from_resumed.log_likelihood, from_straight.log_likelihood,
+        "the running log-likelihood continues, it does not restart"
+    );
+}
+
+#[test]
+fn with_state_rejects_an_invalid_snapshot() {
+    let params = worked_params();
+    let mut engine = Engine::new(params.clone()).unwrap();
+    engine
+        .process(Record::observe(1.0, 1.0, [1.0, 0.0], 0.2))
+        .unwrap();
+
+    let mut bad = engine.state();
+    bad.p = [[1.0, 2.0], [2.0, 1.0]]; // indefinite
+    assert!(Engine::with_state(params.clone(), bad).is_err());
+
+    let mut bad = engine.state();
+    bad.t = -1.0; // before t0
+    assert!(Engine::with_state(params.clone(), bad).is_err());
+
+    let mut bad = engine.state();
+    bad.m = [f64::NAN, 0.0];
+    assert!(Engine::with_state(params, bad).is_err());
 }

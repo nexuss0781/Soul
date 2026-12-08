@@ -263,6 +263,7 @@ pub mod candidates;
 pub mod efe;
 pub mod emotion_coupling;
 pub mod engine;
+pub mod evidence;
 pub mod facade;
 pub mod learn;
 pub mod model;
@@ -292,9 +293,10 @@ pub use emotion_coupling::{
 };
 pub use engine::{
     ActionRule, AgentError, AgentResult, DEFAULT_ACTION_SEED, EmotionAgent, EmotionAgentConfig,
-    Engine, EngineConfig, EngineError, EngineResult, EngineStep, StepLearning, StepReport,
-    enumerate_policies,
+    Engine, EngineConfig, EngineError, EngineResult, EngineSnapshot, EngineStep, StepLearning,
+    StepReport, enumerate_policies,
 };
+pub use evidence::{EvidenceCommit, EvidenceMatrix, LearningEvidence, PriorKind};
 pub use facade::{
     Aimee, AimeeConfig, AimeeError, AimeeResult, affective_charge, checkpoint_model,
     checkpoint_model_to, perceive_initial, predict_full, restore_model, restore_model_from,
@@ -304,14 +306,14 @@ pub use learn::{
     LearningStats, PriorSpec,
 };
 pub use model::{
-    Action, FactoredSpace, GenerativeModel, GenerativeModelBuilder, HabitFactor,
-    InitialStateFactor, LikelihoodFactor, ModelError, ModelFootprint, ModelResult,
-    MutableGenerativeModel, Observation, Policy, PreferenceFactor, Prob, SparseDirichlet,
-    SparseGenerativeModel, SparseMat, SparseVec, State, TransitionFactor, VfeReport,
-    DEFAULT_SIMPLEX_TOLERANCE, IDEMPOTENT_SIMPLEX_BAND, STRICT_SIMPLEX_TOLERANCE, crc32_ieee,
-    digamma, epistemic_foraging_world, ergodic_chain_world, grid_2d_world, kronecker_sparse_mats,
-    line_world, log_softmax, logsumexp, normalize_weights_in_place, shannon_entropy_masses,
-    softmax, validate_and_normalize_simplex, validate_finite_slice,
+    Action, DEFAULT_SIMPLEX_TOLERANCE, FactoredSpace, GenerativeModel, GenerativeModelBuilder,
+    HabitFactor, IDEMPOTENT_SIMPLEX_BAND, InitialStateFactor, LikelihoodFactor, ModelError,
+    ModelFootprint, ModelResult, MutableGenerativeModel, Observation, Policy, PreferenceFactor,
+    Prob, STRICT_SIMPLEX_TOLERANCE, SparseDirichlet, SparseGenerativeModel, SparseMat, SparseVec,
+    State, TransitionFactor, VfeReport, crc32_ieee, digamma, epistemic_foraging_world,
+    ergodic_chain_world, grid_2d_world, kronecker_sparse_mats, line_world, log_softmax, logsumexp,
+    normalize_weights_in_place, shannon_entropy_masses, softmax, validate_and_normalize_simplex,
+    validate_finite_slice,
 };
 pub use perceive::{
     FilterStep, OnlineFilter, PerceptionError, PerceptionResult, filter, filter_initial,
@@ -319,8 +321,8 @@ pub use perceive::{
 };
 pub use predict::{
     BatchStats, PolicyRollout, PredictionError, PredictionResult, RolloutBatch, RolloutCursor,
-    RolloutIter, RolloutOptions, predict_observation, predict_observations, prune_support,
-    rollout, rollout_batch, rollout_batch_parallel, rollout_fold, rollout_iter, rollout_with,
+    RolloutIter, RolloutOptions, predict_observation, predict_observations, prune_support, rollout,
+    rollout_batch, rollout_batch_parallel, rollout_fold, rollout_iter, rollout_with,
 };
 pub use select::{
     PolicyPosterior, PolicySelector, SelectionError, SelectionOptions, SelectionReport,

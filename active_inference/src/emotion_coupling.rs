@@ -221,6 +221,74 @@ impl EmotionCoupling {
         self.affect.valence()
     }
 
+    /// Overwrites the expected (valence) precision `γ̄` while preserving the
+    /// inferred precision `γ̂` and the continuous engine's state.
+    ///
+    /// This is the host hook for *precision priors* that are not produced by the
+    /// previous step's charge update — for example a recalled-valence bias
+    /// applied before the next decision, or a Homeostat clamping exploration.
+    /// It is not part of Algorithm 1; the loop's own update remains
+    /// `γ̄ ← γ̄ e^{-η·AC}` ([`Self::step`]).
+    ///
+    /// # Errors
+    ///
+    /// [`CouplingError::Affect`] if `gamma` is not finite and positive.
+    pub fn set_expected_precision(&mut self, gamma: f64) -> CouplingResult<()> {
+        self.affect = Affect::with_precisions(gamma, self.affect.inferred_precision())?;
+        Ok(())
+    }
+
+    /// Take a complete snapshot of the affective loop: the continuous engine's
+    /// maintained tuple `(t, u, m, P, ℓ)` plus the discrete precision pair.
+    ///
+    /// Pair with [`Self::restore`] to resume the loop exactly. The snapshot is
+    /// plain data, so a host can persist it in whatever container it owns (the
+    /// lesson host uses the `EMST` format in `soul-model`).
+    pub fn snapshot(&self) -> (emotion_engine::EngineState, f64, f64) {
+        (
+            self.continuous.state(),
+            self.affect.expected_precision(),
+            self.affect.inferred_precision(),
+        )
+    }
+
+    /// The continuous engine's full state, for a host-owned checkpoint.
+    pub fn continuous_state_snapshot(&self) -> emotion_engine::EngineState {
+        self.continuous.state()
+    }
+
+    /// Restore the affective loop from a snapshot taken by [`Self::snapshot`].
+    ///
+    /// The continuous engine is re-created with `with_state`, which re-validates
+    /// the covariance to the declared tolerance, and the discrete precisions are
+    /// installed as-is. After this call the loop's next [`Self::step`] behaves
+    /// exactly as the un-interrupted loop's would.
+    ///
+    /// # Errors
+    ///
+    /// [`CouplingError::Emotion`] if `params` or the snapshot is inadmissible;
+    /// [`CouplingError::Affect`] if a precision is not finite and positive.
+    pub fn restore(
+        &mut self,
+        params: ModelParams,
+        state: emotion_engine::EngineState,
+        expected_precision: f64,
+        inferred_precision: f64,
+    ) -> CouplingResult<()> {
+        self.continuous = ContinuousEngine::with_state(params, state)?;
+        let expected = expected_precision;
+        let inferred = inferred_precision;
+        if !expected.is_finite() || expected <= 0.0 || !inferred.is_finite() || inferred <= 0.0 {
+            return Err(CouplingError::Config(
+                "restored precisions must be finite and > 0",
+            ));
+        }
+        let affect = Affect::with_precisions(expected, inferred)?;
+        self.affect = affect;
+        self.time = state.t;
+        Ok(())
+    }
+
     /// One cross-coupled emotion step (`paper.md` §11, emotion phase — C6 end to end).
     ///
     /// Order: (1) compute the discrete affective charge under the *current* inferred precision
