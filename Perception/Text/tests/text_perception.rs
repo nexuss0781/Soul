@@ -8,7 +8,10 @@ fn signal(bytes: &[u8]) -> Signal {
 #[test]
 fn roundtrip() {
     let mut inventory = TextPerception::new();
-    for (i, bytes) in [vec![], vec![255, 0], vec![195, 169], vec![255, 0]].iter().enumerate() {
+    for (i, bytes) in [vec![], vec![255, 0], vec![195, 169], vec![255, 0]]
+        .iter()
+        .enumerate()
+    {
         inventory.perceive(&signal(bytes), i as u64).unwrap();
     }
     let bytes = inventory.to_bytes();
@@ -28,8 +31,13 @@ fn roundtrip() {
 #[test]
 fn identity_is_total() {
     // Evaluator-only scalar framing: no decoding enters the implementation.
-    let corpus: Vec<_> = "Aa 90!?éΩ中🦀e\u{301}\n\t".chars()
-        .map(|c| { let mut buf = [0; 4]; signal(c.encode_utf8(&mut buf).as_bytes()) }).collect();
+    let corpus: Vec<_> = "Aa 90!?éΩ中🦀e\u{301}\n\t"
+        .chars()
+        .map(|c| {
+            let mut buf = [0; 4];
+            signal(c.encode_utf8(&mut buf).as_bytes())
+        })
+        .collect();
     let mut inventory = TextPerception::new();
     let mut expected = HashMap::new();
     let mut counts = HashMap::new();
@@ -38,7 +46,9 @@ fn identity_is_total() {
         seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         let sample = &corpus[(seed >> 32) as usize % corpus.len()];
         let perceived = inventory.perceive(sample, at).unwrap();
-        let id = *expected.entry(sample.as_bytes().to_vec()).or_insert(perceived.symbol);
+        let id = *expected
+            .entry(sample.as_bytes().to_vec())
+            .or_insert(perceived.symbol);
         let count = counts.entry(id).or_insert(0);
         *count += 1;
         assert_eq!(perceived.symbol, id);
@@ -69,7 +79,10 @@ fn inventory_grows_by_one() {
 fn space_is_not_special() {
     let mut inventory = TextPerception::new();
     for (id, bytes) in [b"x".as_slice(), b" ", b"7", b"!"].iter().enumerate() {
-        assert_eq!(inventory.perceive(&signal(bytes), 0).unwrap().symbol, id as u16);
+        assert_eq!(
+            inventory.perceive(&signal(bytes), 0).unwrap().symbol,
+            id as u16
+        );
     }
     assert_eq!(inventory.id_of(b" "), Some(1));
 }
@@ -77,8 +90,14 @@ fn space_is_not_special() {
 #[test]
 fn multibyte_is_one_signal() {
     let mut inventory = TextPerception::new();
-    for (id, bytes) in [vec![0xc3, 0xa9], vec![0xc3], vec![0xa9]].iter().enumerate() {
-        assert_eq!(inventory.perceive(&signal(bytes), 0).unwrap().symbol, id as u16);
+    for (id, bytes) in [vec![0xc3, 0xa9], vec![0xc3], vec![0xa9]]
+        .iter()
+        .enumerate()
+    {
+        assert_eq!(
+            inventory.perceive(&signal(bytes), 0).unwrap().symbol,
+            id as u16
+        );
     }
 }
 
@@ -98,7 +117,8 @@ fn order_free() {
     let mut b = TextPerception::new();
     for i in 0..samples.len() {
         a.perceive(&samples[i], i as u64).unwrap();
-        b.perceive(&samples[(i * 17 + 3) % samples.len()], i as u64).unwrap();
+        b.perceive(&samples[(i * 17 + 3) % samples.len()], i as u64)
+            .unwrap();
     }
     let mut a_ids = HashSet::new();
     let mut b_ids = HashSet::new();
@@ -115,14 +135,31 @@ fn order_free() {
 fn capacity_is_declared() {
     let mut inventory = TextPerception::new();
     for id in 0..MAX_SYMBOLS {
-        assert_eq!(inventory.perceive(&signal(&(id as u16).to_le_bytes()), 0).unwrap().symbol, id as u16);
+        assert_eq!(
+            inventory
+                .perceive(&signal(&(id as u16).to_le_bytes()), 0)
+                .unwrap()
+                .symbol,
+            id as u16
+        );
     }
     let before = inventory.to_bytes();
-    assert!(matches!(inventory.perceive(&signal(&[1, 2, 3]), 0), Err(TextError::CapacityExceeded)));
+    assert!(matches!(
+        inventory.perceive(&signal(&[1, 2, 3]), 0),
+        Err(TextError::CapacityExceeded)
+    ));
     assert_eq!(inventory.to_bytes(), before);
     assert!(!inventory.perceive(&signal(&[0, 0]), 1).unwrap().novel);
-    assert_eq!(TextPerception::from_bytes(&inventory.to_bytes()).unwrap().symbol_count(), MAX_SYMBOLS);
-    assert!(matches!(Signal::new(vec![0; 65]), Err(TextError::SampleTooLarge)));
+    assert_eq!(
+        TextPerception::from_bytes(&inventory.to_bytes())
+            .unwrap()
+            .symbol_count(),
+        MAX_SYMBOLS
+    );
+    assert!(matches!(
+        Signal::new(vec![0; 65]),
+        Err(TextError::SampleTooLarge)
+    ));
     assert!(inventory.perceive(&signal(&[0; 64]), 0).is_err());
     let mut fresh = TextPerception::new();
     assert!(fresh.perceive(&signal(&[0; 64]), 0).unwrap().novel);
@@ -136,23 +173,38 @@ fn rejects_corruption_without_panicking() {
     inventory.perceive(&signal(&[13]), 11).unwrap();
     let good = inventory.to_bytes();
     for len in 0..good.len() {
-        assert!(TextPerception::from_bytes(&good[..len]).is_err(), "prefix {len}");
+        assert!(
+            TextPerception::from_bytes(&good[..len]).is_err(),
+            "prefix {len}"
+        );
     }
     let mut variants = Vec::new();
     for offset in [0, 4, 6, 8, 20, 22, 45] {
-        let mut bad = good.clone(); bad[offset] = 255; variants.push(bad);
+        let mut bad = good.clone();
+        bad[offset] = 255;
+        variants.push(bad);
     }
-    let mut duplicate = good.clone(); duplicate[49] = 12; variants.push(duplicate);
-    let mut zero_exposures = good.clone(); zero_exposures[25..29].fill(0); variants.push(zero_exposures);
-    let mut trailing = good.clone(); trailing.push(0); variants.push(trailing);
-    for bad in variants { assert!(TextPerception::from_bytes(&bad).is_err()); }
+    let mut duplicate = good.clone();
+    duplicate[49] = 12;
+    variants.push(duplicate);
+    let mut zero_exposures = good.clone();
+    zero_exposures[25..29].fill(0);
+    variants.push(zero_exposures);
+    let mut trailing = good.clone();
+    trailing.push(0);
+    variants.push(trailing);
+    for bad in variants {
+        assert!(TextPerception::from_bytes(&bad).is_err());
+    }
     // Deterministic arbitrary inputs must never panic.
     let mut seed = 17u64;
     for len in 0..1000 {
-        let bytes: Vec<_> = (0..len).map(|_| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
-            (seed >> 32) as u8
-        }).collect();
+        let bytes: Vec<_> = (0..len)
+            .map(|_| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                (seed >> 32) as u8
+            })
+            .collect();
         let _ = TextPerception::from_bytes(&bytes);
     }
 }
@@ -164,7 +216,10 @@ fn counters_saturate_and_timestamps_are_preserved() {
     let mut bytes = inventory.to_bytes();
     bytes[24..28].copy_from_slice(&u32::MAX.to_le_bytes());
     let mut inventory = TextPerception::from_bytes(&bytes).unwrap();
-    assert_eq!(inventory.perceive(&signal(&[]), 2).unwrap().exposures, u32::MAX);
+    assert_eq!(
+        inventory.perceive(&signal(&[]), 2).unwrap().exposures,
+        u32::MAX
+    );
     let bytes = inventory.to_bytes();
     assert_eq!(&bytes[28..36], &50u64.to_le_bytes());
     assert_eq!(&bytes[36..44], &2u64.to_le_bytes());
@@ -187,20 +242,40 @@ fn atomic_save_reload() {
     let previous = std::fs::read(&path).unwrap();
     assert!(restored.save(&path, 100).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), previous);
-    assert_eq!(std::fs::read(dir.join("symbols.sym.tmp")).unwrap(), b"occupied");
+    assert_eq!(
+        std::fs::read(dir.join("symbols.sym.tmp")).unwrap(),
+        b"occupied"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
 fn no_alphabet_in_source() {
-    let sources = [include_str!("../src/lib.rs"), include_str!("../src/signal.rs"),
-        include_str!("../src/inventory.rs"), include_str!("../src/codec.rs")];
+    let sources = [
+        include_str!("../src/lib.rs"),
+        include_str!("../src/signal.rs"),
+        include_str!("../src/inventory.rs"),
+        include_str!("../src/codec.rs"),
+    ];
     // Conservative lexical tripwire, supplemented by source review. Only the
     // format magic may be a byte literal; the implementation has no dependencies.
     for source in sources {
-        for forbidden in ["char", "String", "from_utf8", "to_lowercase", "to_uppercase",
-            "split_whitespace", "normalize", "alphabet", "tokenizer", "codepoint"] {
-            assert!(!source.contains(forbidden), "forbidden source fragment: {forbidden}");
+        for forbidden in [
+            "char",
+            "String",
+            "from_utf8",
+            "to_lowercase",
+            "to_uppercase",
+            "split_whitespace",
+            "normalize",
+            "alphabet",
+            "tokenizer",
+            "codepoint",
+        ] {
+            assert!(
+                !source.contains(forbidden),
+                "forbidden source fragment: {forbidden}"
+            );
         }
         let without_magic = source.replace("b\"SYM1\"", "");
         assert!(!without_magic.contains("b\""));

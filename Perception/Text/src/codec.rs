@@ -8,7 +8,9 @@ const HEADER: usize = 20;
 const RECORD: usize = 24;
 const MAGIC: &[u8; 4] = b"SYM1";
 
-fn corrupt(reason: &'static str) -> TextError { TextError::Corrupt(reason) }
+fn corrupt(reason: &'static str) -> TextError {
+    TextError::Corrupt(reason)
+}
 
 impl TextPerception {
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -34,13 +36,19 @@ impl TextPerception {
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, TextError> {
-        if bytes.len() < HEADER || &bytes[..4] != MAGIC { return Err(corrupt("header")); }
+        if bytes.len() < HEADER || &bytes[..4] != MAGIC {
+            return Err(corrupt("header"));
+        }
         if bytes[4..6] != 1u16.to_le_bytes() || bytes[6..8] != 0u16.to_le_bytes() {
             return Err(corrupt("version or flags"));
         }
         let count = u32::from_le_bytes(bytes[8..12].try_into().unwrap()) as usize;
-        if count > MAX_SYMBOLS { return Err(corrupt("count")); }
-        if bytes.len() < HEADER + count * RECORD || bytes.len() > HEADER + count * (RECORD + MAX_SAMPLE_BYTES) {
+        if count > MAX_SYMBOLS {
+            return Err(corrupt("count"));
+        }
+        if bytes.len() < HEADER + count * RECORD
+            || bytes.len() > HEADER + count * (RECORD + MAX_SAMPLE_BYTES)
+        {
             return Err(corrupt("total length"));
         }
         // First pass validates all lengths and ids before allocating the inventory.
@@ -51,30 +59,39 @@ impl TextPerception {
                 return Err(corrupt("noncontiguous id"));
             }
             let len = u16::from_le_bytes(header[2..].try_into().unwrap()) as usize;
-            if len > MAX_SAMPLE_BYTES { return Err(corrupt("sample length")); }
+            if len > MAX_SAMPLE_BYTES {
+                return Err(corrupt("sample length"));
+            }
             pos += RECORD + len;
-            if pos > bytes.len() { return Err(corrupt("truncated record")); }
-            let exposures = u32::from_le_bytes(bytes[pos-20..pos-16].try_into().unwrap());
-            if exposures == 0 { return Err(corrupt("zero exposures")); }
+            if pos > bytes.len() {
+                return Err(corrupt("truncated record"));
+            }
+            let exposures = u32::from_le_bytes(bytes[pos - 20..pos - 16].try_into().unwrap());
+            if exposures == 0 {
+                return Err(corrupt("zero exposures"));
+            }
         }
-        if pos != bytes.len() { return Err(corrupt("trailing bytes")); }
+        if pos != bytes.len() {
+            return Err(corrupt("trailing bytes"));
+        }
         let mut result = Self {
-            records: Vec::with_capacity(count), mapping: HashMap::with_capacity(count),
+            records: Vec::with_capacity(count),
+            mapping: HashMap::with_capacity(count),
             created_ns: Some(u64::from_le_bytes(bytes[12..20].try_into().unwrap())),
         };
         pos = HEADER;
         for id in 0..count {
-            let len = u16::from_le_bytes(bytes[pos+2..pos+4].try_into().unwrap()) as usize;
-            let sample = bytes[pos+4..pos+4+len].to_vec();
+            let len = u16::from_le_bytes(bytes[pos + 2..pos + 4].try_into().unwrap()) as usize;
+            let sample = bytes[pos + 4..pos + 4 + len].to_vec();
             pos += 4 + len;
             if result.mapping.insert(sample.clone(), id as u16).is_some() {
                 return Err(corrupt("duplicate sample"));
             }
             result.records.push(Record {
                 bytes: sample,
-                exposures: u32::from_le_bytes(bytes[pos..pos+4].try_into().unwrap()),
-                first_ns: u64::from_le_bytes(bytes[pos+4..pos+12].try_into().unwrap()),
-                last_ns: u64::from_le_bytes(bytes[pos+12..pos+20].try_into().unwrap()),
+                exposures: u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()),
+                first_ns: u64::from_le_bytes(bytes[pos + 4..pos + 12].try_into().unwrap()),
+                last_ns: u64::from_le_bytes(bytes[pos + 12..pos + 20].try_into().unwrap()),
             });
             pos += 20;
         }
@@ -88,7 +105,10 @@ impl TextPerception {
         let mut temp_name = path.as_os_str().to_os_string();
         temp_name.push(".tmp");
         let temp = std::path::PathBuf::from(temp_name);
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
         let created_ns = self.created_ns.unwrap_or(at_ns);
         let result = (|| -> std::io::Result<()> {
             file.write_all(&self.encode(created_ns))?;
@@ -97,7 +117,9 @@ impl TextPerception {
             fs::rename(&temp, path)?;
             Ok(())
         })();
-        if result.is_err() { let _ = fs::remove_file(&temp); }
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
         result?;
         self.created_ns = Some(created_ns);
         Ok(())

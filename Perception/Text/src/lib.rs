@@ -31,11 +31,16 @@ impl fmt::Display for TextError {
 }
 impl std::error::Error for TextError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self { Self::Io(error) => Some(error), _ => None }
+        match self {
+            Self::Io(error) => Some(error),
+            _ => None,
+        }
     }
 }
 impl From<std::io::Error> for TextError {
-    fn from(error: std::io::Error) -> Self { Self::Io(error) }
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
