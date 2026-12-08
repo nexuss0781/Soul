@@ -293,8 +293,8 @@ pub use emotion_coupling::{
 };
 pub use engine::{
     ActionRule, AgentError, AgentResult, DEFAULT_ACTION_SEED, EmotionAgent, EmotionAgentConfig,
-    Engine, EngineConfig, EngineError, EngineResult, EngineStep, StepLearning, StepReport,
-    enumerate_policies,
+    Engine, EngineConfig, EngineError, EngineResult, EngineSnapshot, EngineStep, StepLearning,
+    StepReport, enumerate_policies,
 };
 pub use evidence::{EvidenceCommit, EvidenceMatrix, LearningEvidence, PriorKind};
 pub use facade::{

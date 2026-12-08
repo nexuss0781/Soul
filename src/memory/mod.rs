@@ -49,6 +49,7 @@
 //! # Ok::<(), soul_model::memory::MemoryError>(())
 //! ```
 
+mod emotion;
 mod episode;
 mod episodes;
 mod error;
@@ -61,6 +62,10 @@ mod traces;
 
 use std::path::{Path, PathBuf};
 
+pub use emotion::{
+    EMOTION_ENCODED_LEN, EMOTION_MAGIC, EMOTION_VERSION, EmotionSnapshot, decode_emotion,
+    encode_emotion,
+};
 pub use episode::{
     Episode, FLAG_NO_TEACHER, FLAG_PROBE, MAX_ENCODED_BYTES, MAX_FIELD_BYTES, MAX_KEY_BYTES,
     MAX_TRACES, SCHEMA_VERSION, hex_decode, hex_encode,

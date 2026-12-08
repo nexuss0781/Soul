@@ -52,7 +52,9 @@
 use crate::affect::{Affect, AffectError};
 use crate::candidates::{BeamConfig, CandidateError, CandidateGenerator};
 use crate::efe::{EfeError, EfeOptions, EfeParts, evaluate_policies};
-use crate::emotion_coupling::{CouplingConfig, CouplingError, CouplingOutcome, EmotionCoupling};
+use crate::emotion_coupling::{
+    CouplingConfig, CouplingError, CouplingOutcome, EmotionCoupling, default_affective_params,
+};
 use crate::learn::{
     Learner, LearningConfig, LearningError, LearningOutcome, LearningStats, PriorSpec,
 };
@@ -370,6 +372,15 @@ pub enum EngineError {
     Learning(LearningError),
     /// The model or initial belief violates a contract.
     Model(ModelError),
+    /// A restored snapshot does not match the engine's dimensions.
+    Dimension {
+        /// What was being restored.
+        what: &'static str,
+        /// The engine's dimension.
+        expected: usize,
+        /// The snapshot's dimension.
+        found: usize,
+    },
 }
 
 impl std::fmt::Display for EngineError {
@@ -382,6 +393,14 @@ impl std::fmt::Display for EngineError {
             Self::Coupling(err) => write!(f, "engine coupling: {err}"),
             Self::Learning(err) => write!(f, "engine learning: {err}"),
             Self::Model(err) => write!(f, "engine model: {err}"),
+            Self::Dimension {
+                what,
+                expected,
+                found,
+            } => write!(
+                f,
+                "engine restore: {what} has dimension {found}, expected {expected}"
+            ),
         }
     }
 }
@@ -396,6 +415,7 @@ impl std::error::Error for EngineError {
             Self::Coupling(err) => Some(err),
             Self::Learning(err) => Some(err),
             Self::Model(err) => Some(err),
+            Self::Dimension { .. } => None,
         }
     }
 }
@@ -555,6 +575,32 @@ pub struct StepLearning {
     pub likelihood: LearningOutcome,
     /// B update using (q_{t-1}, a_{t-1}, q_t); absent on the initial observation.
     pub transition: Option<LearningOutcome>,
+}
+
+/// A complete resumable snapshot of the engine's mutable state (not the model,
+/// configuration, or learner — those are restored separately).
+///
+/// Produced by [`Engine::snapshot`] and consumed by [`Engine::restore_snapshot`];
+/// the affine loop's continuous state and both discrete precisions are included,
+/// so a resumed engine takes the same next decision as an uninterrupted one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EngineSnapshot {
+    /// Filtered state posterior `q_t`.
+    pub belief: SparseVec,
+    /// The previous action, if any.
+    pub prev_action: Option<u32>,
+    /// Accumulated log evidence.
+    pub log_evidence: Prob,
+    /// Number of steps taken.
+    pub steps: u64,
+    /// Continuous emotion-engine state `(t, u, m, P, ℓ)`.
+    pub continuous: emotion_engine::EngineState,
+    /// Discrete expected precision `γ̄`.
+    pub expected_precision: Prob,
+    /// Discrete inferred precision `γ̂`.
+    pub inferred_precision: Prob,
+    /// The RNG stream state, so sampling continues identically.
+    pub rng: u64,
 }
 
 /// Algorithm 1's return triple plus the decision and learning audit trail.
@@ -872,6 +918,65 @@ impl<'m, M: MutableGenerativeModel> Engine<'m, M> {
         &mut self.coupling
     }
 
+    /// Take a complete resumable snapshot of the engine's stateful subsystems:
+    /// the belief, the previous action, the log-evidence, the step counter, and
+    /// the whole affective loop (continuous state + both precisions).
+    ///
+    /// The fixed configuration is not included; a host restores with the same
+    /// [`EngineConfig`] it constructed the engine with.
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: `prev_action` is a `usize` by construction, so the
+    /// `u32` widening below cannot fail. The `expect` documents that invariant
+    /// rather than silently truncating.
+    pub fn snapshot(&self) -> EngineSnapshot {
+        let (continuous, expected_precision, inferred_precision) = self.coupling.snapshot();
+        EngineSnapshot {
+            belief: self.belief.clone(),
+            prev_action: self
+                .prev_action
+                .map(|action| u32::try_from(action).expect("an action index always fits u32")),
+            log_evidence: self.log_evidence,
+            steps: self.steps,
+            continuous,
+            expected_precision,
+            inferred_precision,
+            rng: self.rng.state(),
+        }
+    }
+
+    /// Restore the mutable state captured by [`Self::snapshot`].
+    ///
+    /// The model, the configuration and the learner are *not* touched: a host
+    /// restores those from `AIWM` / `ALPH1` and then applies this snapshot, so the
+    /// next [`Self::step`] continues the same trajectory.
+    ///
+    /// # Errors
+    ///
+    /// As the affective loop's restore: an inadmissible snapshot or precision.
+    pub fn restore_snapshot(&mut self, snapshot: &EngineSnapshot) -> EngineResult<()> {
+        if snapshot.belief.len() != self.belief.len() {
+            return Err(EngineError::Dimension {
+                what: "restored belief",
+                expected: self.belief.len(),
+                found: snapshot.belief.len(),
+            });
+        }
+        self.coupling.restore(
+            default_affective_params(),
+            snapshot.continuous,
+            snapshot.expected_precision,
+            snapshot.inferred_precision,
+        )?;
+        self.belief = snapshot.belief.clone();
+        self.prev_action = snapshot.prev_action.map(|action| action as Action);
+        self.log_evidence = snapshot.log_evidence;
+        self.steps = snapshot.steps;
+        self.rng = SplitMix64::from_state(snapshot.rng);
+        Ok(())
+    }
+
     /// Replace the current filtered belief (dimension must equal $N_S$).
     ///
     /// This is the mid-episode counterpart of [`Self::with_belief`]: it does not
@@ -926,6 +1031,16 @@ impl<'m, M: MutableGenerativeModel> Engine<'m, M> {
 struct SplitMix64(u64);
 
 impl SplitMix64 {
+    /// The current 64-bit state, so a checkpoint can resume the exact stream.
+    const fn state(&self) -> u64 {
+        self.0
+    }
+
+    /// Rebuild the generator from a saved state.
+    const fn from_state(state: u64) -> Self {
+        Self(state)
+    }
+
     fn next_f64(&mut self) -> Prob {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;

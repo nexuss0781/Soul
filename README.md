@@ -51,6 +51,7 @@ and a review slows the decay.
 | `artifacts/memory/checkpoints/episodes.stage{N}.{seq}.lep` | `LEP1` | compacted stage-boundary checkpoint |
 | `artifacts/soul-model.aiwm` | `AIWM` v1 | learned generative factors `A/B/C/D/E` |
 | `artifacts/soul-model.alpha` | `ALPH1` | Dirichlet evidence mass `α_a`, `α_b[u]` (training-resumable half of the checkpoint) |
+| `artifacts/soul-model.emotion` | `EMST` | the continuous emotion loop: `(t, u, m, P, ℓ)` plus both discrete precisions `γ̄`, `γ̂` |
 | `artifacts/lesson-knowledge.json` | — | readable lesson summary |
 
 Every store is independent: bad magic, an unknown major version, or a checksum
@@ -72,13 +73,16 @@ let mut model = SoulModel::from_soul_checkpoint(&checkpoint)?;
 ```
 
 `AIWM` restores the model probabilities; `ALPH1` restores the concentrations, so
-training continues instead of restarting from flat priors; `memory/` restores the
-episode log and the lesson clock.
+training continues instead of restarting from flat priors; `EMST` restores the
+continuous affective loop; `memory/` restores the episode log and the lesson
+clock. `cargo run --release -- resume artifacts` proves it end to end: it reports
+the restored evidence and affect state, then trains one more trial and prints the
+mass and episode count *growing* from the checkpoint (for example
+`evidence 308.0 -> 323.0, episodes 160 -> 168`).
 
-**Deviation:** the continuous `emotion-engine` has no restore-from-state
-constructor, so a resumed run re-derives its discrete precision prior from
-`EngineConfig` rather than continuing the exact continuous state. This is
-documented in `Todo.md` §12 rather than silently claimed.
+The continuous engine gained `Engine::with_state` specifically for this: it
+re-validates the restored covariance against the declared tolerance, so a
+corrupted `EMST` is a reported failure rather than a fabricated posterior.
 
 ### Memory on vs off
 
@@ -102,9 +106,12 @@ branches, so disabling them changes speed of access, never the record.
 cargo test --package soul-model
 ```
 
-78 tests: 63 unit tests across the memory stores, the episode codec, recovery,
-retention, caps, checkpoints and manifest agreement, 14 §13 contract integration
-tests in `tests/memory_contract.rs`, and 1 doctest. The tests check that practice
+85 `soul-model` tests: 68 unit tests across the memory stores, the episode codec,
+recovery, retention, caps, checkpoints, the affect-loop snapshot and manifest
+agreement, 16 contract integration tests in `tests/memory_contract.rs`, and 1
+doctest. The supporting crates are green too: `active-inference` (91 unit + 120
+integration tests), `emotion-engine` (both the root crate and the copy
+`active_inference` builds), and the `memory` workspace (66 tests). The tests check that practice
 learns to distinguish the rich and lean sites from consequence observations, that
 factors *and* evidence survive a checkpoint, that every store reopens through its
 own format with a manifest that still agrees, that the optional trace store is

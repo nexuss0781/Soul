@@ -9,11 +9,26 @@ Status legend: `[ ]` pending · `[~]` in progress · `[x]` done and tested.
 Everything below is implemented inside this repository; no new crate
 dependency is introduced for serialization, hashing, or JSON.
 
-**Verified state:** `cargo test --package soul-model` →
-**78 passed, 0 failed** (63 unit/lib + 14 contract integration + 1 doctest),
-`cargo fmt --check` clean on `src/` and `tests/`.
-`cargo test --package active-inference --lib learn::` → 10 passed.
-`memory-systems` itself is not exercised as a test target by this crate.
+**Verified state (all run locally, full workspaces):**
+
+- `cargo test --package soul-model` → **85 passed, 0 failed**
+  (68 unit/lib + 16 contract integration + 1 doctest).
+- `cargo test --package active-inference` → **91 unit + 120 integration, 0 failed**.
+- `cargo test --manifest-path Emotion/Cargo.toml` and
+  `--manifest-path active_inference/Emotion/Cargo.toml` → all suites pass,
+  including the new exact-restore tests.
+- `cargo test --manifest-path memory/Cargo.toml` → **66, 0 failed**.
+- `cargo run --release --package soul-model -- demo 40 8 artifacts` → succeeds.
+- `cargo fmt --check`: clean on every touched file (verified with a rustfmt
+  build; the sandbox toolchain ships no `cargo-fmt` component).
+- `cargo build --release --package soul-model` → clean, no warnings.
+
+**Repository setting, not code:** GitHub Actions cannot start any job —
+annotations read *"The job was not started because recent account payments have
+failed or your spending limit needs to be increased."* The workflow triggers on
+push, so runs are created; they fail in under two seconds with zero steps
+executed. The three CI steps were reproduced locally instead (format check, the
+package test suite, and the release demo above).
 
 ---
 
@@ -236,7 +251,32 @@ dependency is introduced for serialization, hashing, or JSON.
       memory-on/off, resume semantics, retention, limitations.
 - [x] `Todo.md` (this file): implemented checklist, formats, tests, deviations.
 
-## 12. Known deviations / explicit limitations
+## 12. Exact resume across all three stateful subsystems
+
+- [x] `emotion-engine` gained `Engine::with_state(params, state)`: restore the
+      maintained tuple `(t, u, m, P, ℓ)` with the same validation a processed
+      record gets (finite values, SPD covariance to the declared tolerance,
+      `t >= t₀`). `Emotion/src/engine.rs` and the copy `active_inference` builds
+      (`active_inference/Emotion/`) both carry it, and both test suites prove a
+      restored engine produces bit-identical next outcomes.
+- [x] `active_inference::Engine::{snapshot, restore_snapshot}` capture the
+      belief, previous action, log-evidence, step counter, RNG stream, and the
+      whole affective loop (continuous state + both precisions).
+      `EngineSnapshot` is the resumable value type.
+- [x] `EmotionCoupling::{snapshot, restore}` expose the loop alone.
+- [x] New store `soul-model.emotion` (`EMST`, 112 B): magic, version, 12
+      big-endian scalars, FNV-1a checksum; `EmotionSnapshot` rejects non-finite
+      values on encode *and* decode.
+- [x] `SoulCheckpoint` gained `emotion`; `from_soul_checkpoint` restores it;
+      `export_knowledge` writes `EMST`; `SoulModel::emotion_state()` reports it.
+- [x] A resumed `practice_with` installs the restored evidence into the live
+      learner and restores the affect loop into the live engine, so the run
+      *continues*: integration test `training_continues_the_evidence_after_a_resume`
+      asserts the mass grows past the checkpoint instead of restarting.
+- [x] CI-parity run of `demo` then `resume` shows
+      `evidence 308.0 -> 323.0, episodes 160 -> 168`.
+
+## 13. Known deviations / explicit limitations
 
 - [x] `traces.ltr` is **off by default** (spec §15 decision 9); when off the
       manifest records `present: false` for that store.
@@ -246,15 +286,17 @@ dependency is introduced for serialization, hashing, or JSON.
       field is opaque to memory (any `i16` round-trips).
 - [x] Episode granularity is per **step** (grouped by trial).
 - [x] `soul-model.alpha` is a separate file; `AIWM` stays v1 and is unchanged.
-- [x] `SoulModel::evidence()` returns the default evidence snapshot for a runtime
-      that has been resumed from factors only. The *authoritative* evidence for a
-      training run is `LessonReport::evidence` (exported from the live learner),
-      because the per-run `Engine` owns the learner.
-- [x] There is **no** restore-from-`EngineState` constructor for the continuous
-      `emotion-engine`. A resumed run continues from the restored `AIWM` factors;
-      the emotion state's discrete precision prior (`γ̄`) restarts at
-      `EngineConfig::default()`. This is recorded here as a deviation rather
-      than silently claimed as exact continuous-state resume.
+- [x] `SoulModel::evidence()` returns the snapshot retained from the last
+      training run (or `None` before any training); `LessonReport::evidence` is
+      the same snapshot taken from the live learner at the end of a run.
+- [x] ~~No restore-from-`EngineState` constructor for the continuous
+      `emotion-engine`.~~ **Resolved:** `Engine::with_state` exists in both copies
+      of the crate and `EMST` carries the loop; a resumed run continues the
+      exact continuous and discrete affect state.
+- [x] The `EMST` checkpoint carries the *affective loop*, not the perceptual
+      filter. That is not a limitation of the lesson: `practice_with` resets the
+      engine at every trial boundary by design, so there is no across-trial
+      belief to resume.
 - [x] `memory-systems` has no test target run by this crate (it is a path
       dependency built as part of `soul-model`).
 - [x] No vector search / embeddings / automatic forgetting beyond the explicit

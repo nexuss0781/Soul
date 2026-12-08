@@ -24,7 +24,7 @@ use active_inference::engine::{ActionRule, Engine, EngineConfig};
 use active_inference::learn::{LearningConfig, PriorSpec};
 use active_inference::model::{
     GenerativeModel, HabitFactor, InitialStateFactor, LikelihoodFactor, PreferenceFactor,
-    SparseGenerativeModel, TransitionFactor,
+    SparseGenerativeModel, SparseVec, TransitionFactor,
 };
 use memory_systems::Sense;
 use std::error::Error;
@@ -34,8 +34,8 @@ use std::path::{Path, PathBuf};
 pub mod memory;
 
 use memory::{
-    Episode, EvidenceCommit, LearningEvidence, LessonMemory, MemoryOpenOptions, MemoryStats,
-    PriorKind, decode_evidence, write_evidence,
+    EmotionSnapshot, Episode, EvidenceCommit, LearningEvidence, LessonMemory, MemoryOpenOptions,
+    MemoryStats, PriorKind, decode_evidence, write_evidence,
 };
 
 /// Result type for unified model operations.
@@ -45,6 +45,8 @@ pub type SoulResult<T> = Result<T, Box<dyn Error>>;
 pub const MODEL_FACTORS_FILE: &str = "soul-model.aiwm";
 /// Learning evidence checkpoint file name (`ALPH1`).
 pub const MODEL_EVIDENCE_FILE: &str = "soul-model.alpha";
+/// Continuous emotion-loop state file name (`EMST`).
+pub const MODEL_EMOTION_FILE: &str = "soul-model.emotion";
 /// Readable lesson summary file name.
 pub const LESSON_KNOWLEDGE_FILE: &str = "lesson-knowledge.json";
 
@@ -212,7 +214,7 @@ impl PracticeOptions {
 }
 
 /// The explicit checkpoint form, preferred over parallel optional arguments.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct SoulCheckpoint {
     /// `AIWM` v1 factor bytes.
     pub factors: Vec<u8>,
@@ -220,6 +222,8 @@ pub struct SoulCheckpoint {
     pub evidence: Option<Vec<u8>>,
     /// A `memory/` artifact root to reopen (manifest + episode log).
     pub memory_dir: Option<PathBuf>,
+    /// The `EMST` affective-loop state, when exact resume is wanted.
+    pub emotion: Option<EmotionSnapshot>,
 }
 
 /// Unified runtime over the pre-existing active-inference, Emotion, and memory crates.
@@ -232,6 +236,9 @@ pub struct SoulModel {
     /// Evidence exported by the most recent training run, so a checkpoint taken
     /// afterwards is complete without re-deriving it.
     evidence: Option<LearningEvidence>,
+    /// The affective loop at the end of the last training run, so a resume
+    /// continues the same continuous state instead of restarting from the prior.
+    emotion: Option<EmotionSnapshot>,
 }
 
 impl SoulModel {
@@ -244,6 +251,7 @@ impl SoulModel {
             rng: 0xD00D,
             ticks: 0,
             evidence: None,
+            emotion: None,
         })
     }
 
@@ -261,6 +269,7 @@ impl SoulModel {
             rng: 0xD00D,
             ticks: 0,
             evidence: None,
+            emotion: None,
         })
     }
 
@@ -289,11 +298,13 @@ impl SoulModel {
             rng: 0xD00D,
             ticks: 0,
             evidence: None,
+            emotion: None,
         };
         if let Some(bytes) = &checkpoint.evidence {
             let evidence = decode_evidence(bytes)?;
             model.restore_evidence(&evidence)?;
         }
+        model.emotion = checkpoint.emotion;
         Ok(model)
     }
 
@@ -322,12 +333,26 @@ impl SoulModel {
         if episodes == 0 || steps_per_episode == 0 {
             return Err("episodes and steps_per_episode must both be positive".into());
         }
-        let config = lesson_engine_config();
+        let config = match &self.evidence {
+            Some(evidence) => engine_config_for(evidence),
+            None => lesson_engine_config(),
+        };
         self.memory.set_enabled(options.memory_on);
         // The scene cue is stable for the whole run: one context for the lesson.
         let context = b"lesson:L/two-sites".to_vec();
         let stage = options.stage;
         let mut engine = Engine::new(&mut self.world, config)?;
+        if let Some(evidence) = &self.evidence {
+            // The restored concentrations are installed into the live learner, so
+            // the resumed run updates the same counts instead of starting flat.
+            engine.learner_mut().restore_evidence(evidence)?;
+        }
+        if let Some(snapshot) = &self.emotion {
+            // Exact resume: the affect loop continues from the checkpointed
+            // continuous state, so the first decision is the one the
+            // interrupted run would have taken.
+            engine.restore_snapshot(&engine_snapshot_from(snapshot)?)?;
+        }
         let mut events = Vec::with_capacity(episodes.saturating_mul(steps_per_episode));
         let mut early_good = 0usize;
         let mut early_total = 0usize;
@@ -419,6 +444,12 @@ impl SoulModel {
         let stats = self.memory.stats();
         let evidence = Some(engine.learner().export_evidence());
         self.evidence = evidence.clone();
+        let snapshot = engine.snapshot();
+        self.emotion = Some(EmotionSnapshot::new(
+            snapshot.continuous,
+            snapshot.expected_precision,
+            snapshot.inferred_precision,
+        ));
         Ok(LessonReport {
             events,
             p_reward_lean: engine.model().likelihood().prob(0, 1),
@@ -574,30 +605,22 @@ impl SoulModel {
         self.evidence.as_ref()
     }
 
+    /// The affective loop at the end of the last training run, if any.
+    pub const fn emotion_state(&self) -> Option<&EmotionSnapshot> {
+        self.emotion.as_ref()
+    }
+
     /// A complete checkpoint of the current runtime: factors, the last
-    /// evidence snapshot (when one exists), and the memory root.
+    /// evidence snapshot (when one exists), the affect loop, and the memory root.
     pub fn snapshot(&self) -> SoulResult<SoulCheckpoint> {
         self.checkpoint(self.evidence.as_ref())
     }
 
     /// Folds a snapshot into the model's rows: restores evidence after a checkpoint.
     pub fn restore_evidence(&mut self, evidence: &LearningEvidence) -> SoulResult<()> {
-        let config = EngineConfig {
-            learning: LearningConfig {
-                learning_rate: evidence.learning_rate,
-                prior: match evidence.prior {
-                    PriorKind::Flat { alpha0 } => PriorSpec::Flat { alpha0 },
-                    PriorKind::Centered { scale } => PriorSpec::Centered { scale },
-                },
-                commit: match evidence.commit {
-                    EvidenceCommit::Immediate => active_inference::learn::CommitMode::Immediate,
-                    EvidenceCommit::Deferred => active_inference::learn::CommitMode::Deferred,
-                },
-            },
-            ..lesson_engine_config()
-        };
-        let mut engine = Engine::new(&mut self.world, config)?;
+        let mut engine = Engine::new(&mut self.world, engine_config_for(evidence))?;
         engine.learner_mut().restore_evidence(evidence)?;
+        self.evidence = Some(evidence.clone());
         Ok(())
     }
 
@@ -633,6 +656,9 @@ impl SoulModel {
         if let Some(evidence) = evidence {
             write_evidence(&directory.join(MODEL_EVIDENCE_FILE), evidence)?;
         }
+        if let Some(emotion) = &self.emotion {
+            emotion.write(&directory.join(MODEL_EMOTION_FILE))?;
+        }
         if self.memory.is_persistent() {
             self.memory.export_to(directory)?;
         }
@@ -654,7 +680,8 @@ impl SoulModel {
                 "  \"checkpoint\": \"{}\",\n",
                 "  \"memory_manifest\": \"memory/MANIFEST.json\",\n",
                 "  \"memory_episodes_file\": \"memory/episodes.lep\",\n",
-                "  \"learning_evidence\": \"{}\"\n",
+                "  \"learning_evidence\": \"{}\",\n",
+                "  \"emotion_state\": \"{}\"\n",
                 "}}\n"
             ),
             report.events.len(),
@@ -669,6 +696,7 @@ impl SoulModel {
             evidence.map(LearningEvidence::total_mass).unwrap_or(0.0),
             MODEL_FACTORS_FILE,
             MODEL_EVIDENCE_FILE,
+            MODEL_EMOTION_FILE,
         );
         fs::write(directory.join(LESSON_KNOWLEDGE_FILE), summary)?;
         Ok(())
@@ -719,6 +747,7 @@ impl SoulModel {
                 .transpose()
                 .map_err(|error| Box::new(error) as Box<dyn Error>)?,
             memory_dir: self.memory.root().map(Path::to_path_buf),
+            emotion: self.emotion,
         })
     }
 }
@@ -760,6 +789,47 @@ fn lesson_engine_config() -> EngineConfig {
         },
         ..EngineConfig::default()
     }
+}
+
+/// The engine configuration an evidence snapshot was produced under: same
+/// learning rate, same prior, same commit policy, same lesson practice settings.
+fn engine_config_for(evidence: &LearningEvidence) -> EngineConfig {
+    EngineConfig {
+        learning: LearningConfig {
+            learning_rate: evidence.learning_rate,
+            prior: match evidence.prior {
+                PriorKind::Flat { alpha0 } => PriorSpec::Flat { alpha0 },
+                PriorKind::Centered { scale } => PriorSpec::Centered { scale },
+            },
+            commit: match evidence.commit {
+                EvidenceCommit::Immediate => active_inference::learn::CommitMode::Immediate,
+                EvidenceCommit::Deferred => active_inference::learn::CommitMode::Deferred,
+            },
+        },
+        ..lesson_engine_config()
+    }
+}
+
+/// Adapts the durable `EMST` snapshot into the engine's resumable snapshot.
+///
+/// Only the **affective loop** is carried across the checkpoint. Perception
+/// restarts from the model prior because `practice_with` resets the engine at
+/// every trial anyway, so the belief, log-evidence and step counter are not part
+/// of the lesson checkpoint (`EMST` does not claim to hold them).
+fn engine_snapshot_from(
+    snapshot: &EmotionSnapshot,
+) -> SoulResult<active_inference::EngineSnapshot> {
+    Ok(active_inference::EngineSnapshot {
+        // The two-site lesson's state space; `restore_snapshot` re-checks it.
+        belief: SparseVec::point_mass(2, 0)?,
+        prev_action: None,
+        log_evidence: 0.0,
+        steps: 0,
+        continuous: snapshot.engine,
+        expected_precision: snapshot.expected_precision,
+        inferred_precision: snapshot.inferred_precision,
+        rng: 0x5EED,
+    })
 }
 
 fn ratio(good: usize, total: usize) -> f64 {
@@ -880,6 +950,50 @@ mod tests {
             assert_eq!(episode.teacher_signal, if event.rewarded { 1 } else { -1 });
             assert!(!episode.trace_ids.is_empty());
         }
+    }
+
+    #[test]
+    fn the_affect_loop_survives_a_checkpoint_exactly() {
+        let mut model = SoulModel::new().unwrap();
+        let first = model.practice(3, 4).unwrap();
+        let captured = *model
+            .emotion_state()
+            .expect("training captures the affect loop");
+
+        // Serialize exactly as the artifact would, then rebuild the checkpoint.
+        let bytes = captured.encode().unwrap();
+        let decoded = memory::EmotionSnapshot::decode(&bytes).unwrap();
+        assert_eq!(decoded, captured, "EMST is bit-exact");
+
+        let mut checkpoint = model.snapshot().unwrap();
+        checkpoint.emotion = Some(decoded);
+        let mut resumed = SoulModel::from_soul_checkpoint(&checkpoint).unwrap();
+        assert_eq!(resumed.emotion_state(), Some(&captured));
+
+        // Continuing from the restored loop reproduces the uninterrupted run.
+        let straight = model.practice(1, 4).unwrap();
+        let continued = resumed.practice(1, 4).unwrap();
+        assert_eq!(
+            straight.events.iter().map(|e| e.action).collect::<Vec<_>>(),
+            continued
+                .events
+                .iter()
+                .map(|e| e.action)
+                .collect::<Vec<_>>(),
+            "the resumed loop takes the same decisions"
+        );
+        assert_eq!(straight.p_reward_rich, continued.p_reward_rich);
+        assert_eq!(first.events.len(), 12);
+        // The captured loop is the one that produced the last decision.
+        let last = straight.events.last().unwrap();
+        assert_eq!(
+            model.emotion_state().unwrap().expected_precision,
+            last.expected_precision
+        );
+        assert_eq!(
+            model.emotion_state().unwrap().inferred_precision,
+            last.inferred_precision
+        );
     }
 
     #[test]

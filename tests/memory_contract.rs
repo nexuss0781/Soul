@@ -326,6 +326,7 @@ fn checkpoint_restores_factors_evidence_and_memory() {
         factors: model.model_weights(),
         evidence: Some(encode_evidence(&evidence).unwrap()),
         memory_dir: Some(dir.clone()),
+        emotion: model.emotion_state().copied(),
     };
     let learned = model.learned_outcomes();
     drop(model);
@@ -502,4 +503,89 @@ fn evidence_rows_survive_encoding() {
     assert_eq!(decoded.alpha_a.rows, matrix.rows);
     assert_eq!(decoded.alpha_a.n_sources, 2);
     assert_eq!(decoded.alpha_a.max_degree, 2);
+}
+
+// §13.15 — the affect loop is part of the checkpoint, not a fresh prior.
+#[test]
+fn the_checkpoint_carries_the_affect_loop() {
+    let dir = scratch("emotion");
+    let mut model = SoulModel::open(&dir).unwrap();
+    let report = model
+        .practice_with(3, 4, PracticeOptions::default())
+        .unwrap();
+    let loop_state = *model.emotion_state().expect("training captures the loop");
+    let checkpoint = model.snapshot().unwrap();
+    assert_eq!(checkpoint.emotion, Some(loop_state));
+    let encoded = soul_model::memory::encode_emotion(&loop_state).unwrap();
+    assert_eq!(&encoded[..4], b"EMST");
+    model.memory_mut().commit().unwrap();
+    model.export_knowledge(&report, &dir).unwrap();
+    drop(model);
+
+    // The artifact is a real file with the loop's state, and the checkpoint
+    // rebuild restores it bit-for-bit.
+    let bytes = std::fs::read(dir.join(soul_model::MODEL_EMOTION_FILE)).unwrap();
+    let from_disk = soul_model::memory::decode_emotion(&bytes).unwrap();
+    assert_eq!(from_disk, loop_state);
+
+    let mut restored = SoulCheckpoint {
+        factors: checkpoint.factors.clone(),
+        evidence: checkpoint.evidence.clone(),
+        memory_dir: Some(dir.clone()),
+        emotion: Some(from_disk),
+    };
+    let mut resumed = SoulModel::from_soul_checkpoint(&restored).unwrap();
+    assert_eq!(resumed.emotion_state(), Some(&loop_state));
+
+    // Uninterrupted vs resumed: same decisions, same learned probabilities.
+    let mut straight = SoulModel::from_soul_checkpoint(&checkpoint).unwrap();
+    let a = straight.practice(1, 4).unwrap();
+    let b = resumed.practice(1, 4).unwrap();
+    assert_eq!(
+        a.events.iter().map(|e| e.action).collect::<Vec<_>>(),
+        b.events.iter().map(|e| e.action).collect::<Vec<_>>(),
+        "the resumed affect loop takes the same decisions"
+    );
+    assert_eq!(a.p_reward_rich, b.p_reward_rich);
+    restored.emotion = None;
+    assert!(restored.memory_dir.is_some());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// §13.16 — a resumed run continues the evidence mass; it does not restart it.
+#[test]
+fn training_continues_the_evidence_after_a_resume() {
+    let dir = scratch("continue");
+    let mut model = SoulModel::open(&dir).unwrap();
+    let first = model.practice(4, 4).unwrap();
+    let mass_after_first = first.evidence.as_ref().unwrap().total_mass();
+
+    let checkpoint = model.snapshot().unwrap();
+    drop(model);
+
+    // A resumed model must carry the counts into the next run.
+    let mut resumed = SoulModel::from_soul_checkpoint(&checkpoint).unwrap();
+    assert_eq!(
+        resumed.evidence().map(|e| e.total_mass()),
+        Some(mass_after_first),
+        "the evidence is restored"
+    );
+    let second = resumed.practice(2, 4).unwrap();
+    let mass_after_second = second.evidence.as_ref().unwrap().total_mass();
+    assert!(
+        mass_after_second > mass_after_first,
+        "mass grows from {mass_after_first} to {mass_after_second}, not restarting"
+    );
+    assert_eq!(resumed.memory_stats().episodes, 16 + 8, "the log continues");
+
+    // A fresh run with the same 2 trials reaches a *smaller* total mass,
+    // because it never saw the first 4 trials.
+    let mut fresh = SoulModel::new().unwrap();
+    let fresh_report = fresh.practice(2, 4).unwrap();
+    let fresh_mass = fresh_report.evidence.as_ref().unwrap().total_mass();
+    assert!(
+        mass_after_second > fresh_mass + 1.0,
+        "resumed mass {mass_after_second} exceeds fresh mass {fresh_mass} by the carried evidence"
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
