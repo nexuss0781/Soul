@@ -105,6 +105,7 @@
 //! given the previous belief, the executed action, the executed observation and the new
 //! posterior it performs both conjugate updates in the canonical order.
 
+use crate::evidence::{EvidenceCommit, EvidenceMatrix, LearningEvidence, PriorKind};
 use crate::model::dirichlet::SparseDirichlet;
 use crate::model::error::ModelError;
 use crate::model::types::{Action, Observation, Prob, State};
@@ -480,6 +481,121 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
             action: u,
             n_actions: self.alpha_b.len(),
         })
+    }
+
+    /// Exports the complete Dirichlet state that `AIWM` does not carry: the
+    /// concentrations `alpha_a`, every `alpha_b[u]`, and the configuration the
+    /// counts were accumulated under.
+    ///
+    /// The returned value is a plain data snapshot (no borrowed model rows), so
+    /// a host can serialize it beside its factor checkpoint and later rebuild an
+    /// equivalent learner with [`Learner::restore`]. Without this, a reload would
+    /// rebuild flat priors from the restored factors: probabilities would
+    /// survive, evidence mass would not.
+    pub fn export_evidence(&self) -> LearningEvidence {
+        let prior = match self.config.prior {
+            PriorSpec::Flat { alpha0 } => PriorKind::Flat { alpha0 },
+            PriorSpec::Centered { scale } => PriorKind::Centered { scale },
+        };
+        LearningEvidence {
+            learning_rate: self.config.learning_rate,
+            prior,
+            commit: match self.config.commit {
+                CommitMode::Immediate => EvidenceCommit::Immediate,
+                CommitMode::Deferred => EvidenceCommit::Deferred,
+            },
+            alpha_a: evidence_matrix(&self.alpha_a),
+            alpha_b: self.alpha_b.iter().map(evidence_matrix).collect(),
+        }
+    }
+
+    /// Rebuilds the learner's concentrations from a previously exported snapshot.
+    ///
+    /// Every row is validated against the model's *current* support topology, so
+    /// a snapshot taken over a different model fails closed instead of silently
+    /// resizing. In [`CommitMode::Immediate`] the restored MAP categoricals are
+    /// written back into the model, so subsequent steps see the restored
+    /// evidence rather than the checkpoint's stale factor rows.
+    ///
+    /// # Errors
+    ///
+    /// [`LearningError::DimensionMismatch`] when a matrix does not match the
+    /// model, [`LearningError::NonPositive`] for a non-finite or non-positive
+    /// concentration, or [`LearningError::Model`] if the write-back is rejected.
+    pub fn restore_evidence(&mut self, evidence: &LearningEvidence) -> LearningResult<()> {
+        let config = LearningConfig {
+            learning_rate: evidence.learning_rate,
+            prior: match evidence.prior {
+                PriorKind::Flat { alpha0 } => PriorSpec::Flat { alpha0 },
+                PriorKind::Centered { scale } => PriorSpec::Centered { scale },
+            },
+            commit: match evidence.commit {
+                EvidenceCommit::Immediate => CommitMode::Immediate,
+                EvidenceCommit::Deferred => CommitMode::Deferred,
+            },
+        };
+        config.validate()?;
+        let (alpha_a, prior_a) = restore_matrix(
+            self.model.likelihood(),
+            &evidence.alpha_a,
+            "restore_evidence(alpha_a)",
+            config.prior,
+        )?;
+        let mut alpha_b = Vec::with_capacity(self.alpha_b.len());
+        let mut prior_b = Vec::with_capacity(self.alpha_b.len());
+        if evidence.alpha_b.len() != self.alpha_b.len() {
+            return Err(LearningError::DimensionMismatch {
+                context: "restore_evidence(alpha_b)",
+                expected: self.alpha_b.len(),
+                actual: evidence.alpha_b.len(),
+            });
+        }
+        for (u, matrix) in evidence.alpha_b.iter().enumerate() {
+            let template = self.model.try_transition(u)?;
+            let (alpha_u, prior_u) =
+                restore_matrix(template, matrix, "restore_evidence(alpha_b)", config.prior)?;
+            alpha_b.push(alpha_u);
+            prior_b.push(prior_u);
+        }
+        self.config = config;
+        self.alpha_a = alpha_a;
+        self.alpha_b = alpha_b;
+        self.prior_a = prior_a;
+        self.prior_b = prior_b;
+        if self.config.commit == CommitMode::Immediate {
+            self.write_all_rows()?;
+        }
+        Ok(())
+    }
+
+    /// Writes every accumulated row into the model as MAP categoricals, ignoring
+    /// the [`CommitMode`] gate (restore must always publish the evidence).
+    fn write_all_rows(&mut self) -> LearningResult<()> {
+        let a_updates: Vec<(State, Vec<(Observation, Prob)>)> = (0..self.alpha_a.n_sources())
+            .map(|s| {
+                self.alpha_a
+                    .normalized_row(s)
+                    .map(|row| (s, row))
+                    .map_err(LearningError::Model)
+            })
+            .collect::<LearningResult<Vec<_>>>()?;
+        self.model
+            .set_likelihood_rows_batch(a_updates)
+            .map_err(LearningError::Model)?;
+        for u in 0..self.alpha_b.len() {
+            let b_updates: Vec<(State, Vec<(State, Prob)>)> = (0..self.alpha_b[u].n_sources())
+                .map(|s| {
+                    self.alpha_b[u]
+                        .normalized_row(s)
+                        .map(|row| (s, row))
+                        .map_err(LearningError::Model)
+                })
+                .collect::<LearningResult<Vec<_>>>()?;
+            self.model
+                .set_transition_rows_batch(u, b_updates)
+                .map_err(LearningError::Model)?;
+        }
+        Ok(())
     }
 
     /// Read-only access to the model under learning (the learned factors are visible in
@@ -864,6 +980,58 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
     }
 }
 
+/// Snapshots one `SparseDirichlet` into the dependency-free [`EvidenceMatrix`] form.
+fn evidence_matrix(matrix: &SparseDirichlet) -> EvidenceMatrix {
+    EvidenceMatrix {
+        n_sources: matrix.n_sources(),
+        n_targets: matrix.n_targets(),
+        max_degree: matrix.max_degree(),
+        rows: (0..matrix.n_sources())
+            .map(|source| matrix.try_row(source).map(<[(usize, Prob)]>::to_vec))
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap_or_default(),
+    }
+}
+
+/// Rebuilds $\alpha$ (and its frozen prior copy) for `template` from a snapshot,
+/// validating dimensions and concentrations against the model's current topology.
+fn restore_matrix(
+    template: &SparseMat,
+    matrix: &EvidenceMatrix,
+    context: &'static str,
+    prior: PriorSpec,
+) -> LearningResult<(SparseDirichlet, SparseDirichlet)> {
+    if matrix.n_sources != template.n_sources() {
+        return Err(LearningError::DimensionMismatch {
+            context,
+            expected: template.n_sources(),
+            actual: matrix.n_sources,
+        });
+    }
+    if matrix.n_targets != template.n_targets() {
+        return Err(LearningError::DimensionMismatch {
+            context,
+            expected: template.n_targets(),
+            actual: matrix.n_targets,
+        });
+    }
+    if matrix.rows.len() != matrix.n_sources {
+        return Err(LearningError::DimensionMismatch {
+            context,
+            expected: matrix.n_sources,
+            actual: matrix.rows.len(),
+        });
+    }
+    let alpha = SparseDirichlet::new(
+        matrix.n_sources,
+        matrix.n_targets,
+        matrix.max_degree.max(1),
+        matrix.rows.clone(),
+    )?;
+    let (_, prior_alpha) = build_priors(template, prior)?;
+    Ok((alpha, prior_alpha))
+}
+
 /// Constructs $(\alpha, \pi)$ from a factor template under a [`PriorSpec`]: the
 /// concentrations and their frozen prior copy (used for exact count extraction).
 fn build_priors(
@@ -1203,6 +1371,62 @@ mod tests {
         let a21 = learner.model().likelihood().prob(2, 1);
         assert!((a21 - 0.045).abs() < 1e-12, "A(2,1) = {a21}");
         assert!(learner.stats().topology_clean());
+    }
+
+    #[test]
+    fn evidence_survives_export_and_restore() {
+        let mut model = line_world(5, 4, 0.1, 0).unwrap();
+        let mut learner = Learner::new(&mut model).unwrap();
+        for step in 0..4u64 {
+            let s = (step % 5) as usize;
+            learner
+                .update_likelihood(&SparseVec::point_mass(5, s).unwrap(), s)
+                .unwrap();
+        }
+        let before = learner.export_evidence();
+        assert!(before.total_mass() > 0.0);
+        let rows = before.rows();
+        let nnz = before.nnz();
+        let ll_before = learner.complete_data_log_likelihood().unwrap();
+        let alpha_a = learner.alpha_a().try_row(0).unwrap().to_vec();
+        drop(learner);
+
+        // The factors are written back under CommitMode::Immediate, so a fresh
+        // learner rebuilt from the restored model starts with flat priors...
+        let mut rebuilt = Learner::new(&mut model).unwrap();
+        let flat_mass = rebuilt.export_evidence().total_mass();
+        // ...until the evidence is restored beside it.
+        rebuilt.restore_evidence(&before).unwrap();
+        let after = rebuilt.export_evidence();
+        assert_eq!(after.rows(), rows);
+        assert_eq!(after.nnz(), nnz);
+        assert!((after.total_mass() - before.total_mass()).abs() < 1e-12);
+        assert!(after.total_mass() > flat_mass);
+        assert_eq!(rebuilt.alpha_a().try_row(0).unwrap(), alpha_a.as_slice());
+        let ll_after = rebuilt.complete_data_log_likelihood().unwrap();
+        assert!((ll_after - ll_before).abs() < 1e-12);
+
+        // Training continues from the restored mass, not from the prior.
+        let mass_before = rebuilt.export_evidence().total_mass();
+        rebuilt
+            .update_likelihood(&SparseVec::point_mass(5, 2).unwrap(), 2)
+            .unwrap();
+        assert!(rebuilt.export_evidence().total_mass() > mass_before);
+    }
+
+    #[test]
+    fn restore_evidence_rejects_a_foreign_model() {
+        let mut model = line_world(5, 4, 0.1, 0).unwrap();
+        let snapshot = {
+            let mut learner = Learner::new(&mut model).unwrap();
+            learner
+                .update_likelihood(&SparseVec::point_mass(5, 1).unwrap(), 1)
+                .unwrap();
+            learner.export_evidence()
+        };
+        let mut other = line_world(6, 4, 0.1, 0).unwrap();
+        let mut learner = Learner::new(&mut other).unwrap();
+        assert!(learner.restore_evidence(&snapshot).is_err());
     }
 
     #[test]

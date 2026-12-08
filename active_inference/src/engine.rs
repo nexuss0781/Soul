@@ -862,6 +862,16 @@ impl<'m, M: MutableGenerativeModel> Engine<'m, M> {
         &self.coupling
     }
 
+    /// Mutable access to the C6 cross-connect.
+    ///
+    /// Exposed for host-side precision priors that sit outside Algorithm 1 —
+    /// e.g. biasing the next decision's expected precision from a recalled
+    /// memory ([`EmotionCoupling::set_expected_precision`]). The loop's own
+    /// emotion update still runs inside [`Self::step`].
+    pub fn coupling_mut(&mut self) -> &mut EmotionCoupling {
+        &mut self.coupling
+    }
+
     /// Replace the current filtered belief (dimension must equal $N_S$).
     ///
     /// This is the mid-episode counterpart of [`Self::with_belief`]: it does not

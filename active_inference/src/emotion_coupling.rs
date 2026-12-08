@@ -221,6 +221,23 @@ impl EmotionCoupling {
         self.affect.valence()
     }
 
+    /// Overwrites the expected (valence) precision `γ̄` while preserving the
+    /// inferred precision `γ̂` and the continuous engine's state.
+    ///
+    /// This is the host hook for *precision priors* that are not produced by the
+    /// previous step's charge update — for example a recalled-valence bias
+    /// applied before the next decision, or a Homeostat clamping exploration.
+    /// It is not part of Algorithm 1; the loop's own update remains
+    /// `γ̄ ← γ̄ e^{-η·AC}` ([`Self::step`]).
+    ///
+    /// # Errors
+    ///
+    /// [`CouplingError::Affect`] if `gamma` is not finite and positive.
+    pub fn set_expected_precision(&mut self, gamma: f64) -> CouplingResult<()> {
+        self.affect = Affect::with_precisions(gamma, self.affect.inferred_precision())?;
+        Ok(())
+    }
+
     /// One cross-coupled emotion step (`paper.md` §11, emotion phase — C6 end to end).
     ///
     /// Order: (1) compute the discrete affective charge under the *current* inferred precision
