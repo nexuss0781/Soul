@@ -265,10 +265,8 @@ impl LessonMemory {
             .map_err(|source| MemoryError::io("creating memory directory", source))?;
         let (episodes, episodes_recovery) = EpisodeStore::open(&memory_dir.join(EPISODES_FILE))?;
         let (traces, traces_recovery) = if options.enable_trace_store {
-            let (store, recovery) = TraceStore::open(
-                &memory_dir.join(TRACES_FILE),
-                options.trace_capacity,
-            )?;
+            let (store, recovery) =
+                TraceStore::open(&memory_dir.join(TRACES_FILE), options.trace_capacity)?;
             (Some(store), Some(recovery))
         } else {
             (None, None)
@@ -322,7 +320,9 @@ impl LessonMemory {
         if manifest_existed {
             memory.verify_manifest_inner(
                 episodes_recovery.repaired(),
-                traces_recovery.as_ref().is_some_and(|report| report.repaired()),
+                traces_recovery
+                    .as_ref()
+                    .is_some_and(|report| report.repaired()),
             )?;
         }
         memory.sync_manifest_stores();
@@ -334,7 +334,9 @@ impl LessonMemory {
         // have already cleared its dirty flag after repairing the file, so also
         // commit when recovery happened.
         if episodes_recovery.repaired()
-            || traces_recovery.as_ref().is_some_and(|report| report.repaired())
+            || traces_recovery
+                .as_ref()
+                .is_some_and(|report| report.repaired())
             || memory.episodes.is_dirty()
         {
             memory.commit()?;

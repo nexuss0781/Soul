@@ -217,10 +217,7 @@ impl MemoryManifest {
             None => 0,
             Some(JsonValue::Number(value)) => *value,
             Some(_) => {
-                return Err(MemoryError::corrupt(
-                    "manifest",
-                    "step_ns is not a number",
-                ));
+                return Err(MemoryError::corrupt("manifest", "step_ns is not a number"));
             }
         };
         Ok(Self {

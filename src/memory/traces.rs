@@ -265,7 +265,8 @@ impl TraceStore {
             // torn tail; a complete-length file with any parsing failure is
             // corruption (the checksum/length check must still fail closed).
             if bytes.len() == HEADER_LEN + declared_payload_len {
-                let actual_checksum = fnv1a64(&bytes[HEADER_LEN..HEADER_LEN + declared_payload_len]);
+                let actual_checksum =
+                    fnv1a64(&bytes[HEADER_LEN..HEADER_LEN + declared_payload_len]);
                 if actual_checksum != declared_checksum {
                     return Err(MemoryError::corrupt(
                         "traces",
