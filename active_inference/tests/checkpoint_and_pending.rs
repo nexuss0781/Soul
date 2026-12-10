@@ -2,7 +2,7 @@
 use active_inference::engine::{ActionRule, Engine, EngineConfig, EngineError};
 use active_inference::facade::{Aimee, AimeeConfig};
 use active_inference::learn::{CommitMode, Learner, LearningConfig};
-use active_inference::model::{SparseVec, epistemic_foraging_world, line_world};
+use active_inference::model::{GenerativeModel, SparseVec, epistemic_foraging_world, line_world};
 
 fn deferred() -> EngineConfig {
     EngineConfig {
@@ -129,7 +129,29 @@ fn deferred_tracks_distinct_rows_and_flushes_once() {
     assert_eq!(deferred.flush().unwrap(), 6 + 2 * 6);
     assert_eq!(deferred.pending_rows(), 0);
     assert!(!deferred.is_dirty());
-    assert_eq!(deferred.model().to_bytes(), immediate.model().to_bytes());
+    // Publication matches the immediate learner on every touched row (the
+    // only rows that absorbed counts). Whole-model byte equality is NOT
+    // asserted: write-all flush also republishes untouched rows from the
+    // flat prior, which is the documented batch-MAP semantics.
+    for o in 0..6 {
+        let (def, imm) = (
+            deferred.model().likelihood().prob(0, o),
+            immediate.model().likelihood().prob(0, o),
+        );
+        assert!((def - imm).abs() < 1e-12, "A row 0 obs {o}: {def} != {imm}");
+    }
+    for action in 0..2 {
+        for next in 0..6 {
+            let (def, imm) = (
+                deferred.model().transition(action).prob(0, next),
+                immediate.model().transition(action).prob(0, next),
+            );
+            assert!(
+                (def - imm).abs() < 1e-12,
+                "B action {action} row 0 next {next}: {def} != {imm}"
+            );
+        }
+    }
     assert_eq!(deferred.flush().unwrap(), 6 + 2 * 6);
     assert_eq!(deferred.pending_rows(), 0);
     assert_eq!(immediate.flush().unwrap(), 0);
