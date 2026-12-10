@@ -15,6 +15,11 @@ use std::path::Path;
 use super::error::{MemoryError, MemoryResult};
 use super::format::{json_string, write_atomic};
 
+/// Sentinel stored in [`MemoryManifest::next_trial`] when a legacy manifest
+/// (written before trial numbering persisted) must have its cursor derived from
+/// the episodes at open time (unified design §3.4).
+pub const NEXT_TRIAL_DERIVE: u64 = u64::MAX;
+
 /// The manifest format identifier.
 pub const MANIFEST_FORMAT: &str = "soul-memory-manifest-v1";
 /// File name of the manifest inside the memory directory.
@@ -73,6 +78,10 @@ impl StoreEntry {
 pub struct MemoryManifest {
     /// Format identifier; always [`MANIFEST_FORMAT`] after [`Self::new`].
     pub format: String,
+    /// `true` when the file predates the provenance fields (`epoch`,
+    /// `next_trial`), so a reader can report a legacy manifest instead of
+    /// pretending the cursor was recorded.
+    pub legacy: bool,
     /// Creation instant, nanoseconds.
     pub created_ns: u64,
     /// Last-update instant, nanoseconds.
@@ -96,6 +105,13 @@ pub struct MemoryManifest {
     pub model_evidence: String,
     /// Checkpoint generation; bumps on [`super::LessonMemory::checkpoint`].
     pub generation: u64,
+    /// Open-session counter, incremented on every persistent open and persisted on
+    /// commit (unified design §3.4). Every episode carries it, so records from
+    /// different sessions are distinguishable.
+    pub epoch: u64,
+    /// The next trial number to hand out (unified design §3.4). Trial numbering
+    /// continues across restarts instead of restarting at 0.
+    pub next_trial: u64,
 }
 
 impl MemoryManifest {
@@ -103,6 +119,7 @@ impl MemoryManifest {
     pub fn new(clock_ns: u64) -> Self {
         Self {
             format: MANIFEST_FORMAT.to_owned(),
+            legacy: false,
             created_ns: clock_ns,
             updated_ns: clock_ns,
             clock_ns,
@@ -114,6 +131,8 @@ impl MemoryManifest {
             model_factors: "../soul-model.aiwm".to_owned(),
             model_evidence: "../soul-model.alpha".to_owned(),
             generation: 0,
+            epoch: 0,
+            next_trial: 0,
         }
     }
 
@@ -140,6 +159,10 @@ impl MemoryManifest {
         out.push_str(&format!("  \"trial\": {},\n", self.trial));
         out.push_str(&format!("  \"step\": {},\n", self.step));
         out.push_str(&format!("  \"generation\": {},\n", self.generation));
+        if !self.legacy {
+            out.push_str(&format!("  \"epoch\": {},\n", self.epoch));
+            out.push_str(&format!("  \"next_trial\": {},\n", self.next_trial));
+        }
         out.push_str("  \"stores\": [\n");
         for (index, store) in self.stores.iter().enumerate() {
             out.push_str("    {\n");
@@ -220,8 +243,11 @@ impl MemoryManifest {
                 return Err(MemoryError::corrupt("manifest", "step_ns is not a number"));
             }
         };
+        let epoch = optional_u64(&value, "epoch")?;
+        let next_trial = optional_u64(&value, "next_trial")?;
         Ok(Self {
             format,
+            legacy: epoch.is_none() || next_trial.is_none(),
             created_ns: value.get_u64("created_ns")?,
             updated_ns: value.get_u64("updated_ns")?,
             clock_ns: value.get_u64("clock_ns")?,
@@ -233,6 +259,11 @@ impl MemoryManifest {
             model_factors: model_value.get_string("factors")?,
             model_evidence: model_value.get_string("evidence")?,
             generation: value.get_u64("generation")?,
+            // Legacy manifests (pre-provenance) carry neither field: epoch 0 and
+            // a trial cursor the opener derives from the episodes themselves
+            // (design §3.4). `u64::MAX` is the documented "derive me" sentinel.
+            epoch: epoch.unwrap_or(0),
+            next_trial: next_trial.unwrap_or(NEXT_TRIAL_DERIVE),
         })
     }
 
@@ -248,6 +279,19 @@ impl MemoryManifest {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(source) => Err(MemoryError::io("reading manifest", source)),
         }
+    }
+}
+
+/// Reads an optional unsigned field, tolerating its absence but never its
+/// malformation.
+fn optional_u64(value: &JsonValue, key: &'static str) -> MemoryResult<Option<u64>> {
+    match value.get(key) {
+        None => Ok(None),
+        Some(JsonValue::Number(number)) => Ok(Some(*number)),
+        Some(_) => Err(MemoryError::corrupt(
+            "manifest",
+            format!("{key} is not a number"),
+        )),
     }
 }
 

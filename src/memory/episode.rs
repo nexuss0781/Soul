@@ -1,9 +1,19 @@
 //! The typed episode record: schema, deterministic codec, and queryable keys.
 //!
 //! One [`Episode`] is written per decision step (memory spec §6). The encoding is
-//! a small, deterministic, big-endian byte string with its own magic (`EP01`) so
+//! a small, deterministic, big-endian byte string with its own magic (`EP02`) so
 //! a raw record can be validated independently of the store that frames it
 //! (`LEP1`, memory spec §9.3).
+//!
+//! # Provenance, v2 (unified design §3.2, D1)
+//!
+//! Schema 2 appends five provenance fields after the v1 payload — `actor`,
+//! `op`, `epoch`, `caused_by`, `recalled_key` — and a new `FLAG_PASSIVE` bit.
+//! The v1 payload (`EP01`) is still read: it opens with
+//! `actor = System`, `op = ObserveStep`, `epoch = 0`, no causation and no
+//! recalled key, which is exactly what a pre-provenance record meant. Every
+//! write is v2, and [`Self::schema_version`] tells the reader which shape it
+//! came from.
 //!
 //! Nothing here touches the filesystem: [`Episode`] is a value type, and every
 //! limit is enforced at encode time so an oversized record can never reach a
@@ -13,16 +23,25 @@ use std::fmt;
 
 use super::error::MemoryError;
 
-/// Magic of a raw episode record.
-pub const EPISODE_MAGIC: [u8; 4] = *b"EP01";
+/// Magic of a raw episode record (v2). The v1 magic `EP01` is still read.
+pub const EPISODE_MAGIC: [u8; 4] = *b"EP02";
+/// The v1 record magic, accepted by the reader for legacy files.
+pub const EPISODE_MAGIC_V1: [u8; 4] = *b"EP01";
 /// Current episode schema version.
-pub const SCHEMA_VERSION: u8 = 1;
+pub const SCHEMA_VERSION: u8 = 2;
+/// Schema version of the legacy record shape (readable, never written).
+pub const SCHEMA_VERSION_V1: u8 = 1;
 /// Maximum length of `context`, `observation`, and `world_outcome`.
 pub const MAX_FIELD_BYTES: usize = 64;
 /// Maximum number of sensory trace ids linked to one episode.
 pub const MAX_TRACES: usize = 8;
 /// Maximum encoded episode size (the long-term engine's value limit).
-pub const MAX_ENCODED_BYTES: usize = 1024;
+///
+/// Schema 2 appends provenance (`actor`, `op`, `epoch`, `caused_by`,
+/// `recalled_key`) to the v1 payload, so the bound grows to 2048 bytes: a
+/// worst-case v2 record (three 64-byte fields, eight trace ids, two full-length
+/// references) is ~800 bytes. The limit is a value bound, not a store format.
+pub const MAX_ENCODED_BYTES: usize = 2048;
 /// Maximum episode key length (the long-term engine's key limit).
 pub const MAX_KEY_BYTES: usize = 256;
 
@@ -30,6 +49,104 @@ pub const MAX_KEY_BYTES: usize = 256;
 pub const FLAG_PROBE: u16 = 1 << 0;
 /// Bit 1 of [`Episode::flags`]: no teacher signal was delivered.
 pub const FLAG_NO_TEACHER: u16 = 1 << 1;
+/// Bit 2 of [`Episode::flags`]: a passive observation — no action was selected.
+pub const FLAG_PASSIVE: u16 = 1 << 2;
+
+/// Who performed an operation (unified design §3.2). Stored as a `u8`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum Actor {
+    /// The host/system itself (the pre-provenance default).
+    #[default]
+    System = 0,
+    /// The learner: a step the baby took, including passive observation.
+    Baby = 1,
+    /// The external teacher (later the 135M model) acting through a tool.
+    Teacher = 2,
+    /// The metacognition supervisor (reinforcement, forget, replay).
+    Metacognition = 3,
+    /// The replay path re-learning stored episodes.
+    Replay = 4,
+    /// A read or an operation originating outside the agent.
+    External = 5,
+}
+
+impl Actor {
+    /// The stable code written into a record.
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// Decodes a stored code; `None` for an unknown value (fail closed).
+    pub const fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::System,
+            1 => Self::Baby,
+            2 => Self::Teacher,
+            3 => Self::Metacognition,
+            4 => Self::Replay,
+            5 => Self::External,
+            _ => return None,
+        })
+    }
+
+    /// The stable snake_case name used by the tool surface and the journal.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Baby => "baby",
+            Self::Teacher => "teacher",
+            Self::Metacognition => "metacognition",
+            Self::Replay => "replay",
+            Self::External => "external",
+        }
+    }
+}
+
+/// What kind of step an episode records (unified design §3.2). Stored as a `u8`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum EpisodeOp {
+    /// One active-inference decision step (the v1 meaning).
+    #[default]
+    ObserveStep = 1,
+    /// A passive observation: no action selected.
+    PassiveObserve = 2,
+    /// A step taken under a teacher's instruction, with its signal attached.
+    TaughtStep = 3,
+    /// A step produced by replaying a stored episode.
+    ReplayStep = 4,
+}
+
+impl EpisodeOp {
+    /// The stable code written into a record.
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+
+    /// Decodes a stored code; `None` for an unknown value (fail closed).
+    pub const fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            1 => Self::ObserveStep,
+            2 => Self::PassiveObserve,
+            3 => Self::TaughtStep,
+            4 => Self::ReplayStep,
+            _ => return None,
+        })
+    }
+
+    /// The stable snake_case name used by the tool surface and the journal.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ObserveStep => "observe_step",
+            Self::PassiveObserve => "passive_observe",
+            Self::TaughtStep => "taught_step",
+            Self::ReplayStep => "replay_step",
+        }
+    }
+}
+
+/// Maximum length of `caused_by` / `recalled_key` (an episode key is ≤ 256 B,
+/// and these hold exactly one).
+pub const MAX_REF_BYTES: usize = MAX_KEY_BYTES;
 
 /// One decision step, persisted.
 ///
@@ -75,6 +192,17 @@ pub struct Episode {
     pub success: bool,
     /// Sensory traces linked to this step (`<= 8`).
     pub trace_ids: Vec<u64>,
+    /// Who wrote this record (v2; `System` for a v1 record).
+    pub actor: Actor,
+    /// What kind of step this is (v2; `ObserveStep` for a v1 record).
+    pub op: EpisodeOp,
+    /// Open-session counter of the memory that recorded it (v2; `0` for v1).
+    pub epoch: u64,
+    /// The record this one responds to — probe ← lesson, reinforcement ←
+    /// episode (v2; empty for v1 and for unsolicited steps).
+    pub caused_by: Vec<u8>,
+    /// The episode recalled immediately before acting (v2; empty when none).
+    pub recalled_key: Vec<u8>,
 }
 
 impl Default for Episode {
@@ -98,6 +226,11 @@ impl Default for Episode {
             charge: 0.0,
             success: false,
             trace_ids: Vec::new(),
+            actor: Actor::System,
+            op: EpisodeOp::ObserveStep,
+            epoch: 0,
+            caused_by: Vec::new(),
+            recalled_key: Vec::new(),
         }
     }
 }
@@ -145,6 +278,44 @@ impl Episode {
     /// Whether this step carried no teacher signal.
     pub const fn is_untaught(&self) -> bool {
         self.flags & FLAG_NO_TEACHER != 0
+    }
+
+    /// Sets the passive flag (no action was selected) and returns the record.
+    #[must_use]
+    pub fn passive(mut self, passive: bool) -> Self {
+        if passive {
+            self.flags |= FLAG_PASSIVE;
+        } else {
+            self.flags &= !FLAG_PASSIVE;
+        }
+        self
+    }
+
+    /// Whether this step was a passive observation.
+    pub const fn is_passive(&self) -> bool {
+        self.flags & FLAG_PASSIVE != 0
+    }
+
+    /// Sets the writing actor and the operation kind, returning the record.
+    #[must_use]
+    pub const fn by(mut self, actor: Actor, op: EpisodeOp) -> Self {
+        self.actor = actor;
+        self.op = op;
+        self
+    }
+
+    /// Sets the causation link (the record this one responds to).
+    #[must_use]
+    pub fn caused_by(mut self, key: impl Into<Vec<u8>>) -> Self {
+        self.caused_by = key.into();
+        self
+    }
+
+    /// Sets the recalled-episode link.
+    #[must_use]
+    pub fn recalled(mut self, key: impl Into<Vec<u8>>) -> Self {
+        self.recalled_key = key.into();
+        self
     }
 
     /// Age of this episode at `now_ns`, saturating at zero.
@@ -216,6 +387,13 @@ impl Episode {
         for id in &self.trace_ids {
             put_u64(&mut buf, *id);
         }
+        // v2 provenance tail (§3.2). Always written; the reader tolerates its
+        // absence only for a v1 record.
+        buf.push(self.actor.code());
+        buf.push(self.op.code());
+        put_u64(&mut buf, self.epoch);
+        put_ref(&mut buf, "caused_by", &self.caused_by)?;
+        put_ref(&mut buf, "recalled_key", &self.recalled_key)?;
         if buf.len() > MAX_ENCODED_BYTES {
             return Err(MemoryError::Limit {
                 what: "episode",
@@ -230,20 +408,36 @@ impl Episode {
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, MemoryError> {
         let mut cursor = Cursor::new(bytes);
         let magic = cursor.take(4, "episode magic")?;
-        if magic != EPISODE_MAGIC {
+        let magic_v2 = magic == EPISODE_MAGIC;
+        let magic_v1 = magic == EPISODE_MAGIC_V1;
+        if !magic_v2 && !magic_v1 {
             return Err(MemoryError::Corrupt {
                 store: "episode",
-                detail: format!("bad magic {:02x?}, expected EP01", magic),
+                detail: format!("bad magic {:02x?}, expected EP02 (or legacy EP01)", magic),
             });
         }
         let schema_version = cursor.u8("schema_version")?;
-        if schema_version != SCHEMA_VERSION {
-            return Err(MemoryError::Version {
-                store: "episode",
-                found: u16::from(schema_version),
-                supported: u16::from(SCHEMA_VERSION),
-            });
-        }
+        let legacy = if magic_v1 {
+            // A v1 magic carrying a v2 version (or vice versa) is a mixed file,
+            // not a legacy one: fail closed instead of guessing.
+            if schema_version != SCHEMA_VERSION_V1 {
+                return Err(MemoryError::Version {
+                    store: "episode",
+                    found: u16::from(schema_version),
+                    supported: u16::from(SCHEMA_VERSION_V1),
+                });
+            }
+            true
+        } else {
+            if schema_version != SCHEMA_VERSION {
+                return Err(MemoryError::Version {
+                    store: "episode",
+                    found: u16::from(schema_version),
+                    supported: u16::from(SCHEMA_VERSION),
+                });
+            }
+            false
+        };
         let stage = cursor.u8("stage")?;
         let flags = cursor.u16("flags")?;
         let trial = cursor.u32("trial")?;
@@ -275,6 +469,24 @@ impl Episode {
         for _ in 0..trace_count {
             trace_ids.push(cursor.u64("trace_id")?);
         }
+        let (actor, op, epoch, caused_by, recalled_key) = if legacy {
+            // v1 meant exactly this: the system observed a step (memory spec
+            // §3.2 legacy defaults).
+            (Actor::System, EpisodeOp::ObserveStep, 0u64, Vec::new(), Vec::new())
+        } else {
+            let actor = Actor::from_code(cursor.u8("actor")?).ok_or(MemoryError::Corrupt {
+                store: "episode",
+                detail: "unknown actor code".to_owned(),
+            })?;
+            let op = EpisodeOp::from_code(cursor.u8("op")?).ok_or(MemoryError::Corrupt {
+                store: "episode",
+                detail: "unknown operation code".to_owned(),
+            })?;
+            let epoch = cursor.u64("epoch")?;
+            let caused_by = cursor.reference("caused_by")?;
+            let recalled_key = cursor.reference("recalled_key")?;
+            (actor, op, epoch, caused_by, recalled_key)
+        };
         if cursor.remaining() != 0 {
             return Err(MemoryError::Corrupt {
                 store: "episode",
@@ -300,8 +512,15 @@ impl Episode {
             charge,
             success,
             trace_ids,
+            actor,
+            op,
+            epoch,
+            caused_by,
+            recalled_key,
         };
-        episode.validate()?;
+        // A decoded legacy record keeps its own (v1) schema number so a caller
+        // can tell what it read; it is never re-encoded as v1.
+        episode.validate_with_schema(schema_version)?;
         Ok(episode)
     }
 
@@ -314,6 +533,22 @@ impl Episode {
                 supported: u16::from(SCHEMA_VERSION),
             });
         }
+        self.validate_fields()
+    }
+
+    /// Field-level validation shared by both schema versions.
+    fn validate_with_schema(&self, schema_version: u8) -> Result<(), MemoryError> {
+        if schema_version != SCHEMA_VERSION && schema_version != SCHEMA_VERSION_V1 {
+            return Err(MemoryError::Version {
+                store: "episode",
+                found: u16::from(schema_version),
+                supported: u16::from(SCHEMA_VERSION),
+            });
+        }
+        self.validate_fields()
+    }
+
+    fn validate_fields(&self) -> Result<(), MemoryError> {
         for (name, field) in [
             ("context", &self.context),
             ("observation", &self.observation),
@@ -333,6 +568,18 @@ impl Episode {
                 limit: MAX_TRACES,
                 found: self.trace_ids.len(),
             });
+        }
+        for (name, reference) in [
+            ("caused_by", &self.caused_by),
+            ("recalled_key", &self.recalled_key),
+        ] {
+            if reference.len() > MAX_REF_BYTES {
+                return Err(MemoryError::Limit {
+                    what: name,
+                    limit: MAX_REF_BYTES,
+                    found: reference.len(),
+                });
+            }
         }
         if self.trace_ids.contains(&0) {
             return Err(MemoryError::Corrupt {
@@ -456,6 +703,19 @@ fn put_bytes(buf: &mut Vec<u8>, name: &'static str, value: &[u8]) -> Result<(), 
     Ok(())
 }
 
+fn put_ref(buf: &mut Vec<u8>, name: &'static str, value: &[u8]) -> Result<(), MemoryError> {
+    if value.len() > MAX_REF_BYTES {
+        return Err(MemoryError::Limit {
+            what: name,
+            limit: MAX_REF_BYTES,
+            found: value.len(),
+        });
+    }
+    put_u16(buf, value.len() as u16);
+    buf.extend_from_slice(value);
+    Ok(())
+}
+
 /// Bounds-checked read cursor over a borrowed byte slice.
 pub(crate) struct Cursor<'a> {
     bytes: &'a [u8],
@@ -513,6 +773,18 @@ impl<'a> Cursor<'a> {
         Ok(f64::from_bits(self.u64(what)?))
     }
 
+    pub(crate) fn reference(&mut self, what: &'static str) -> Result<Vec<u8>, MemoryError> {
+        let len = usize::from(self.u16(what)?);
+        if len > MAX_REF_BYTES {
+            return Err(MemoryError::Limit {
+                what,
+                limit: MAX_REF_BYTES,
+                found: len,
+            });
+        }
+        Ok(self.take(len, what)?.to_vec())
+    }
+
     pub(crate) fn bytes(&mut self, what: &'static str) -> Result<Vec<u8>, MemoryError> {
         let len = usize::from(self.u16(what)?);
         if len > MAX_FIELD_BYTES {
@@ -550,6 +822,13 @@ mod tests {
             charge: -0.03125,
             success: false,
             trace_ids: vec![11, 12, 13],
+            actor: Actor::Teacher,
+            op: EpisodeOp::TaughtStep,
+            epoch: 3,
+            caused_by: b"stage/00/ctx/61/t/00000000000000000001/trial/00000000/step/000000"
+                .to_vec(),
+            recalled_key: b"stage/00/ctx/62/t/00000000000000000002/trial/00000000/step/000001"
+                .to_vec(),
         }
     }
 
@@ -686,5 +965,146 @@ mod tests {
         assert_eq!(hex_decode("00010F107f80ff").unwrap(), bytes);
         assert_eq!(hex_decode("abc"), None);
         assert_eq!(hex_decode("zz"), None);
+    }
+}
+
+#[cfg(test)]
+mod provenance_tests {
+    use super::*;
+
+    fn v2(actor: Actor, op: EpisodeOp) -> Episode {
+        let mut episode = Episode::new(2, 1, 4, 7_000_000_000, b"ctx");
+        episode.actor = actor;
+        episode.op = op;
+        episode.epoch = 9;
+        episode.caused_by = b"cause".to_vec();
+        episode.recalled_key = b"recall".to_vec();
+        episode.flags |= FLAG_PASSIVE;
+        episode
+    }
+
+    #[test]
+    fn v2_roundtrips_every_provenance_field() {
+        for actor in [
+            Actor::System,
+            Actor::Baby,
+            Actor::Teacher,
+            Actor::Metacognition,
+            Actor::Replay,
+            Actor::External,
+        ] {
+            for op in [
+                EpisodeOp::ObserveStep,
+                EpisodeOp::PassiveObserve,
+                EpisodeOp::TaughtStep,
+                EpisodeOp::ReplayStep,
+            ] {
+                let episode = v2(actor, op);
+                let bytes = episode.to_bytes().unwrap();
+                assert_eq!(&bytes[..4], b"EP02");
+                let decoded = Episode::from_bytes(&bytes).unwrap();
+                assert_eq!(decoded, episode);
+                assert_eq!(decoded.schema_version, SCHEMA_VERSION);
+                assert!(decoded.is_passive());
+                assert_eq!(decoded.epoch, 9);
+            }
+        }
+    }
+
+    #[test]
+    fn v1_payload_is_read_with_legacy_defaults() {
+        // Build a v1 record by hand: the v1 writer simply stops after trace ids.
+        let episode = v2(Actor::Baby, EpisodeOp::PassiveObserve);
+        let mut bytes = Vec::new();
+        vec_push(
+            &mut bytes,
+            &[
+                V1_MAGIC[0],
+                V1_MAGIC[1],
+                V1_MAGIC[2],
+                V1_MAGIC[3],
+                SCHEMA_VERSION_V1,
+                episode.stage,
+            ],
+        );
+        vec_push(&mut bytes, &episode.flags.to_be_bytes());
+        vec_push(&mut bytes, &episode.trial.to_be_bytes());
+        vec_push(&mut bytes, &episode.step.to_be_bytes());
+        vec_push(&mut bytes, &episode.at_ns.to_be_bytes());
+        for field in [&episode.context, &episode.observation] {
+            vec_push(&mut bytes, &(field.len() as u16).to_be_bytes());
+            vec_push(&mut bytes, field);
+        }
+        vec_push(&mut bytes, &episode.action.to_be_bytes());
+        vec_push(&mut bytes, &(episode.world_outcome.len() as u16).to_be_bytes());
+        vec_push(&mut bytes, &episode.world_outcome);
+        vec_push(&mut bytes, &episode.teacher_signal.to_be_bytes());
+        vec_push(&mut bytes, &episode.teacher_trace_id.unwrap_or(0).to_be_bytes());
+        for value in [
+            episode.valence,
+            episode.expected_precision,
+            episode.inferred_precision,
+            episode.charge,
+        ] {
+            vec_push(&mut bytes, &value.to_bits().to_be_bytes());
+        }
+        vec_push(&mut bytes, &[u8::from(episode.success)]);
+        vec_push(&mut bytes, &[episode.trace_ids.len() as u8]);
+        for id in &episode.trace_ids {
+            vec_push(&mut bytes, &id.to_be_bytes());
+        }
+        let decoded = Episode::from_bytes(&bytes).expect("v1 opens");
+        assert_eq!(decoded.schema_version, SCHEMA_VERSION_V1);
+        // Provenance fields carry their documented v1 defaults.
+        assert_eq!(decoded.actor, Actor::System);
+        assert_eq!(decoded.op, EpisodeOp::ObserveStep);
+        assert_eq!(decoded.epoch, 0);
+        assert!(decoded.caused_by.is_empty());
+        assert!(decoded.recalled_key.is_empty());
+        // Everything else survived.
+        assert_eq!(decoded.context, episode.context);
+        assert_eq!(decoded.teacher_trace_id, episode.teacher_trace_id);
+        assert_eq!(decoded.trace_ids, episode.trace_ids);
+        // Re-encoding a legacy record produces a v2 record, never v1.
+        let mut reencoded = decoded.clone();
+        reencoded.schema_version = SCHEMA_VERSION;
+        let v2_bytes = reencoded.to_bytes().unwrap();
+        assert_eq!(&v2_bytes[..4], b"EP02");
+    }
+
+    #[test]
+    fn unknown_actor_and_op_codes_fail_closed() {
+        let episode = v2(Actor::Baby, EpisodeOp::ObserveStep);
+        let bytes = episode.to_bytes().unwrap();
+        // actor sits right after the trace ids: find it by re-encoding a copy.
+        let base = bytes.len()
+            - 2
+            - 8
+            - 2
+            - episode.caused_by.len()
+            - 2
+            - episode.recalled_key.len();
+        let mut bad = bytes.clone();
+        bad[base] = 9;
+        assert!(Episode::from_bytes(&bad).is_err());
+        let mut bad = bytes;
+        bad[base + 1] = 0;
+        assert!(Episode::from_bytes(&bad).is_err());
+    }
+
+    #[test]
+    fn v1_magic_with_v2_version_is_rejected() {
+        let mut bytes = v2(Actor::Baby, EpisodeOp::ObserveStep).to_bytes().unwrap();
+        bytes[..4].copy_from_slice(&V1_MAGIC);
+        assert!(matches!(
+            Episode::from_bytes(&bytes),
+            Err(MemoryError::Version { .. })
+        ));
+    }
+
+    const V1_MAGIC: [u8; 4] = *b"EP01";
+
+    fn vec_push(bytes: &mut Vec<u8>, extra: &[u8]) {
+        bytes.extend_from_slice(extra);
     }
 }

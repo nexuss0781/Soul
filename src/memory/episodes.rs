@@ -125,9 +125,14 @@ impl EpisodeStore {
             .map_err(|source| MemoryError::io("probing episode store", source))?;
         if !exists {
             // Create through the atomic writer so a crash leaves either nothing
-            // or a valid empty store, never a torn header.
-            let empty = Header::default().encode();
-            write_atomic(path, &empty)?;
+            // or a valid empty store, never a torn header. The checksum is the
+            // real checksum of the (empty) payload: the volatile default is not,
+            // and recovery compares it against what the file declares.
+            let empty = Header::default();
+            let mut encoded = empty.encode();
+            let checksum = fnv1a64(&[]).to_be_bytes();
+            encoded[HEADER_LEN - 8..].copy_from_slice(&checksum);
+            write_atomic(path, &encoded)?;
         }
         let mut file = OpenOptions::new()
             .read(true)
@@ -334,6 +339,52 @@ impl EpisodeStore {
     /// The last review instant of one episode.
     pub fn last_review_ns(&self, key: &[u8]) -> Option<u64> {
         self.index.get(key).map(|entry| entry.last_review_ns)
+    }
+
+    /// Installs review bookkeeping read back from the journal (`JRN1`), so
+    /// retention survives a restart (unified design §3.3).
+    ///
+    /// Only the counters move; the record payload is untouched, which is why a
+    /// reopened store keeps its checksum while reporting the same retention it
+    /// reported before the restart.
+    pub fn restore_review(&mut self, key: &[u8], reviews: u64, last_review_ns: u64) -> bool {
+        let Some(entry) = self.index.get_mut(key) else {
+            return false;
+        };
+        entry.reviews = reviews;
+        entry.last_review_ns = last_review_ns;
+        self.dirty = true;
+        true
+    }
+
+    /// The newest trial number recorded for `stage`, when any episode exists.
+    pub fn max_trial(&self) -> Option<u32> {
+        self.records.values().map(|episode| episode.trial).max()
+    }
+
+    /// Drops every record whose key is in `tombstoned`, returning how many were
+    /// removed. Used on open so a crash between the journal append and the store
+    /// commit still yields "reads miss it".
+    pub fn apply_tombstones(&mut self, tombstoned: &std::collections::BTreeSet<Vec<u8>>) -> usize {
+        if tombstoned.is_empty() {
+            return 0;
+        }
+        let doomed: Vec<Vec<u8>> = self
+            .records
+            .keys()
+            .filter(|key| tombstoned.contains(*key))
+            .cloned()
+            .collect();
+        for key in &doomed {
+            self.records.remove(key);
+            self.index.remove(key);
+        }
+        if !doomed.is_empty() {
+            self.rebuild_payload();
+            self.rewrite_needed = true;
+            self.dirty = true;
+        }
+        doomed.len()
     }
 
     /// Removes one episode. Returns whether it existed.

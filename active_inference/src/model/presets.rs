@@ -295,6 +295,140 @@ pub fn ergodic_chain_world(
     SparseGenerativeModel::new(a, b, c, d, e)
 }
 
+/// Constructs the **passive text model** of the unified design (§4.1): a
+/// one-action, stationary, symbol-identity world used by the unified agent to
+/// observe a text stream without acting.
+///
+/// - States = observations = `0..n_symbols` (symbol ids discovered by
+///   `Perception/Text`; the preset invents no geometry between them).
+/// - `A`: near-identity with **uniform leakage** — `p(o = s | s) = 1 − noise`
+///   and `p(o ≠ s | s) = noise / (n_symbols − 1)`; with `n_symbols == 1` there
+///   is no leakage destination and `A = [1]`.
+/// - `B`: one action (`N_U = 1`), stationary identity kernel.
+/// - `C`: uniform (nothing is good or bad yet). `D`: uniform.
+/// - `E`: `HabitFactor::uniform(1, 1)`.
+///
+/// Additive preset: no existing preset or default changes.
+///
+/// # Errors
+///
+/// [`ModelError::ZeroDimension`] for `n_symbols == 0`,
+/// [`ModelError::NonFiniteValue`] for a `noise` outside `[0, 1)`, and the
+/// factor constructors' own degree/dimension errors for an `n_symbols` whose
+/// leakage row exceeds the representable degree (one destination for a single
+/// symbol; `n_symbols` otherwise).
+pub fn passive_text_model(n_symbols: usize, noise: Prob) -> ModelResult<SparseGenerativeModel> {
+    if n_symbols == 0 {
+        return Err(ModelError::ZeroDimension {
+            context: "presets::passive_text_model(n_symbols)",
+        });
+    }
+    if !noise.is_finite() || !(0.0..1.0).contains(&noise) {
+        return Err(ModelError::NonFiniteValue {
+            context: "presets::passive_text_model(noise_in_0_1)",
+            index: 0,
+            value: noise,
+        });
+    }
+    let mut a_rows: Vec<Vec<(Observation, Prob)>> = Vec::with_capacity(n_symbols);
+    for s in 0..n_symbols {
+        if n_symbols == 1 {
+            // A single symbol has no other observation to leak into.
+            a_rows.push(vec![(s, 1.0)]);
+            continue;
+        }
+        let share = noise / (n_symbols - 1) as Prob;
+        let mut row: Vec<(Observation, Prob)> = Vec::with_capacity(n_symbols);
+        for o in 0..n_symbols {
+            let p = if o == s { 1.0 - noise } else { share };
+            if p > 0.0 {
+                row.push((o, p));
+            }
+        }
+        a_rows.push(row);
+    }
+    let max_degree_a = a_rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    let a = LikelihoodFactor::from_rows(n_symbols, n_symbols, max_degree_a, a_rows)?;
+
+    // One action: the stationary identity kernel keeps every state where it is.
+    let b = TransitionFactor::stationary_identity(n_symbols, 1)?;
+    let c = PreferenceFactor::uniform(n_symbols)?;
+    let d = InitialStateFactor::uniform(n_symbols)?;
+    let e = HabitFactor::uniform(1, 1)?;
+    SparseGenerativeModel::new(a, b, c, d, e)
+}
+
+#[cfg(test)]
+mod passive_text_tests {
+    use super::*;
+    use crate::model::GenerativeModel;
+
+    #[test]
+    fn passive_text_model_has_symbol_shaped_dimensions_and_one_action() {
+        let model = passive_text_model(6, 0.1).unwrap();
+        assert_eq!(model.n_states(), 6);
+        assert_eq!(model.n_observations(), 6);
+        assert_eq!(model.n_actions(), 1);
+        assert_eq!(model.factor_b().max_degree(), 1);
+    }
+
+    #[test]
+    fn passive_text_model_rows_are_identity_plus_uniform_leakage() {
+        let n = 5usize;
+        let noise = 0.2;
+        let model = passive_text_model(n, noise).unwrap();
+        for s in 0..n {
+            let row = &model.likelihood().rows()[s];
+            let total: Prob = row.iter().map(|(_, p)| p).sum();
+            assert!((total - 1.0).abs() < 1e-12, "row {s} sums to {total}");
+            for &(o, p) in row.iter() {
+                let expected = if o == s {
+                    1.0 - noise
+                } else {
+                    noise / (n - 1) as Prob
+                };
+                assert!((p - expected).abs() < 1e-12, "A[{s}][{o}] = {p}");
+            }
+            assert_eq!(row.len(), n);
+        }
+    }
+
+    #[test]
+    fn passive_text_model_is_uniform_in_c_d_and_e() {
+        let n = 4usize;
+        let model = passive_text_model(n, 0.05).unwrap();
+        let c = model.preference();
+        for o in 0..n {
+            assert!((c.prob(o) - 1.0 / n as Prob).abs() < 1e-12);
+        }
+        for s in 0..n {
+            assert!((model.initial_ref().prob(s) - 1.0 / n as Prob).abs() < 1e-12);
+        }
+        assert_eq!(model.factor_e().n_policies(), 1);
+        assert_eq!(model.factor_e().n_actions(), 1);
+        assert_eq!(model.factor_e().action_logits(), &[0.0]);
+    }
+
+    #[test]
+    fn passive_text_model_rejects_bad_arguments() {
+        assert!(matches!(
+            passive_text_model(0, 0.1),
+            Err(ModelError::ZeroDimension { .. })
+        ));
+        assert!(matches!(
+            passive_text_model(4, 1.0),
+            Err(ModelError::NonFiniteValue { .. })
+        ));
+        assert!(matches!(
+            passive_text_model(4, f64::NAN),
+            Err(ModelError::NonFiniteValue { .. })
+        ));
+        // One symbol has no leakage destination: exact identity.
+        let single = passive_text_model(1, 0.3).unwrap();
+        assert_eq!(single.likelihood().rows()[0], vec![(0, 1.0)]);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
