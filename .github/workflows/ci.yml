@@ -34,10 +34,8 @@ jobs:
         run: cargo test --package soul-model
       - name: Test active inference
         run: cargo test --package active-inference
-      - name: Test the emotion engine (both copies this repository builds)
-        run: |
-          cargo test --manifest-path Emotion/Cargo.toml
-          cargo test --manifest-path active_inference/Emotion/Cargo.toml
+      - name: Test the emotion engine (single authoritative root copy)
+        run: cargo test --manifest-path Emotion/Cargo.toml
       - name: Test the memory workspace
         run: cargo test --manifest-path memory/Cargo.toml
       - name: Run reward-and-penalty lesson and export model knowledge
