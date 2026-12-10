@@ -29,13 +29,13 @@
 //! heap allocations and no loops over history — achieving `Θ(n)` total work
 //! and `O(1)` working memory for `n` records.
 
-use crate::diagnostics::{InnovationDiagnostics, NumericalDiagnostics, check_engine_covariance};
+use crate::diagnostics::{check_engine_covariance, InnovationDiagnostics, NumericalDiagnostics};
 use crate::error::{Error, Result};
 use crate::estimation::{
-    ForcingSegment, Innovation, assimilate, predict_piecewise, predict_step,
-    predictive_measurement as predictive_of,
+    assimilate, predict_piecewise, predict_step, predictive_measurement as predictive_of,
+    ForcingSegment, Innovation,
 };
-use crate::linalg::{Mat2, Vec2, require_finite_matrix, require_finite_vec, vec_finite};
+use crate::linalg::{require_finite_matrix, require_finite_vec, vec_finite, Mat2, Vec2};
 use crate::params::ModelParams;
 use crate::records::{Reading, Record, RecordKind};
 use crate::spectral::Spectral;

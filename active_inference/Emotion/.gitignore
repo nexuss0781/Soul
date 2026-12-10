@@ -1,9 +1,0 @@
-# Rust build artifacts
-/target/
-
-# Local toolchain installed from the @rusttonpm npm packages
-/.cache/
-/.rusttonpm/
-
-# Cargo lockfile for the library crate (no third-party dependencies)
-/Cargo.lock

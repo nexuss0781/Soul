@@ -7,10 +7,10 @@
 
 mod common;
 
-use common::{Rng, cholesky, mv};
+use common::{cholesky, mv, Rng};
 use emotion_engine::{
-    Engine, Error, Innovation, ModelParams, Reading, Record, Spectral, Tolerance, Transition,
-    assimilate,
+    assimilate, Engine, Error, Innovation, ModelParams, Reading, Record, Spectral, Tolerance,
+    Transition,
 };
 
 /// The paper §8 parameter set with a valid diffusion factor.
@@ -228,11 +228,9 @@ fn predict_is_read_only_and_matches_manual_propagation() {
 
     // Rejects a regression timestamp and invalid variance.
     assert!(engine.predict(0.4, [0.0, 0.0]).is_err());
-    assert!(
-        engine
-            .predictive_measurement(1.0, [0.0, 0.0], [1.0, 0.0], 0.0)
-            .is_err()
-    );
+    assert!(engine
+        .predictive_measurement(1.0, [0.0, 0.0], [1.0, 0.0], 0.0)
+        .is_err());
 }
 
 #[test]
@@ -330,7 +328,7 @@ fn with_state_resumes_exactly_from_a_snapshot() {
     // restored engine's state must equal the snapshot bit-for-bit, and its next
     // record must produce the same outcome as the uninterrupted engine's.
     let params = worked_params();
-    let mut straight = Engine::new(params.clone()).unwrap();
+    let mut straight = Engine::new(params).unwrap();
     for step in 1..=6 {
         straight
             .process(Record::observe(
@@ -343,7 +341,7 @@ fn with_state_resumes_exactly_from_a_snapshot() {
     }
     let snapshot = straight.state();
 
-    let mut resumed = Engine::with_state(params.clone(), snapshot).unwrap();
+    let mut resumed = Engine::with_state(params, snapshot).unwrap();
     assert_eq!(
         resumed.state(),
         snapshot,
@@ -353,7 +351,7 @@ fn with_state_resumes_exactly_from_a_snapshot() {
     assert_eq!(resumed.current_input(), straight.current_input());
 
     let record = Record::observe(7.0, -0.4, [0.0, 1.0], 0.3);
-    let from_straight = straight.process_detailed(record.clone()).unwrap();
+    let from_straight = straight.process_detailed(record).unwrap();
     let from_resumed = resumed.process_detailed(record).unwrap();
     assert_eq!(from_resumed.m, from_straight.m);
     assert_eq!(from_resumed.p, from_straight.p);
@@ -366,18 +364,18 @@ fn with_state_resumes_exactly_from_a_snapshot() {
 #[test]
 fn with_state_rejects_an_invalid_snapshot() {
     let params = worked_params();
-    let mut engine = Engine::new(params.clone()).unwrap();
+    let mut engine = Engine::new(params).unwrap();
     engine
         .process(Record::observe(1.0, 1.0, [1.0, 0.0], 0.2))
         .unwrap();
 
     let mut bad = engine.state();
     bad.p = [[1.0, 2.0], [2.0, 1.0]]; // indefinite
-    assert!(Engine::with_state(params.clone(), bad).is_err());
+    assert!(Engine::with_state(params, bad).is_err());
 
     let mut bad = engine.state();
     bad.t = -1.0; // before t0
-    assert!(Engine::with_state(params.clone(), bad).is_err());
+    assert!(Engine::with_state(params, bad).is_err());
 
     let mut bad = engine.state();
     bad.m = [f64::NAN, 0.0];

@@ -11,10 +11,11 @@ keywords = ["active-inference", "pomdp", "free-energy", "world-model", "agi"]
 categories = ["science", "mathematics", "algorithms"]
 
 [dependencies]
-# The shipped, verified continuous-state emotion engine (`Emotion/` crate). C6 cross-connects
-# the discrete active-inference affect (valence = expected precision) to this continuous
-# label-free affective-dynamics substrate (see `src/emotion_coupling.rs`).
-emotion-engine = { path = "Emotion" }
+# The shipped, verified continuous-state emotion engine (root `Emotion/` crate — the single
+# authoritative copy). C6 cross-connects the discrete active-inference affect (valence =
+# expected precision) to this continuous label-free affective-dynamics substrate (see
+# `src/emotion_coupling.rs`).
+emotion-engine = { path = "../Emotion" }
 
 [lints.rust]
 unsafe_code = "forbid"

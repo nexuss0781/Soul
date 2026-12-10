@@ -133,6 +133,9 @@ pub struct EmotionCoupling {
     continuous: ContinuousEngine,
     config: CouplingConfig,
     time: f64,
+    /// Session-local count of γ̂ clamp saturations observed in [`Self::step`]
+    /// (a runtime diagnostic; deliberately not persisted in `EMST`).
+    clamp_events: u64,
 }
 
 impl EmotionCoupling {
@@ -168,6 +171,7 @@ impl EmotionCoupling {
             continuous,
             config,
             time: 0.0,
+            clamp_events: 0,
         })
     }
 
@@ -197,6 +201,30 @@ impl EmotionCoupling {
         self.continuous.state().p
     }
 
+    /// Immutable access to the live continuous engine driving this coupling.
+    ///
+    /// This is the read path a metacognition layer needs for filter health:
+    /// through the returned engine a caller can read `state()`,
+    /// `innovation_diagnostics()`, `numerical_diagnostics()`, and
+    /// `last_innovation()` of the very filter [`Self::step`] drives. Read-only
+    /// by design — there is deliberately no `&mut` accessor, so callers cannot
+    /// disturb the loop.
+    #[inline]
+    pub fn continuous_engine(&self) -> &ContinuousEngine {
+        &self.continuous
+    }
+
+    /// The [`CouplingConfig`] this coupling was constructed with.
+    ///
+    /// Exposes the live loop's `dt`, valence gain, measurement noise, and the
+    /// γ̂ clamp bounds (`precision_scale`, `precision_floor`, `precision_cap`).
+    /// The config is construction-time state and is not part of
+    /// [`Self::snapshot`].
+    #[inline]
+    pub fn config(&self) -> &CouplingConfig {
+        &self.config
+    }
+
     /// Borrow the discrete [`Affect`].
     #[inline]
     pub fn affect(&self) -> &Affect {
@@ -219,6 +247,19 @@ impl EmotionCoupling {
     #[inline]
     pub fn valence(&self) -> f64 {
         self.affect.valence()
+    }
+
+    /// Number of times a [`Self::step`] found the pre-clamp felt precision
+    /// `precision_scale / √P₀₀` outside `[precision_floor, precision_cap]`
+    /// (γ̂ clamp saturation).
+    ///
+    /// This is a **runtime diagnostic**: the counter is session-local, starts
+    /// at 0 in every constructor, and is deliberately **not persisted in
+    /// `EMST`** snapshots — changing snapshot formats is out of scope for this
+    /// fix round.
+    #[inline]
+    pub fn clamp_events(&self) -> u64 {
+        self.clamp_events
     }
 
     /// Overwrites the expected (valence) precision `γ̄` while preserving the
@@ -264,10 +305,17 @@ impl EmotionCoupling {
     /// installed as-is. After this call the loop's next [`Self::step`] behaves
     /// exactly as the un-interrupted loop's would.
     ///
+    /// The restore is **atomic**: every validation and construction completes
+    /// into locals first (`validate precisions → Affect::with_precisions →
+    /// ContinuousEngine::with_state`), and `self` is assigned only after all of
+    /// them succeed — a rejected restore leaves the coupling exactly as it was,
+    /// with no partial mutation.
+    ///
     /// # Errors
     ///
-    /// [`CouplingError::Emotion`] if `params` or the snapshot is inadmissible;
-    /// [`CouplingError::Affect`] if a precision is not finite and positive.
+    /// [`CouplingError::Config`] if a precision is not finite and positive;
+    /// [`CouplingError::Emotion`] if `params` or the snapshot is inadmissible.
+    /// On any error the coupling is left unchanged.
     pub fn restore(
         &mut self,
         params: ModelParams,
@@ -275,16 +323,23 @@ impl EmotionCoupling {
         expected_precision: f64,
         inferred_precision: f64,
     ) -> CouplingResult<()> {
-        self.continuous = ContinuousEngine::with_state(params, state)?;
-        let expected = expected_precision;
-        let inferred = inferred_precision;
-        if !expected.is_finite() || expected <= 0.0 || !inferred.is_finite() || inferred <= 0.0 {
+        // 1. Validate the restored precisions (finite, > 0) before anything is built.
+        if !expected_precision.is_finite()
+            || expected_precision <= 0.0
+            || !inferred_precision.is_finite()
+            || inferred_precision <= 0.0
+        {
             return Err(CouplingError::Config(
                 "restored precisions must be finite and > 0",
             ));
         }
-        let affect = Affect::with_precisions(expected, inferred)?;
+        // 2. Construct the replacement discrete affect and continuous engine into
+        //    locals; either may fail without touching `self`.
+        let affect = Affect::with_precisions(expected_precision, inferred_precision)?;
+        let continuous = ContinuousEngine::with_state(params, state)?;
+        // 3. Everything succeeded — commit the new state atomically.
         self.affect = affect;
+        self.continuous = continuous;
         self.time = state.t;
         Ok(())
     }
@@ -325,8 +380,16 @@ impl EmotionCoupling {
         // 3. Bottom-up: continuous felt precision -> discrete inferred precision γ̂.
         let p00 = outcome.p[0][0];
         let felt = 1.0 / p00.max(1e-12).sqrt();
-        let mut hat = self.config.precision_scale * felt;
-        hat = hat.clamp(self.config.precision_floor, self.config.precision_cap);
+        let pre_clamp = self.config.precision_scale * felt;
+        // Session-local saturation diagnostic: count every γ̂ clamp hit
+        // (pre-clamp value outside `[precision_floor, precision_cap]`).
+        if !pre_clamp.is_finite()
+            || pre_clamp < self.config.precision_floor
+            || pre_clamp > self.config.precision_cap
+        {
+            self.clamp_events += 1;
+        }
+        let hat = pre_clamp.clamp(self.config.precision_floor, self.config.precision_cap);
         self.affect.set_inferred(hat)?;
 
         Ok(CouplingOutcome {
@@ -443,5 +506,233 @@ mod tests {
                 assert!(out.charge >= -1e-9, "inferred < expected must give AC >= 0");
             }
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // E2 — `restore` is atomic: no partial mutation on any error path
+    // -----------------------------------------------------------------------
+
+    /// Build a coupling that has already advanced a few steps, so a partial
+    /// mutation would be observable in `snapshot()`.
+    fn stepped_coupling() -> EmotionCoupling {
+        let mut coupling =
+            EmotionCoupling::with_default_dynamics(Affect::new(1.0).unwrap()).unwrap();
+        let g = vec![0.2_f64, 1.5_f64];
+        let habit = vec![0.0_f64, 0.0_f64];
+        coupling.step(0.5, &g, &habit).unwrap();
+        coupling.step(0.5, &g, &habit).unwrap();
+        coupling
+    }
+
+    #[test]
+    fn restore_rejects_bad_expected_precision_without_mutation() {
+        let mut coupling = stepped_coupling();
+        let before = coupling.snapshot();
+        for bad in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+            let state = coupling.continuous_state_snapshot();
+            let result = coupling.restore(default_affective_params(), state, bad, 1.0);
+            assert!(result.is_err(), "expected Err for expected precision {bad}");
+            assert_eq!(
+                coupling.snapshot(),
+                before,
+                "failed restore must leave the coupling untouched (expected precision {bad})"
+            );
+        }
+    }
+
+    #[test]
+    fn restore_rejects_bad_inferred_precision_without_mutation() {
+        let mut coupling = stepped_coupling();
+        let before = coupling.snapshot();
+        for bad in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+            let state = coupling.continuous_state_snapshot();
+            let result = coupling.restore(default_affective_params(), state, 1.0, bad);
+            assert!(result.is_err(), "expected Err for inferred precision {bad}");
+            assert_eq!(
+                coupling.snapshot(),
+                before,
+                "failed restore must leave the coupling untouched (inferred precision {bad})"
+            );
+        }
+    }
+
+    #[test]
+    fn restore_rejects_inadmissible_params_or_state_without_mutation() {
+        let mut coupling = stepped_coupling();
+        let before = coupling.snapshot();
+
+        // Inadmissible parameter set: non-finite drift matrix `A`.
+        let bad_params = ModelParams::new(
+            [[f64::NAN, 0.0], [0.0, 1.0]],
+            [0.1, 0.05],
+            [[0.5, 0.0], [0.0, 0.5]],
+            [0.0, 0.0],
+            [[0.7, 0.0], [0.0, 0.45]],
+            [0.0, 0.0],
+            0.0,
+        );
+        let state = coupling.continuous_state_snapshot();
+        assert!(
+            coupling.restore(bad_params, state, 1.0, 1.0).is_err(),
+            "inadmissible params must be rejected"
+        );
+        assert_eq!(
+            coupling.snapshot(),
+            before,
+            "failed restore must leave the coupling untouched (bad params)"
+        );
+
+        // Inadmissible snapshot state: non-finite conditional mean `m`.
+        let mut bad_state = coupling.continuous_state_snapshot();
+        bad_state.m[0] = f64::NAN;
+        assert!(
+            coupling
+                .restore(default_affective_params(), bad_state, 1.0, 1.0)
+                .is_err(),
+            "inadmissible state must be rejected"
+        );
+        assert_eq!(
+            coupling.snapshot(),
+            before,
+            "failed restore must leave the coupling untouched (bad state)"
+        );
+    }
+
+    #[test]
+    fn valid_restore_resumes_the_loop_exactly() {
+        let mut live = stepped_coupling();
+        let mut resumed =
+            EmotionCoupling::with_default_dynamics(Affect::new(1.0).unwrap()).unwrap();
+        let (state, expected, inferred) = live.snapshot();
+        resumed
+            .restore(default_affective_params(), state, expected, inferred)
+            .expect("a valid snapshot must restore");
+        assert_eq!(
+            resumed.snapshot(),
+            live.snapshot(),
+            "restored snapshot must equal the live one"
+        );
+
+        // The next step of the resumed loop is bit-identical to the live one's.
+        let g = vec![0.2_f64, 1.5_f64];
+        let habit = vec![0.0_f64, 0.0_f64];
+        let out_live = live.step(0.5, &g, &habit).unwrap();
+        let out_resumed = resumed.step(0.5, &g, &habit).unwrap();
+        assert_eq!(out_live, out_resumed, "resumed step must match");
+        assert_eq!(resumed.snapshot(), live.snapshot());
+    }
+
+    // -----------------------------------------------------------------------
+    // E3 — metacognition read paths: continuous engine + config getters
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn metacognition_reads_filter_health_and_config_through_the_coupling() {
+        let affect = Affect::new(1.0).unwrap();
+        let config = CouplingConfig {
+            precision_scale: 2.5,
+            ..CouplingConfig::default()
+        };
+        let mut coupling =
+            EmotionCoupling::new(affect, default_affective_params(), config).unwrap();
+        assert_eq!(
+            *coupling.config(),
+            config,
+            "config() must return the values the coupling was constructed with"
+        );
+
+        let g = vec![0.2_f64, 1.5_f64];
+        let habit = vec![0.0_f64, 0.0_f64];
+        coupling.step(0.5, &g, &habit).unwrap();
+
+        // Through `continuous_engine()` the caller sees the *live* filter.
+        let engine = coupling.continuous_engine();
+        let state = engine.state();
+        assert!(state.t.is_finite() && state.p[0][0].is_finite());
+        assert_eq!(
+            state,
+            coupling.continuous_state_snapshot(),
+            "continuous_engine() must expose the live engine's state"
+        );
+        let innov = engine.innovation_diagnostics();
+        assert!(
+            innov.count() >= 1,
+            "the step's valence observation must be visible in the innovation diagnostics"
+        );
+        assert!(innov.mean_z().is_some());
+        let numerical = engine.numerical_diagnostics();
+        assert!(
+            numerical.checked_covariances >= 1,
+            "covariance checks must be visible in the numerical diagnostics"
+        );
+        assert_eq!(
+            coupling.config().precision_scale,
+            2.5,
+            "config() must stay readable alongside the engine"
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // E4 — γ̂ clamp saturation diagnostic (`clamp_events`)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn clamp_counter_reports_gamma_hat_saturation() {
+        let affect = Affect::new(1.0).unwrap();
+        let config = CouplingConfig {
+            // Huge scale: the pre-clamp felt precision is far above `precision_cap`.
+            precision_scale: 1e9,
+            ..CouplingConfig::default()
+        };
+        let mut coupling =
+            EmotionCoupling::new(affect, default_affective_params(), config).unwrap();
+        assert_eq!(
+            coupling.clamp_events(),
+            0,
+            "every constructor must start the counter at 0"
+        );
+
+        // Non-constant g (so the charge actually moves valence).
+        let g = vec![0.2_f64, 1.5_f64];
+        let habit = vec![0.0_f64, 0.0_f64];
+        coupling.step(0.5, &g, &habit).unwrap();
+        assert!(
+            coupling.clamp_events() >= 1,
+            "a saturated γ̂ must be counted (got {})",
+            coupling.clamp_events()
+        );
+
+        let after_first = coupling.clamp_events();
+        coupling.step(0.5, &g, &habit).unwrap();
+        assert!(
+            coupling.clamp_events() >= after_first,
+            "the counter must never decrease"
+        );
+    }
+
+    #[test]
+    fn clamp_counter_matches_pre_clamp_computation_with_default_config() {
+        let affect = Affect::new(1.0).unwrap();
+        let mut coupling = EmotionCoupling::with_default_dynamics(affect).unwrap();
+        assert_eq!(coupling.clamp_events(), 0);
+
+        let g = vec![0.2_f64, 1.5_f64];
+        let habit = vec![0.0_f64, 0.0_f64];
+        let out = coupling.step(0.5, &g, &habit).unwrap();
+
+        // Reproduce the pre-clamp computation exactly as `step` performs it:
+        // felt = 1/√P₀₀ (with the 1e-12 guard), pre-clamp = scale · felt.
+        let felt = 1.0 / out.continuous_cov[0][0].max(1e-12).sqrt();
+        let pre_clamp = coupling.config().precision_scale * felt;
+        let expected = u64::from(
+            !pre_clamp.is_finite()
+                || pre_clamp < coupling.config().precision_floor
+                || pre_clamp > coupling.config().precision_cap,
+        );
+        assert_eq!(
+            coupling.clamp_events(),
+            expected,
+            "counter must match the pre-clamp computation (pre-clamp {pre_clamp})"
+        );
     }
 }
