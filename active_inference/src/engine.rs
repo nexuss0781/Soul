@@ -956,11 +956,11 @@ impl<'m, M: MutableGenerativeModel> Engine<'m, M> {
     ///
     /// As the affective loop's restore: an inadmissible snapshot or precision.
     pub fn restore_snapshot(&mut self, snapshot: &EngineSnapshot) -> EngineResult<()> {
-        if snapshot.belief.len() != self.belief.len() {
+        if snapshot.belief.dimension() != self.belief.dimension() {
             return Err(EngineError::Dimension {
                 what: "restored belief",
-                expected: self.belief.len(),
-                found: snapshot.belief.len(),
+                expected: self.belief.dimension(),
+                found: snapshot.belief.dimension(),
             });
         }
         self.coupling.restore(
@@ -1003,6 +1003,16 @@ impl<'m, M: MutableGenerativeModel> Engine<'m, M> {
     /// Cumulative parameter-learning work counters (persist across reset).
     pub fn stats(&self) -> &LearningStats {
         self.learner.stats()
+    }
+
+    /// Number of learned factor rows awaiting publication to the model.
+    pub fn pending_rows(&self) -> usize {
+        self.learner.pending_rows()
+    }
+
+    /// Whether any learned factor rows await publication.
+    pub fn is_dirty(&self) -> bool {
+        self.learner.is_dirty()
     }
 
     /// Flush deferred parameter counts into the model; no effect on the belief.

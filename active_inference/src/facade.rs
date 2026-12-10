@@ -69,6 +69,7 @@ use crate::affect::{Affect, AffectError};
 use crate::candidates::{BeamConfig, CandidateError, CandidateSet};
 use crate::efe::{EfeBatch, EfeError, EfeOptions, EfeParts, PolicyEfe};
 use crate::emotion_coupling::{CouplingConfig, CouplingError, EmotionCoupling};
+pub use crate::engine::EngineSnapshot;
 use crate::engine::{ActionRule, AgentError, Engine, EngineConfig, EngineError, EngineStep};
 use crate::learn::{Learner, LearningConfig, LearningError, LearningOutcome, LearningStats};
 use crate::model::{
@@ -503,6 +504,24 @@ impl<'m, M: MutableGenerativeModel> Aimee<'m, M> {
     /// affective state, covariance, and innovation telemetry.
     pub fn coupling(&self) -> &EmotionCoupling {
         self.engine.coupling()
+    }
+
+    /// Capture episode state; model factors and learning evidence are separate.
+    pub fn snapshot(&self) -> EngineSnapshot {
+        self.engine.snapshot()
+    }
+
+    /// Restore episode state without changing model factors or learning evidence.
+    ///
+    /// # Errors
+    /// As [`Engine::restore_snapshot`].
+    pub fn restore_snapshot(&mut self, snapshot: &EngineSnapshot) -> AimeeResult<()> {
+        Ok(self.engine.restore_snapshot(snapshot)?)
+    }
+
+    /// Mutable affective coupling, including the recalled-valence precision prior.
+    pub fn coupling_mut(&mut self) -> &mut EmotionCoupling {
+        self.engine.coupling_mut()
     }
 
     /// Absorb the likelihood event $(q_t, o_t)$ into $\alpha^{(A)}$ (C7,
