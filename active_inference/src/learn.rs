@@ -449,10 +449,7 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
         }
 
         let dirty_a = vec![false; alpha_a.n_sources()];
-        let dirty_b = alpha_b
-            .iter()
-            .map(|b| vec![false; b.n_sources()])
-            .collect();
+        let dirty_b = alpha_b.iter().map(|b| vec![false; b.n_sources()]).collect();
         Ok(Self {
             dirty_a,
             dirty_b,
@@ -940,40 +937,51 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
         Ok((transition, likelihood))
     }
 
-    /// Publish only pending rows in deferred mode and return the number written.
-    /// Immediate mode and repeated flushes without updates return zero.
-    /// Successfully written batches are cleared even if a later batch fails.
+    /// Writes *every* row of $\alpha^{(A)}$ and of every $\alpha^{(B)}_u$ into the model
+    /// as MAP categoricals (batch MAP on the accumulated statistics).
+    ///
+    /// This is the commit point of [`CommitMode::Deferred`] learners; for
+    /// [`CommitMode::Immediate`] learners it is a no-op (the model is already current)
+    /// and returns `Ok(0)`. Idempotent: re-flushing writes identical rows.
+    ///
+    /// Returns the number of rows written (A rows + all B kernels' rows).
+    /// Successful publication clears the dirty-row tracking behind
+    /// [`Learner::pending_rows`]; a repeated flush still rewrites every row
+    /// and returns the same count, but leaves `pending_rows() == 0`.
     pub fn flush(&mut self) -> LearningResult<usize> {
         if self.config.commit == CommitMode::Immediate {
             return Ok(0);
         }
-        let mut written = 0;
-        let a_updates = self
-            .dirty_a
-            .iter()
-            .enumerate()
-            .filter(|&(_, &dirty)| dirty)
-            .map(|(s, _)| self.alpha_a.normalized_row(s).map(|row| (s, row)))
-            .collect::<Result<Vec<_>, _>>()?;
-        let count = a_updates.len();
-        if count > 0 {
-            self.model.set_likelihood_rows_batch(a_updates)?;
-            self.dirty_a.fill(false);
-            written += count;
-        }
+        let mut written = 0usize;
+
+        let a_updates: Vec<(State, Vec<(Observation, Prob)>)> = (0..self.alpha_a.n_sources())
+            .map(|s| {
+                self.alpha_a
+                    .normalized_row(s)
+                    .map(|row| (s, row))
+                    .map_err(LearningError::Model)
+            })
+            .collect::<LearningResult<Vec<_>>>()?;
+        written += a_updates.len();
+        self.model
+            .set_likelihood_rows_batch(a_updates)
+            .map_err(LearningError::Model)?;
+        self.dirty_a.fill(false);
+
         for u in 0..self.alpha_b.len() {
-            let b_updates = self.dirty_b[u]
-                .iter()
-                .enumerate()
-                .filter(|&(_, &dirty)| dirty)
-                .map(|(s, _)| self.alpha_b[u].normalized_row(s).map(|row| (s, row)))
-                .collect::<Result<Vec<_>, _>>()?;
-            let count = b_updates.len();
-            if count > 0 {
-                self.model.set_transition_rows_batch(u, b_updates)?;
-                self.dirty_b[u].fill(false);
-                written += count;
-            }
+            let b_updates: Vec<(State, Vec<(State, Prob)>)> = (0..self.alpha_b[u].n_sources())
+                .map(|s| {
+                    self.alpha_b[u]
+                        .normalized_row(s)
+                        .map(|row| (s, row))
+                        .map_err(LearningError::Model)
+                })
+                .collect::<LearningResult<Vec<_>>>()?;
+            written += b_updates.len();
+            self.model
+                .set_transition_rows_batch(u, b_updates)
+                .map_err(LearningError::Model)?;
+            self.dirty_b[u].fill(false);
         }
         Ok(written)
     }

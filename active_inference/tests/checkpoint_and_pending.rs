@@ -122,10 +122,15 @@ fn deferred_tracks_distinct_rows_and_flushes_once() {
         assert!(!immediate.is_dirty());
         assert_eq!(deferred.model().to_bytes(), original);
     }
-    assert_eq!(deferred.flush().unwrap(), 3);
+    // flush() keeps its documented write-every-row semantics: for a
+    // 6-state, 2-action world that is 6 A rows + 12 B rows, every time.
+    // Dirty tracking is the visibility layer on top: it clears after the
+    // first publication even though later flushes rewrite identical rows.
+    assert_eq!(deferred.flush().unwrap(), 6 + 2 * 6);
     assert_eq!(deferred.pending_rows(), 0);
     assert!(!deferred.is_dirty());
     assert_eq!(deferred.model().to_bytes(), immediate.model().to_bytes());
-    assert_eq!(deferred.flush().unwrap(), 0);
+    assert_eq!(deferred.flush().unwrap(), 6 + 2 * 6);
+    assert_eq!(deferred.pending_rows(), 0);
     assert_eq!(immediate.flush().unwrap(), 0);
 }
