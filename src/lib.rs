@@ -441,6 +441,7 @@ impl SoulModel {
             }
         }
 
+        engine.flush()?;
         let stats = self.memory.stats();
         let evidence = Some(engine.learner().export_evidence());
         self.evidence = evidence.clone();
@@ -652,7 +653,7 @@ impl SoulModel {
     ) -> SoulResult<()> {
         let directory = directory.as_ref();
         fs::create_dir_all(directory)?;
-        fs::write(directory.join(MODEL_FACTORS_FILE), self.model_weights())?;
+        crate::memory::write_atomic(&directory.join(MODEL_FACTORS_FILE), &self.model_weights())?;
         if let Some(evidence) = evidence {
             write_evidence(&directory.join(MODEL_EVIDENCE_FILE), evidence)?;
         }
@@ -775,6 +776,7 @@ fn replay_through(
         let at_ns = memory.now_ns();
         memory.review(&key, at_ns)?;
     }
+    engine.flush()?;
     Ok(replayed)
 }
 

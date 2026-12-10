@@ -417,6 +417,8 @@ pub struct Learner<'a, M: MutableGenerativeModel> {
     /// transition audit loops are $\mathcal{O}(\mathrm{nnz}(q_{t-1})\,d + N_S)$ — never
     /// $\mathrm{nnz}(q_{t-1})\cdot\mathrm{nnz}(q_t)$ (Theorem 9 learning row).
     scratch_next: Vec<Prob>,
+    dirty_a: Vec<bool>,
+    dirty_b: Vec<Vec<bool>>,
 }
 
 impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
@@ -446,7 +448,11 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
             prior_b.push(prior_u);
         }
 
+        let dirty_a = vec![false; alpha_a.n_sources()];
+        let dirty_b = alpha_b.iter().map(|b| vec![false; b.n_sources()]).collect();
         Ok(Self {
+            dirty_a,
+            dirty_b,
             model,
             alpha_a,
             alpha_b,
@@ -461,6 +467,21 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
     /// The learner configuration.
     pub fn config(&self) -> &LearningConfig {
         &self.config
+    }
+
+    /// Number of A and per-action B rows not yet written to the model.
+    /// Always zero in immediate commit mode.
+    pub fn pending_rows(&self) -> usize {
+        self.dirty_a
+            .iter()
+            .chain(self.dirty_b.iter().flatten())
+            .filter(|&&dirty| dirty)
+            .count()
+    }
+
+    /// Whether learned counts are waiting to be published to the model.
+    pub fn is_dirty(&self) -> bool {
+        self.pending_rows() > 0
     }
 
     /// Cumulative learning telemetry.
@@ -562,8 +583,16 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
         self.alpha_b = alpha_b;
         self.prior_a = prior_a;
         self.prior_b = prior_b;
+        self.dirty_a.fill(true);
+        for rows in &mut self.dirty_b {
+            rows.fill(true);
+        }
         if self.config.commit == CommitMode::Immediate {
             self.write_all_rows()?;
+            self.dirty_a.fill(false);
+            for rows in &mut self.dirty_b {
+                rows.fill(false);
+            }
         }
         Ok(())
     }
@@ -680,6 +709,12 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
             .alpha_a
             .accumulate_point_target(s_belief, obs, eta)
             .map_err(LearningError::Model)?;
+
+        if self.config.commit == CommitMode::Deferred {
+            for &s in &modified {
+                self.dirty_a[s] = true;
+            }
+        }
 
         // ---- post-pass: Theorem 8 ascent audit --------------------------------------
         let mut delta = 0.0;
@@ -826,6 +861,12 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
             .accumulate_transition_dense(s_prev, &scratch, eta)
             .map_err(LearningError::Model)?;
 
+        if self.config.commit == CommitMode::Deferred {
+            for &s in &modified {
+                self.dirty_b[action][s] = true;
+            }
+        }
+
         // ---- post-pass: Theorem 8 ascent audit ---------------------------------------
         // Per row: Δ = q_prev(s) Σ_{s'} q_next(s') [ln B'(s'|s) − ln B(s'|s)] ≥ 0 —
         // bounded below by q_prev(s) · (xρ/(1+xρ)) · ρ · KL(ỹ || B), with ρ the
@@ -904,6 +945,9 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
     /// and returns `Ok(0)`. Idempotent: re-flushing writes identical rows.
     ///
     /// Returns the number of rows written (A rows + all B kernels' rows).
+    /// Successful publication clears the dirty-row tracking behind
+    /// [`Learner::pending_rows`]; a repeated flush still rewrites every row
+    /// and returns the same count, but leaves `pending_rows() == 0`.
     pub fn flush(&mut self) -> LearningResult<usize> {
         if self.config.commit == CommitMode::Immediate {
             return Ok(0);
@@ -922,6 +966,7 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
         self.model
             .set_likelihood_rows_batch(a_updates)
             .map_err(LearningError::Model)?;
+        self.dirty_a.fill(false);
 
         for u in 0..self.alpha_b.len() {
             let b_updates: Vec<(State, Vec<(State, Prob)>)> = (0..self.alpha_b[u].n_sources())
@@ -936,6 +981,7 @@ impl<'a, M: MutableGenerativeModel> Learner<'a, M> {
             self.model
                 .set_transition_rows_batch(u, b_updates)
                 .map_err(LearningError::Model)?;
+            self.dirty_b[u].fill(false);
         }
         Ok(written)
     }
