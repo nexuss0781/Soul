@@ -24,14 +24,14 @@ pub mod metacognition;
 pub mod passive;
 
 pub use agent::{
-    AffectState, HealthReport, LessonOutcome, PendingStep, StepReport, UnifiedAgent,
-    LESSON_ENV_SEED, LESSON_STAGES,
+    AffectState, HealthReport, LESSON_ENV_SEED, LESSON_STAGES, LessonOutcome, PendingStep,
+    StepReport, UnifiedAgent,
 };
-pub use checkpoint::{OpenReport, UnifiedCheckpoint, MODEL_SNAPSHOT_FILE, MODEL_SYMBOLS_FILE};
+pub use checkpoint::{MODEL_SNAPSHOT_FILE, MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint};
 pub use config::UnifiedConfig;
 pub use error::{AgentError, AgentResult};
 pub use metacognition::{
-    Effect, HaltReason, Metacognition, OpEnvelope, Permission, ProbeGate, FORBIDDEN_TOOLS,
+    Effect, FORBIDDEN_TOOLS, HaltReason, Metacognition, OpEnvelope, Permission, ProbeGate,
     TOOL_NAMES,
 };
-pub use passive::{passive_episode, Percept, TextChannel, PASSIVE_STAGE};
+pub use passive::{PASSIVE_STAGE, Percept, TextChannel, passive_episode};

@@ -97,18 +97,18 @@ pub use evidence::{
     write_evidence_at,
 };
 pub use format::{checksum_hex, fnv1a64, write_atomic};
-pub use manifest::{JsonValue, MANIFEST_FILE, MANIFEST_FORMAT, MemoryManifest, StoreEntry};
-pub use layers::{LayerDigest, MemoryLayers};
 pub use journal::{
     JOURNAL_MAGIC, JOURNAL_VERSION, Journal, JournalEntry, MAX_SUMMARY_BYTES, OpMarkerKind,
     RecallKind, TombstoneReason,
 };
+pub use layers::{LayerDigest, MemoryLayers};
+pub use manifest::{JsonValue, MANIFEST_FILE, MANIFEST_FORMAT, MemoryManifest, StoreEntry};
 pub use semantic::{
     Cell, Contingency, LessonSemantics, Procedure, procedural_key, procedure_strength,
     repeated_action_key, semantic_key,
 };
-pub use snapshot::{EpisodeSnapshot, SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 pub use sensory::{Registration, SensoryBuffer, modality_code, modality_from_code};
+pub use snapshot::{EpisodeSnapshot, SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 pub use traces::{
     DEFAULT_CAPACITY as DEFAULT_TRACE_CAPACITY, MAX_PAYLOAD as MAX_TRACE_PAYLOAD, TRACES_MAGIC,
     TRACES_VERSION, TraceRecord, TraceStore,
@@ -344,16 +344,19 @@ impl LessonMemory {
         // Trial numbering continues across restarts (§3.4). A legacy manifest has
         // no cursor, so it is derived from the newest recorded trial.
         let next_trial = match manifest.next_trial {
-            manifest::NEXT_TRIAL_DERIVE => {
-                u64::from(episodes.max_trial().map_or(0, |trial| trial.saturating_add(1)))
-            }
-            recorded => recorded
-                .max(u64::from(episodes.max_trial().map_or(0, |trial| trial.saturating_add(1)))),
+            manifest::NEXT_TRIAL_DERIVE => u64::from(
+                episodes
+                    .max_trial()
+                    .map_or(0, |trial| trial.saturating_add(1)),
+            ),
+            recorded => recorded.max(u64::from(
+                episodes
+                    .max_trial()
+                    .map_or(0, |trial| trial.saturating_add(1)),
+            )),
         };
-        let tombstones: BTreeSet<Vec<u8>> = journal
-            .tombstones()
-            .map(|(key, ..)| key.to_vec())
-            .collect();
+        let tombstones: BTreeSet<Vec<u8>> =
+            journal.tombstones().map(|(key, ..)| key.to_vec()).collect();
         let step_ns = if options.step_ns_explicit {
             options.step_ns.max(1)
         } else if manifest.step_ns != 0 {
@@ -863,6 +866,17 @@ impl LessonMemory {
         self.journal.truncated_bytes() != 0 || self.journal.header_rebuilt()
     }
 
+    /// Applies an agent-level growth policy to an already-open notebook.
+    ///
+    /// `open_persistent_with` takes the cap through `MemoryOpenOptions`; a
+    /// volatile notebook (and any notebook whose cap the agent owns) needs the
+    /// same bound applied after the fact. `0` keeps it unbounded.
+    #[must_use]
+    pub fn with_stage_cap(mut self, cap: usize) -> Self {
+        self.stage_cap = cap;
+        self
+    }
+
     /// The number of live episodes in one stage.
     pub fn stage_len(&self, stage: u8) -> usize {
         self.episodes.recall_recent(stage, usize::MAX).len()
@@ -979,19 +993,39 @@ impl LessonMemory {
         let memory_dir = export_root.join(MEMORY_DIR);
         std::fs::create_dir_all(&memory_dir)
             .map_err(|source| MemoryError::io("creating export memory directory", source))?;
-        let source_dir = self
-            .memory_dir()
-            .ok_or(MemoryError::Invalid("source memory is volatile"))?;
-        for name in [EPISODES_FILE, JOURNAL_FILE, MANIFEST_FILE, TRACES_FILE] {
-            let from = source_dir.join(name);
-            if !from.is_file() {
-                continue;
+        match self.memory_dir() {
+            // Persisted notebook: each store already has its own file, so the
+            // export is a copy of exactly those bytes.
+            Some(source_dir) => {
+                for name in [EPISODES_FILE, JOURNAL_FILE, MANIFEST_FILE, TRACES_FILE] {
+                    let from = source_dir.join(name);
+                    if !from.is_file() {
+                        continue;
+                    }
+                    let to = memory_dir.join(name);
+                    let bytes = std::fs::read(&from)
+                        .map_err(|source| MemoryError::io("reading store for export", source))?;
+                    write_atomic(&to, &bytes)?;
+                    report.push(&to);
+                }
             }
-            let to = memory_dir.join(name);
-            let bytes = std::fs::read(&from)
-                .map_err(|source| MemoryError::io("reading store for export", source))?;
-            write_atomic(&to, &bytes)?;
-            report.push(&to);
+            // Volatile notebook: there is nothing to copy, but a checkpoint that
+            // silently dropped the episodes would not be the whole mind (§6.1).
+            // The stores are asked for their own full images instead, so the same
+            // readers open the export.
+            None => {
+                let episodes = memory_dir.join(EPISODES_FILE);
+                self.episodes.write_image(&episodes)?;
+                report.push(&episodes);
+                let journal = memory_dir.join(JOURNAL_FILE);
+                self.journal.write_image(&journal)?;
+                report.push(&journal);
+                let manifest = memory_dir.join(MANIFEST_FILE);
+                write_atomic(&manifest, self.manifest.to_json().as_bytes())?;
+                report.push(&manifest);
+                // A volatile notebook has no trace mirror to copy, and the
+                // manifest therefore lists none: the absent store is explicit.
+            }
         }
         Ok(report)
     }
@@ -1073,6 +1107,21 @@ impl LessonMemory {
 
     fn sync_manifest_stores(&mut self) {
         self.manifest.step_ns = self.step_ns;
+        // A volatile notebook starts with no store index at all; describe the
+        // required stores before syncing them, so a checkpoint export of a
+        // memory-only session still records what it wrote.
+        if self.manifest.store("episodes").is_none() {
+            self.manifest.stores.insert(
+                0,
+                StoreEntry::required("episodes", EPISODES_FILE, "LEP2", EPISODES_VERSION),
+            );
+        }
+        if self.manifest.store("journal").is_none() {
+            self.manifest.stores.insert(
+                1,
+                StoreEntry::required("journal", JOURNAL_FILE, "JRN1", JOURNAL_VERSION),
+            );
+        }
         let episodes = &self.episodes;
         let stats = episodes.stats();
         let entry = self
@@ -1136,12 +1185,12 @@ mod tests {
         let at = memory.tick();
         let mut episode = Episode::new(stage, trial, step, at, context.to_vec());
         episode.action = (step % 2) as u16;
-        episode.world_outcome = if step % 2 == 0 {
+        episode.world_outcome = if step.is_multiple_of(2) {
             b"good".to_vec()
         } else {
             b"bad".to_vec()
         };
-        episode.success = step % 2 == 0;
+        episode.success = step.is_multiple_of(2);
         episode
     }
 

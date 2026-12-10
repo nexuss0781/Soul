@@ -9,12 +9,12 @@
 //! Defaults are the lesson-proven values from the design's §2 table, pinned by
 //! `unified_config_defaults_match_the_design_table`.
 
+use active_inference::emotion_coupling::CouplingConfig;
 use active_inference::engine::{ActionRule, EngineConfig};
 use active_inference::learn::{CommitMode, LearningConfig, PriorSpec};
 use active_inference::model::Prob;
-use active_inference::emotion_coupling::CouplingConfig;
 
-use crate::memory::{fnv1a64, DEFAULT_STEP_NS};
+use crate::memory::{DEFAULT_STEP_NS, fnv1a64};
 
 /// The ONE configuration the unified model reads (design §2).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +59,15 @@ pub struct UnifiedConfig {
     pub probe_gate_margin: Prob,
     /// γ̂ clamp-saturation events tolerated in one trial before halting (§7).
     pub clamp_burst_threshold: u64,
+    /// Candidate-beam first-action quota (`BeamConfig::with_first_action_quota`).
+    ///
+    /// Without a quota, the beam is free to spend every slot on the currently
+    /// cheapest first action: with `H=3`, `K=8` and `N_U=3` the retained set can
+    /// be all-`a=0`, the action marginal collapses to `[1, 0, 0]`, and neither
+    /// learning nor the §5.3 probe gate can ever see another action. A quota of
+    /// `2` reserves the best two prefixes of each first action (2·3 = 6 <= 8),
+    /// so every action stays representable while the beam still ranks.
+    pub first_action_quota: usize,
 }
 
 impl Default for UnifiedConfig {
@@ -82,6 +91,7 @@ impl Default for UnifiedConfig {
             habit_clamp: 4.0,
             probe_gate_margin: 0.0,
             clamp_burst_threshold: 64,
+            first_action_quota: 2,
         }
     }
 }
@@ -108,6 +118,7 @@ impl UnifiedConfig {
             coupling: self.coupling,
             learning: self.learning_config(),
             action_rule: self.action_rule,
+            first_action_quota: self.first_action_quota,
             ..EngineConfig::default()
         }
     }
@@ -322,17 +333,29 @@ mod tests {
 
     #[test]
     fn invalid_configs_are_rejected() {
-        let mut config = UnifiedConfig::default();
-        config.horizon = 0;
-        assert!(config.validate().is_err());
-        let mut config = UnifiedConfig::default();
-        config.passive_noise = 1.0;
-        assert!(config.validate().is_err());
-        let mut config = UnifiedConfig::default();
-        config.text_alphabet_capacity = 0;
-        assert!(config.validate().is_err());
-        let mut config = UnifiedConfig::default();
-        config.habit_clamp = 0.0;
-        assert!(config.validate().is_err());
+        let cases = [
+            UnifiedConfig {
+                horizon: 0,
+                ..UnifiedConfig::default()
+            },
+            UnifiedConfig {
+                passive_noise: 1.0,
+                ..UnifiedConfig::default()
+            },
+            UnifiedConfig {
+                text_alphabet_capacity: 0,
+                ..UnifiedConfig::default()
+            },
+            UnifiedConfig {
+                habit_clamp: 0.0,
+                ..UnifiedConfig::default()
+            },
+        ];
+        for config in cases {
+            assert!(
+                config.validate().is_err(),
+                "a policy-violating config must be refused: {config:?}"
+            );
+        }
     }
 }

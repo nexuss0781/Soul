@@ -24,8 +24,8 @@ use active_inference::model::SparseGenerativeModel;
 
 use crate::memory::{
     Actor, EmotionSnapshot, EpisodeSnapshot, Journal, JournalEntry, LearningEvidence, MemoryError,
-    MemoryOpenOptions, MemoryResult, OpMarkerKind, decode_evidence, encode_evidence,
-    read_evidence, write_evidence,
+    MemoryOpenOptions, MemoryResult, OpMarkerKind, decode_evidence, encode_evidence, read_evidence,
+    write_evidence,
 };
 use crate::{MODEL_EMOTION_FILE, MODEL_EVIDENCE_FILE, MODEL_FACTORS_FILE};
 
@@ -83,8 +83,9 @@ impl OpenReport {
             exact: false,
             session_only: true,
             epoch,
-            notes: vec!["fresh session: model starts from its prior, no checkpoint applied"
-                .to_owned()],
+            notes: vec![
+                "fresh session: model starts from its prior, no checkpoint applied".to_owned(),
+            ],
             ..Self::default()
         }
     }
@@ -109,6 +110,7 @@ pub struct UnifiedCheckpoint {
     pub config: String,
 }
 
+#[allow(clippy::derivable_impls)]
 impl Default for UnifiedCheckpoint {
     fn default() -> Self {
         Self {
@@ -158,7 +160,11 @@ impl UnifiedCheckpoint {
     /// `soul-model.emotion` (when the loop ran), `soul-model.snapshot` (when a
     /// step was taken), and `soul-model.config` (the canonical config + digest,
     /// which is what makes the §2 equality rule checkable).
-    pub fn write(&self, directory: &Path, memory: Option<&mut crate::memory::LessonMemory>) -> AgentResult<()> {
+    pub fn write(
+        &self,
+        directory: &Path,
+        memory: Option<&mut crate::memory::LessonMemory>,
+    ) -> AgentResult<()> {
         std::fs::create_dir_all(directory)?;
         crate::memory::write_atomic(&directory.join(MODEL_FACTORS_FILE), &self.factors)?;
         if let Some(evidence) = &self.evidence {
@@ -183,19 +189,18 @@ impl UnifiedCheckpoint {
             )
             .as_bytes(),
         )?;
-        if let Some(memory) = memory {
-            if memory.is_persistent() {
-                memory
-                    .journal_mut()
-                    .append(JournalEntry::OpMarker {
-                        kind: OpMarkerKind::Checkpoint,
-                        actor: Actor::Metacognition,
-                        at_ns: memory.now_ns(),
-                        caused_by: None,
-                        summary: format!("checkpoint digest {:016x}", self.config_digest),
-                    })?;
-                memory.commit()?;
-            }
+        if let Some(memory) = memory
+            && memory.is_persistent()
+        {
+            let at_ns = memory.now_ns();
+            memory.journal_mut().append(JournalEntry::OpMarker {
+                kind: OpMarkerKind::Checkpoint,
+                actor: Actor::Metacognition,
+                at_ns,
+                caused_by: None,
+                summary: format!("checkpoint digest {:016x}", self.config_digest),
+            })?;
+            memory.commit()?;
         }
         Ok(())
     }
@@ -204,13 +209,15 @@ impl UnifiedCheckpoint {
     /// is constructed (§6.3), and naming the failing store on error.
     pub fn read(directory: &Path) -> AgentResult<Self> {
         // 1. AIWM
-        let factors = std::fs::read(directory.join(MODEL_FACTORS_FILE)).map_err(|error| {
-            store_error(MODEL_FACTORS_FILE, error)
-        })?;
+        let factors = std::fs::read(directory.join(MODEL_FACTORS_FILE))
+            .map_err(|error| store_error(MODEL_FACTORS_FILE, error))?;
+        // A factor blob that fails to decode is a **corrupt artifact**, not a
+        // config disagreement: it names the store and halts (§6.3).
         SparseGenerativeModel::from_bytes(&factors).map_err(|error| {
-            AgentError::RestoreMismatch {
-                detail: format!("{MODEL_FACTORS_FILE}: {error:?}"),
-            }
+            store_memory_error(
+                MODEL_FACTORS_FILE,
+                MemoryError::corrupt("factors", error.to_string()),
+            )
         })?;
         // 2. ALPH1 (optional)
         let evidence_bytes = match read_evidence(&directory.join(MODEL_EVIDENCE_FILE)) {
@@ -219,12 +226,8 @@ impl UnifiedCheckpoint {
             Err(error) => return Err(store_memory_error(MODEL_EVIDENCE_FILE, error)),
         };
         // 3. EMST v2 (optional; v1 opens with exact=false)
-        let mut legacy_emotion = false;
         let emotion = match EmotionSnapshot::read(&directory.join(MODEL_EMOTION_FILE)) {
-            Ok(Some(snapshot)) => {
-                legacy_emotion = !snapshot.exact;
-                Some(snapshot)
-            }
+            Ok(Some(snapshot)) => Some(snapshot),
             Ok(None) => None,
             Err(error) => return Err(store_memory_error(MODEL_EMOTION_FILE, error)),
         };
@@ -235,9 +238,11 @@ impl UnifiedCheckpoint {
         };
         // 5. config artifact (optional for legacy checkpoints)
         let (config_digest, config) = match std::fs::read_to_string(directory.join(CONFIG_FILE)) {
-            Ok(text) => parse_config_artifact(&text).ok_or_else(|| AgentError::RestoreMismatch {
-                detail: format!("{CONFIG_FILE}: malformed"),
-            })?,
+            Ok(text) => {
+                parse_config_artifact(&text).ok_or_else(|| AgentError::RestoreMismatch {
+                    detail: format!("{CONFIG_FILE}: malformed"),
+                })?
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (0, String::new()),
             Err(error) => return Err(store_error(CONFIG_FILE, error)),
         };
@@ -259,12 +264,12 @@ impl UnifiedCheckpoint {
         options: MemoryOpenOptions,
     ) -> AgentResult<crate::memory::LessonMemory> {
         let memory = crate::memory::LessonMemory::open_persistent_with(directory, options)
-            .map_err(|error| AgentError::Halted(Box::new(
-                super::metacognition::HaltReason::Corruption {
+            .map_err(|error| {
+                AgentError::Halted(Box::new(super::metacognition::HaltReason::Corruption {
                     store: "memory".to_owned(),
                     detail: error.to_string(),
-                },
-            )))?;
+                }))
+            })?;
         Ok(memory)
     }
 }
@@ -281,27 +286,27 @@ fn parse_config_artifact(text: &str) -> Option<(u64, String)> {
 }
 
 fn store_error(store: &str, error: std::io::Error) -> AgentError {
-    AgentError::Halted(Box::new(
-        super::metacognition::HaltReason::Corruption {
-            store: store.to_owned(),
-            detail: error.to_string(),
-        },
-    ))
+    AgentError::Halted(Box::new(super::metacognition::HaltReason::Corruption {
+        store: store.to_owned(),
+        detail: error.to_string(),
+    }))
 }
 
 fn store_memory_error(store: &str, error: MemoryError) -> AgentError {
-    AgentError::Halted(Box::new(
-        super::metacognition::HaltReason::Corruption {
-            store: store.to_owned(),
-            detail: error.to_string(),
-        },
-    ))
+    AgentError::Halted(Box::new(super::metacognition::HaltReason::Corruption {
+        store: store.to_owned(),
+        detail: error.to_string(),
+    }))
 }
 
 /// A journal handle for the caller that wants to inspect the audit after a
 /// resume (used by `UnifiedAgent::journal`).
 pub fn read_journal(memory_dir: &Path) -> MemoryResult<Journal> {
-    Journal::open(&memory_dir.join(crate::memory::MEMORY_DIR).join(crate::memory::JOURNAL_FILE))
+    Journal::open(
+        &memory_dir
+            .join(crate::memory::MEMORY_DIR)
+            .join(crate::memory::JOURNAL_FILE),
+    )
 }
 
 #[cfg(test)]
@@ -433,15 +438,9 @@ mod tests {
     fn a_legacy_checkpoint_without_a_snapshot_is_not_exact() {
         let dir = scratch("legacy");
         let config = UnifiedConfig::default();
-        let checkpoint = UnifiedCheckpoint::capture(
-            model_bytes(),
-            None,
-            None,
-            None,
-            Some(dir.clone()),
-            &config,
-        )
-        .unwrap();
+        let checkpoint =
+            UnifiedCheckpoint::capture(model_bytes(), None, None, None, Some(dir.clone()), &config)
+                .unwrap();
         assert!(!checkpoint.is_exact());
         checkpoint.write(&dir, None).unwrap();
         let read = UnifiedCheckpoint::read(&dir).unwrap();
@@ -492,15 +491,9 @@ mod tests {
     fn the_journal_records_a_checkpoint_marker() {
         let dir = scratch("marker");
         let config = UnifiedConfig::default();
-        let checkpoint = UnifiedCheckpoint::capture(
-            model_bytes(),
-            None,
-            None,
-            None,
-            Some(dir.clone()),
-            &config,
-        )
-        .unwrap();
+        let checkpoint =
+            UnifiedCheckpoint::capture(model_bytes(), None, None, None, Some(dir.clone()), &config)
+                .unwrap();
         let mut memory = crate::memory::LessonMemory::open_persistent(&dir).unwrap();
         checkpoint.write(&dir, Some(&mut memory)).unwrap();
         let journal = read_journal(&dir).unwrap();

@@ -23,7 +23,7 @@
 //! (`memory.smem`, `.stmem`, `.wmem`, `.ltm`) — the layer persistence the design
 //! permits "when those layers persist". Nothing here writes the lesson stores.
 
-use memory_systems::engines::long_term_memory::ExplicitKind;
+use memory_systems::ExplicitKind;
 use memory_systems::{
     ClockMode, ExplicitKind as FacadeExplicitKind, MemoryConfig, MemorySystems, Persistence, Sense,
     Stimulus, WorkingModality,
@@ -282,9 +282,14 @@ impl MemoryLayers {
     /// A digest of the layer counts, for `memory_health`.
     pub fn digest(&self) -> LayerDigest {
         let stats = self.system.stats();
-        let long_term_records =
-            self.system.records(FacadeExplicitKind::Episodic, usize::MAX).len()
-                + self.system.records(FacadeExplicitKind::Semantic, usize::MAX).len();
+        let long_term_records = self
+            .system
+            .records(FacadeExplicitKind::Episodic, usize::MAX)
+            .len()
+            + self
+                .system
+                .records(FacadeExplicitKind::Semantic, usize::MAX)
+                .len();
         LayerDigest {
             persistent: self.persistent,
             sensory_traces: stats.sensory.total_retrievable(),

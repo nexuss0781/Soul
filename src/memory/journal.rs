@@ -9,7 +9,7 @@
 //!
 //! ```text
 //! magic "JRN1" | version u16=1 | flags u16 | records u64 | payload_len u64 |
-//! generation u64 | created_ns u64 | updated_ns u64 | checksum u64        (header, 52 B)
+//! generation u64 | created_ns u64 | updated_ns u64 | checksum u64        (header, 56 B)
 //! payload = repeated [ u32 BE length | entry ]
 //! ```
 //!
@@ -27,7 +27,7 @@
 //!   carried by the episode's `recalled_key`.
 
 use std::fs::{self, OpenOptions};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 
 use super::episode::Actor;
@@ -40,7 +40,7 @@ pub const JOURNAL_MAGIC: [u8; 4] = *b"JRN1";
 pub const JOURNAL_VERSION: u16 = 1;
 /// Header length: magic 4 + version 2 + flags 2 + records 8 + payload 8 +
 /// generation 8 + created 8 + updated 8 + checksum 8.
-pub const HEADER_LEN: usize = 52;
+pub const HEADER_LEN: usize = 56;
 /// Maximum bytes of one free-form summary.
 pub const MAX_SUMMARY_BYTES: usize = 256;
 /// Maximum entries kept live in memory before the oldest are dropped by the
@@ -534,12 +534,15 @@ impl Journal {
         }
         let encoded = entry.encode()?;
         self.entries.push(entry);
-        self.updated_ns = self.updated_ns.max(self.entries.last().map_or(0, JournalEntry::at_ns));
+        self.updated_ns = self
+            .updated_ns
+            .max(self.entries.last().map_or(0, JournalEntry::at_ns));
         if self.created_ns == 0 {
             self.created_ns = self.updated_ns;
         }
         if self.path.is_some() {
-            self.payload.extend_from_slice(&(encoded.len() as u32).to_be_bytes());
+            self.payload
+                .extend_from_slice(&(encoded.len() as u32).to_be_bytes());
             self.payload.extend_from_slice(&encoded);
             self.dirty = true;
             self.commit()?;
@@ -550,9 +553,7 @@ impl Journal {
     /// Every review entry, in order.
     pub fn reviews(&self) -> impl Iterator<Item = (&[u8], u64, Actor)> {
         self.entries.iter().filter_map(|entry| match entry {
-            JournalEntry::Review { key, at_ns, actor } => {
-                Some((key.as_slice(), *at_ns, *actor))
-            }
+            JournalEntry::Review { key, at_ns, actor } => Some((key.as_slice(), *at_ns, *actor)),
             _ => None,
         })
     }
@@ -609,6 +610,14 @@ impl Journal {
         self.durable_len = self.payload.len() as u64;
         self.dirty = false;
         Ok(())
+    }
+
+    /// Writes a full image of the live entries to `path`, whatever the journal's
+    /// own persistence is (used when a checkpoint exports a volatile notebook).
+    pub fn write_image(&self, path: &Path) -> MemoryResult<()> {
+        let mut bytes = self.header().encode();
+        bytes.extend_from_slice(&self.payload);
+        write_atomic(path, &bytes)
     }
 
     fn header(&self) -> JournalHeader {
@@ -670,8 +679,7 @@ impl Journal {
         }
         let payload = &bytes[HEADER_LEN..valid_end];
         if self.truncated_bytes == 0
-            && (header.payload_len != payload.len() as u64
-                || header.checksum != fnv1a64(payload))
+            && (header.payload_len != payload.len() as u64 || header.checksum != fnv1a64(payload))
         {
             return Err(MemoryError::corrupt(
                 "journal",
@@ -711,7 +719,8 @@ impl Journal {
         self.payload.clear();
         for entry in &self.entries {
             let encoded = entry.encode()?;
-            self.payload.extend_from_slice(&(encoded.len() as u32).to_be_bytes());
+            self.payload
+                .extend_from_slice(&(encoded.len() as u32).to_be_bytes());
             self.payload.extend_from_slice(&encoded);
         }
         self.dirty = true;
@@ -774,7 +783,7 @@ impl JournalHeader {
     }
 
     fn decode(bytes: &[u8]) -> MemoryResult<Self> {
-        if &bytes[..4] != JOURNAL_MAGIC {
+        if bytes[..4] != JOURNAL_MAGIC {
             return Err(MemoryError::corrupt(
                 "journal",
                 format!("bad magic {:02x?}, expected JRN1", &bytes[..4]),
@@ -799,7 +808,7 @@ impl JournalHeader {
             generation: read(24),
             created_ns: read(32),
             updated_ns: read(40),
-            checksum: read(44),
+            checksum: read(48),
         })
     }
 }
@@ -885,14 +894,12 @@ mod tests {
     fn sample_entries() -> Vec<JournalEntry> {
         vec![
             JournalEntry::Review {
-                key: b"stage/00/ctx/61/t/00000000000000000001/trial/00000000/step/000000"
-                    .to_vec(),
+                key: b"stage/00/ctx/61/t/00000000000000000001/trial/00000000/step/000000".to_vec(),
                 at_ns: 10,
                 actor: Actor::Baby,
             },
             JournalEntry::Tombstone {
-                key: b"stage/00/ctx/61/t/00000000000000000002/trial/00000000/step/000001"
-                    .to_vec(),
+                key: b"stage/00/ctx/61/t/00000000000000000002/trial/00000000/step/000001".to_vec(),
                 at_ns: 20,
                 actor: Actor::Metacognition,
                 reason: TombstoneReason::User,

@@ -21,7 +21,6 @@
 //! belief whose dimension differs from the model's state count, is corruption
 //! and fails closed — nothing is fabricated on the v2 path.
 
-use active_inference::continuous::EngineState;
 use active_inference::{EngineSnapshot, SparseVec};
 
 use super::emotion::EmotionSnapshot;
@@ -102,7 +101,10 @@ impl EpisodeSnapshot {
     /// [`MemoryError::Corrupt`] / [`MemoryError::Version`] / [`MemoryError::Limit`].
     pub fn decode(bytes: &[u8]) -> MemoryResult<Self> {
         if bytes.len() < SNAPSHOT_HEADER_LEN + 12 {
-            return Err(MemoryError::corrupt("episode snapshot", "shorter than its header"));
+            return Err(MemoryError::corrupt(
+                "episode snapshot",
+                "shorter than its header",
+            ));
         }
         if bytes[..4] != SNAPSHOT_MAGIC {
             return Err(MemoryError::corrupt(
@@ -153,7 +155,10 @@ impl EpisodeSnapshot {
             mass.push(cursor.f64()?);
         }
         let belief = SparseVec::new(dimension, support, mass).map_err(|error| {
-            MemoryError::corrupt("episode snapshot", format!("belief is not a distribution: {error:?}"))
+            MemoryError::corrupt(
+                "episode snapshot",
+                format!("belief is not a distribution: {error:?}"),
+            )
         })?;
         let present = cursor.u8()?;
         let action = cursor.u32()?;
@@ -212,7 +217,11 @@ impl EpisodeSnapshot {
     /// # Errors
     /// [`MemoryError::Corrupt`] when `eta` disagrees between the two stores or the
     /// belief dimension is not the model's state count.
-    pub fn restore(&self, emotion: &EmotionSnapshot, n_states: usize) -> MemoryResult<EngineSnapshot> {
+    pub fn restore(
+        &self,
+        emotion: &EmotionSnapshot,
+        n_states: usize,
+    ) -> MemoryResult<EngineSnapshot> {
         if self.eta.to_bits() != emotion.eta.to_bits() {
             return Err(MemoryError::corrupt(
                 "episode snapshot",
@@ -243,12 +252,6 @@ impl EpisodeSnapshot {
             rng: self.engine_rng,
         })
     }
-}
-
-/// The engine-free projection of the loop state, for callers that only need the
-/// continuous half (never used to restore on its own).
-pub fn continuous_half(emotion: &EmotionSnapshot) -> EngineState {
-    emotion.engine
 }
 
 fn validate(snapshot: &EpisodeSnapshot) -> MemoryResult<()> {
@@ -321,6 +324,7 @@ impl<'a> Cursor<'a> {
 mod tests {
     use super::*;
     use crate::memory::emotion::DEFAULT_ETA;
+    use active_inference::continuous::EngineState;
     use active_inference::emotion_coupling::{CouplingConfig, default_affective_params};
 
     fn emotion(eta: f64) -> EmotionSnapshot {
@@ -413,10 +417,10 @@ mod tests {
 
     #[test]
     fn non_finite_values_never_encode() {
-        let mut snapshot = snapshot();
+        let mut snapshot = self::tests::snapshot();
         snapshot.log_evidence = f64::NAN;
         assert!(snapshot.encode().is_err());
-        let mut snapshot = snapshot();
+        let mut snapshot = self::tests::snapshot();
         snapshot.eta = f64::INFINITY;
         assert!(snapshot.encode().is_err());
     }

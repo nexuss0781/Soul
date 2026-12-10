@@ -294,13 +294,13 @@ fn decode_matrix(cursor: &mut Cursor<'_>) -> MemoryResult<EvidenceMatrix> {
                     format!("target {target} out of range for {n_targets} targets"),
                 ));
             }
-            if let Some(previous) = previous {
-                if target <= previous {
-                    return Err(MemoryError::corrupt(
-                        "evidence",
-                        "targets are not strictly increasing",
-                    ));
-                }
+            if let Some(previous) = previous
+                && target <= previous
+            {
+                return Err(MemoryError::corrupt(
+                    "evidence",
+                    "targets are not strictly increasing",
+                ));
             }
             previous = Some(target);
             if !alpha.is_finite() || alpha <= 0.0 {

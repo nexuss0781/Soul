@@ -447,17 +447,37 @@ impl EpisodeStore {
         Ok(self.generation)
     }
 
+    /// Writes a full image of the live records to `path`, whatever the store's
+    /// own persistence is.
+    ///
+    /// This is the **writer behind `compact_to`** without the
+    /// different-file check, so a checkpoint can snapshot a notebook that only
+    /// ever lived in memory: the export is the same bytes the store would have
+    /// written, header included.
+    pub fn write_image(&self, path: &Path) -> MemoryResult<()> {
+        let header = Header {
+            flags: FLAG_COMPACTED,
+            created_ns: self.created_ns,
+            updated_ns: self.updated_ns,
+            records: self.records.len() as u64,
+            payload_len: self.payload.len() as u64,
+            generation: self.generation.saturating_add(1),
+            checksum: fnv1a64(&self.payload),
+        };
+        let mut bytes = header.encode();
+        bytes.extend_from_slice(&self.payload);
+        write_atomic(path, &bytes)
+    }
+
     /// Writes a compacted copy of the live records to `path` (a `LEP1` file).
     ///
     /// The destination must differ from the live log: a store never overwrites
     /// its own file from a checkpoint. Returns the number of records copied.
     pub fn compact_to(&self, path: &Path, now_ns: u64) -> MemoryResult<usize> {
-        if let Some(own) = self.path() {
-            if own == path {
-                return Err(MemoryError::Invalid(
-                    "checkpoint target must differ from the live log",
-                ));
-            }
+        if self.path() == Some(path) {
+            return Err(MemoryError::Invalid(
+                "checkpoint target must differ from the live log",
+            ));
         }
         let header = Header {
             flags: FLAG_COMPACTED,
@@ -529,11 +549,11 @@ impl EpisodeStore {
                     at = record_end;
                 }
                 Err(error) => {
-                    if record_end == bytes.len() {
-                        valid_end = at;
-                        report.truncated_bytes = remaining as u64;
-                        break;
-                    }
+                    // A *torn tail* is an incomplete frame: the length prefix
+                    // promised bytes the file does not have. A frame that is
+                    // fully present but does not parse is **corruption**, even
+                    // when it happens to be the last one — repairing that would
+                    // silently drop a written episode (§13.12).
                     return Err(MemoryError::corrupt(
                         "episodes",
                         format!("record starting at byte {at} is invalid: {error}"),
@@ -673,12 +693,12 @@ mod tests {
 
     fn episode(stage: u8, trial: u32, step: u32, at_ns: u64, context: &[u8]) -> Episode {
         let mut episode = Episode::new(stage, trial, step, at_ns, context.to_vec());
-        episode.world_outcome = if step % 2 == 0 {
+        episode.world_outcome = if step.is_multiple_of(2) {
             b"good".to_vec()
         } else {
             b"bad".to_vec()
         };
-        episode.success = step % 2 == 0;
+        episode.success = step.is_multiple_of(2);
         episode
     }
 

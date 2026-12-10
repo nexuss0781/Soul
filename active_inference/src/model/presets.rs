@@ -14,7 +14,7 @@ use super::factor_d::InitialStateFactor;
 use super::factor_e::HabitFactor;
 use super::factored::FactoredSpace;
 use super::sparse_vec::SparseVec;
-use super::types::{Prob, State};
+use super::types::{Observation, Prob, State};
 
 /// Constructs the 1D clamped line world from `verify/verify_engine.py` `build_line_world`
 /// (`paper.md` §3, §6, §8, §10, §11; verified in §C, §D, §F, §H, §I, §J).

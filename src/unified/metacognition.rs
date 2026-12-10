@@ -100,7 +100,7 @@ pub enum Permission {
 }
 
 /// The §8 table, one row per frozen tool.
-pub const fn permission_of(tool: &str) -> Option<Permission> {
+pub fn permission_of(tool: &str) -> Option<Permission> {
     Some(match tool {
         "perceive_text" => Permission::TeacherOrBaby,
         "observe_passive" => Permission::TeacherOrBaby,
@@ -120,19 +120,11 @@ pub const fn permission_of(tool: &str) -> Option<Permission> {
 }
 
 /// The §8 effect column.
-pub const fn effect_of(tool: &str) -> Option<Effect> {
+pub fn effect_of(tool: &str) -> Option<Effect> {
     Some(match tool {
         "recall_context" | "recall_by_key" | "memory_health" => Effect::Read,
-        "perceive_text"
-        | "observe_passive"
-        | "run_lesson"
-        | "signal_teacher"
-        | "request_probe"
-        | "checkpoint"
-        | "resume"
-        | "reinforce"
-        | "forget"
-        | "replay" => Effect::Mutate,
+        "perceive_text" | "observe_passive" | "run_lesson" | "signal_teacher" | "request_probe"
+        | "checkpoint" | "resume" | "reinforce" | "forget" | "replay" => Effect::Mutate,
         _ => return None,
     })
 }
@@ -461,10 +453,7 @@ impl Metacognition {
 
     /// Checks a batch of telemetry scalars for finiteness, halting on the first
     /// offender.
-    pub fn check_finite(
-        &mut self,
-        values: &[(&'static str, f64)],
-    ) -> AgentResult<()> {
+    pub fn check_finite(&mut self, values: &[(&'static str, f64)]) -> AgentResult<()> {
         for (quantity, value) in values {
             if !value.is_finite() {
                 self.halt_non_finite(quantity);
@@ -533,11 +522,20 @@ mod tests {
             assert!(permission_of(tool).is_some(), "{tool} has a permission");
             assert!(effect_of(tool).is_some(), "{tool} has an effect");
         }
-        assert_eq!(permission_of("reinforce"), Some(Permission::MetacognitionOnly));
+        assert_eq!(
+            permission_of("reinforce"),
+            Some(Permission::MetacognitionOnly)
+        );
         assert_eq!(permission_of("forget"), Some(Permission::MetacognitionOnly));
         assert_eq!(permission_of("replay"), Some(Permission::MetacognitionOnly));
-        assert_eq!(permission_of("recall_context"), Some(Permission::TeacherOrMetacognition));
-        assert_eq!(permission_of("perceive_text"), Some(Permission::TeacherOrBaby));
+        assert_eq!(
+            permission_of("recall_context"),
+            Some(Permission::TeacherOrMetacognition)
+        );
+        assert_eq!(
+            permission_of("perceive_text"),
+            Some(Permission::TeacherOrBaby)
+        );
         assert_eq!(permission_of("memory_health"), Some(Permission::Anyone));
         assert_eq!(permission_of("set_preference"), None);
         assert_eq!(effect_of("reinforce"), Some(Effect::Mutate));
@@ -547,10 +545,7 @@ mod tests {
     #[test]
     fn forbidden_tools_are_not_in_the_table() {
         for tool in FORBIDDEN_TOOLS {
-            assert!(
-                permission_of(tool).is_none(),
-                "{tool} must stay unexposed"
-            );
+            assert!(permission_of(tool).is_none(), "{tool} must stay unexposed");
         }
     }
 
@@ -565,13 +560,19 @@ mod tests {
         }
         // And the converse direction: metacognition is not the baby.
         assert!(supervisor.authorize(Actor::Baby, "recall_context").is_err());
-        assert!(supervisor.authorize(Actor::Teacher, "recall_context").is_ok());
+        assert!(
+            supervisor
+                .authorize(Actor::Teacher, "recall_context")
+                .is_ok()
+        );
     }
 
     #[test]
     fn unknown_tools_are_structured_errors() {
         let supervisor = Metacognition::new(4.0, 0.25, 8);
-        let error = supervisor.authorize(Actor::Teacher, "set_preference").unwrap_err();
+        let error = supervisor
+            .authorize(Actor::Teacher, "set_preference")
+            .unwrap_err();
         assert!(matches!(error, AgentError::UnknownTool { .. }));
     }
 
@@ -593,7 +594,14 @@ mod tests {
         assert_eq!(supervisor.next_op_id(), 3);
         assert_eq!(supervisor.envelopes().len(), 2);
         // Detail is bounded at 256 bytes.
-        let long = supervisor.emit(Actor::Baby, "memory_health", 30, None, None, "x".repeat(1000));
+        let long = supervisor.emit(
+            Actor::Baby,
+            "memory_health",
+            30,
+            None,
+            None,
+            "x".repeat(1000),
+        );
         assert_eq!(long.detail.len(), 256);
     }
 
@@ -618,15 +626,7 @@ mod tests {
     #[test]
     fn reinforcement_is_journaled_with_causation() {
         let mut journal = Journal::volatile();
-        Metacognition::journal_reinforcement(
-            &mut journal,
-            42,
-            b"episode-key",
-            1,
-            0.25,
-            1,
-        )
-        .unwrap();
+        Metacognition::journal_reinforcement(&mut journal, 42, b"episode-key", 1, 0.25, 1).unwrap();
         let marker = journal.markers().next().unwrap();
         match marker {
             JournalEntry::OpMarker {
@@ -691,7 +691,10 @@ mod tests {
         assert_eq!(error.code(), "agent.halt.clamp_burst");
         assert!(matches!(
             supervisor.halted(),
-            Some(HaltReason::ClampBurst { events: 5, threshold: 4 })
+            Some(HaltReason::ClampBurst {
+                events: 5,
+                threshold: 4
+            })
         ));
         // Sticky: later work refuses.
         assert!(supervisor.ensure_running().is_err());

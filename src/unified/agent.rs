@@ -33,19 +33,20 @@ use active_inference::model::{
     GenerativeModel, HabitFactor, LikelihoodFactor, PreferenceFactor, SparseGenerativeModel,
     TransitionFactor,
 };
+use active_inference::perceive;
 use active_inference::{EngineConfig, InitialStateFactor};
 
 use crate::memory::{
-    Actor, Episode, EpisodeOp, EpisodeSnapshot, EmotionSnapshot, Journal, JournalEntry, LayerDigest,
-    LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind, RecallKind, TombstoneReason,
-    FLAG_NO_TEACHER,
+    Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, Journal,
+    JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
+    RecallKind, TombstoneReason,
 };
 
-use super::checkpoint::{OpenReport, UnifiedCheckpoint, MODEL_SYMBOLS_FILE};
+use super::checkpoint::{MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint};
 use super::config::UnifiedConfig;
 use super::error::{AgentError, AgentResult};
 use super::metacognition::{Metacognition, OpEnvelope, ProbeGate, TOOL_NAMES};
-use super::passive::{passive_episode, PassiveState, Percept, TextChannel, PASSIVE_STAGE};
+use super::passive::{PASSIVE_STAGE, PassiveState, Percept, TextChannel, passive_episode};
 
 /// The two digits of the lesson: stage 0 (vowel) and stage 1 (word).
 pub const LESSON_STAGES: [u8; 2] = [0, 1];
@@ -79,7 +80,11 @@ impl AffectState {
     }
 
     /// The `EMST` v2 image of this state, under the agent's own config.
-    pub fn snapshot(&self, eta: f64, coupling: active_inference::CouplingConfig) -> EmotionSnapshot {
+    pub fn snapshot(
+        &self,
+        eta: f64,
+        coupling: active_inference::CouplingConfig,
+    ) -> EmotionSnapshot {
         EmotionSnapshot::with_config(
             self.continuous,
             self.expected,
@@ -232,11 +237,14 @@ impl UnifiedAgent {
     /// A fresh, volatile agent with an explicit configuration.
     pub fn with_config(config: UnifiedConfig) -> AgentResult<Self> {
         validate_config(&config)?;
+        // A volatile notebook still honours the config's caps: `stage_cap` is an
+        // agent property (§2), not something only the persistent open path knows.
+        let memory = LessonMemory::open_volatile()?.with_stage_cap(config.stage_cap);
         Self::assemble(
             config,
             lesson_model()?,
             None,
-            LessonMemory::open_volatile()?,
+            memory,
             MemoryLayers::volatile()?,
             OpenReport::fresh(0),
             None,
@@ -353,14 +361,15 @@ impl UnifiedAgent {
         }
         let mut engine_snapshot = None;
         if let Some(episode) = &checkpoint.snapshot {
-            let emotion = checkpoint
-                .emotion
-                .as_ref()
-                .ok_or_else(|| AgentError::RestoreMismatch {
-                    detail:
-                        "an episode snapshot without an emotion state is not a v2 checkpoint"
-                            .to_owned(),
-                })?;
+            let emotion =
+                checkpoint
+                    .emotion
+                    .as_ref()
+                    .ok_or_else(|| AgentError::RestoreMismatch {
+                        detail:
+                            "an episode snapshot without an emotion state is not a v2 checkpoint"
+                                .to_owned(),
+                    })?;
             engine_snapshot = Some(episode.restore(emotion, n_states)?);
         }
         if let Some(emotion) = &checkpoint.emotion {
@@ -370,7 +379,7 @@ impl UnifiedAgent {
                         .to_owned(),
                 );
             }
-            if emotion.eta.to_bits() != f64::from(config.eta).to_bits() {
+            if emotion.eta.to_bits() != config.eta.to_bits() {
                 return Err(AgentError::RestoreMismatch {
                     detail: format!(
                         "checkpoint eta {} differs from the opening configuration's {}",
@@ -400,6 +409,7 @@ impl UnifiedAgent {
                 .is_some_and(|emotion| !emotion.exact),
             symbols_loaded: text.is_some(),
             session_only: false,
+            clamp_events: 0,
             config_override,
             epoch: memory.current_epoch(),
             next_trial: memory.peek_trial(),
@@ -430,11 +440,12 @@ impl UnifiedAgent {
             .as_ref()
             .map_or(LESSON_ENV_SEED, |snapshot| snapshot.env_rng);
         if config_override {
+            let override_at = agent.memory.now_ns();
             Metacognition::journal_marker(
                 agent.memory.journal_mut(),
                 OpMarkerKind::ConfigChange,
                 Actor::Metacognition,
-                agent.memory.now_ns(),
+                override_at,
                 None,
                 format!(
                     "resume accepted config {:016x} over checkpoint {:016x}",
@@ -480,10 +491,10 @@ impl UnifiedAgent {
         let mut passive = PassiveState::new(prior);
         passive.previous = previous;
         passive.observations = u64::from(passive_step);
-        if let Some(snapshot) = snapshot.as_ref() {
-            if snapshot.belief.dimension() == model.n_states() {
-                passive.belief = snapshot.belief.clone();
-            }
+        if let Some(snapshot) = snapshot.as_ref()
+            && snapshot.belief.dimension() == model.n_states()
+        {
+            passive.belief = snapshot.belief.clone();
         }
         Ok(Self {
             config,
@@ -704,7 +715,7 @@ impl UnifiedAgent {
         for _ in 0..trials {
             // A trial claims the durable cursor (§3.4): never reused, even across
             // restarts, so numbering cannot collide.
-            let trial = self.memory.next_trial()?;
+            let trial = self.memory.next_trial();
             let trial = u32::try_from(trial).unwrap_or(u32::MAX);
             self.sync_trial_cursor();
             let cursor = self.memory.peek_trial();
@@ -763,8 +774,12 @@ impl UnifiedAgent {
                     .probe_baseline
                     .remove(&(stage, trial))
                     .unwrap_or_default();
-                let gate =
-                    Metacognition::probe_gate(taught, &baseline, &after, self.config.probe_gate_margin);
+                let gate = Metacognition::probe_gate(
+                    taught,
+                    &baseline,
+                    &after,
+                    self.config.probe_gate_margin,
+                );
                 let probe_at = self.now();
                 Metacognition::journal_marker(
                     self.memory.journal_mut(),
@@ -828,13 +843,24 @@ impl UnifiedAgent {
             if let Some(evidence) = &self.evidence {
                 engine.learner_mut().restore_evidence(evidence)?;
             }
-            let step_report = engine.step(observation)?;
+            let step_report = engine.step(usize::from(observation))?;
             let evidence = engine.learner().export_evidence();
             engine.flush()?;
             self.evidence = Some(evidence);
             // The snapshot is taken before the engine is dropped, so the next
             // step resumes this exact belief/action/evidence/RNG.
-            self.pending_snapshot = Some(engine.snapshot());
+            let snapshot = engine.snapshot();
+            // The same snapshot supplies the **whole** affect image for `EMST`:
+            // the discrete precisions and the continuous `(t, u, m, P, ℓ)` all
+            // come from the engine that just ran. Keeping only γ̄/γ̂ here would
+            // make a checkpoint reopen the continuous subsystem at its initial
+            // condition, and the resumed run would diverge from the
+            // uninterrupted one on the very next step's γ̂.
+            self.affect.expected = snapshot.expected_precision;
+            self.affect.inferred = snapshot.inferred_precision;
+            self.affect.continuous = snapshot.continuous;
+            self.affect.coupled = true;
+            self.pending_snapshot = Some(snapshot);
             step_report
         };
         self.apply_engine_step(&step_report);
@@ -857,9 +883,12 @@ impl UnifiedAgent {
         episode.inferred_precision = step_report.inferred_precision;
         episode.charge = step_report.charge;
         episode.success = rewarded;
-        let trace = self
-            .memory
-            .sense(memory_systems::Sense::Haptic, &episode.world_outcome, 1, at_ns)?;
+        let trace = self.memory.sense(
+            memory_systems::Sense::Haptic,
+            &episode.world_outcome,
+            1,
+            at_ns,
+        )?;
         episode.trace_ids.push(trace.id);
         let key = self.memory.record(&episode)?;
         self.memory.review(&key, at_ns)?;
@@ -952,7 +981,9 @@ impl UnifiedAgent {
             ),
         })?;
         // §5.2: metacognition owns the delta table and the clamp.
-        let applied = self.metacognition.plan_reinforcement(step.action, comfort)?;
+        let applied = self
+            .metacognition
+            .plan_reinforcement(step.action, comfort)?;
         if applied != 0.0 {
             let mut habits = self.model.factor_e().action_logits().to_vec();
             if let Some(slot) = habits.get_mut(usize::from(step.action)) {
@@ -998,6 +1029,13 @@ impl UnifiedAgent {
         let at_ns = self.memory.tick();
         let perceived = self.text.perceive(bytes, at_ns)?;
         self.text.check_capacity(perceived.symbol)?;
+        // The raw bytes land in the iconic store when it is enabled, so the
+        // episode can be audited back to what was actually seen (§4.2 step 6).
+        let _trace_id = self
+            .memory
+            .sense(memory_systems::Sense::Iconic, bytes, 0, at_ns)
+            .ok()
+            .map(|registration| registration.id);
         self.metacognition.emit(
             actor,
             "perceive_text",
@@ -1031,6 +1069,7 @@ impl UnifiedAgent {
             previous: self.passive.previous,
             belief_mode: self.passive.belief.argmax().0 as u16,
             episode_key: Vec::new(),
+            trace_id: None,
             op_id: 0,
         })
     }
@@ -1048,6 +1087,13 @@ impl UnifiedAgent {
         let at_ns = self.memory.tick();
         let perceived = self.text.perceive(bytes, at_ns)?;
         self.text.check_capacity(perceived.symbol)?;
+        // The raw bytes land in the iconic store when it is enabled, so the
+        // episode can be audited back to what was actually seen (§4.2 step 6).
+        let trace_id = self
+            .memory
+            .sense(memory_systems::Sense::Iconic, bytes, 0, at_ns)
+            .ok()
+            .map(|registration| registration.id);
         let learning = self.config.learning_config();
         let (mut percept, exported) = super::passive::observe(
             &mut self.model,
@@ -1059,6 +1105,7 @@ impl UnifiedAgent {
         self.evidence = Some(exported);
         percept.novel = perceived.novel;
         percept.exposures = perceived.exposures;
+        percept.trace_id = trace_id;
         let episode = passive_episode(
             percept.symbol,
             percept.previous,
@@ -1067,6 +1114,7 @@ impl UnifiedAgent {
             self.passive_step,
             at_ns,
             self.memory.current_epoch(),
+            percept.trace_id,
             percept.surprise,
         );
         self.passive_step = self.passive_step.saturating_add(1);
@@ -1218,7 +1266,10 @@ impl UnifiedAgent {
             expected_precision: self.affect.expected,
             inferred_precision: self.affect.inferred,
             model_bytes: self.model.to_bytes().len(),
-            evidence_mass: self.evidence.as_ref().map_or(0.0, LearningEvidence::total_mass),
+            evidence_mass: self
+                .evidence
+                .as_ref()
+                .map_or(0.0, LearningEvidence::total_mass),
             evidence_rows: self.evidence.as_ref().map_or(0, LearningEvidence::rows),
             evidence_nnz: self.evidence.as_ref().map_or(0, LearningEvidence::nnz),
             exact_open: self.report.exact,
@@ -1245,10 +1296,7 @@ impl UnifiedAgent {
     pub fn checkpoint(&mut self, dir: &Path, actor: Actor) -> AgentResult<UnifiedCheckpoint> {
         self.authorize(actor, "checkpoint")?;
         let at_ns = self.memory.tick();
-        let emotion = Some(
-            self.affect
-                .snapshot(f64::from(self.config.eta), self.config.coupling),
-        );
+        let emotion = Some(self.affect.snapshot(self.config.eta, self.config.coupling));
         let snapshot = self.snapshot_now();
         let checkpoint = UnifiedCheckpoint::capture(
             self.model.to_bytes(),
@@ -1264,10 +1312,8 @@ impl UnifiedAgent {
         // exported into the same directory that `resume` reopens. Without this a
         // resumed agent would have the model and the affect loop but an empty
         // notebook, which is not what §6.1 composes.
-        if self.memory.is_persistent() {
-            self.memory.commit()?;
-            self.memory.export_to(dir)?;
-        }
+        self.memory.commit()?;
+        self.memory.export_to(dir)?;
         if self.text.symbol_count() > 0 {
             self.text.save(&dir.join(MODEL_SYMBOLS_FILE), at_ns)?;
         }
@@ -1349,11 +1395,9 @@ impl UnifiedAgent {
             if removed { "tombstoned" } else { "absent" },
         );
         if removed {
-            let _ = self.layers.forget(
-                memory_systems::engines::long_term_memory::ExplicitKind::Episodic,
-                key,
-                at_ns,
-            );
+            let _ = self
+                .layers
+                .forget(memory_systems::ExplicitKind::Episodic, key, at_ns);
         }
         self.memory.commit()?;
         Ok(removed)
@@ -1377,20 +1421,28 @@ impl UnifiedAgent {
                 continue;
             }
             {
+                // Replay is a *perceptual* re-absorption: the episode's
+                // observation is filtered against the prior exactly as the
+                // lesson did, and the resulting posterior is the source state
+                // for the transition update. Using the bare initial prior as
+                // the source state would re-learn `A` from a belief that never
+                // saw the observation.
                 let mut learner = Learner::with_config(&mut self.model, config)?;
                 if let Some(evidence) = &self.evidence {
                     learner.restore_evidence(evidence)?;
                 }
-                let belief = learner.model().initial();
-                learner.update_likelihood(&belief, observation)?;
-                learner.update_transition(&belief, action)?;
+                let prior = learner.model().initial();
+                learner.update_likelihood(&prior, observation)?;
+                let filtered = perceive::filter_step(learner.model(), &prior, action, observation)?;
+                learner.update_transition(&prior, action, &filtered.posterior)?;
                 let exported = learner.export_evidence();
                 learner.flush()?;
                 self.evidence = Some(exported);
             }
             // `review_as` journals the review, so the replay's own credit is
             // auditable (§3.3).
-            self.memory.review_as(&episode.key(), at_ns, Actor::Replay)?;
+            self.memory
+                .review_as(&episode.key(), at_ns, Actor::Replay)?;
             count += 1;
         }
         self.metacognition.emit(
@@ -1420,13 +1472,8 @@ impl UnifiedAgent {
         tool: &str,
         error: &AgentError,
     ) -> AgentResult<()> {
-        Metacognition::journal_denied(
-            self.memory.journal_mut(),
-            self.memory.now_ns(),
-            actor,
-            tool,
-            error.code(),
-        )
+        let at_ns = self.memory.now_ns();
+        Metacognition::journal_denied(self.memory.journal_mut(), at_ns, actor, tool, error.code())
     }
 
     /// Enforces the §8 table.
@@ -1442,7 +1489,7 @@ impl UnifiedAgent {
     /// evidence, step counter, both RNG streams, and the mirrored `eta`.
     /// `continuous`/`γ̄`/`γ̂` are **not** here — they live in `EMST`.
     fn snapshot_now(&mut self) -> Option<EpisodeSnapshot> {
-        let eta = f64::from(self.config.eta);
+        let eta = self.config.eta;
         // Preference: the lesson engine's own snapshot (a step has been taken),
         // then the passive channel's held belief. One file, one running state —
         // an agent is one of the two at a time in practice, and ESNP records
@@ -1474,7 +1521,7 @@ impl UnifiedAgent {
     /// the word worlds onto the same observation space).
     fn environment_observation(&self, stage: u8, step: u32) -> u16 {
         let modulus = u32::try_from(self.model.n_observations().max(1)).unwrap_or(1);
-        (u32::from(stage) * 2 + step) % modulus
+        u16::try_from((u32::from(stage) * 2 + step) % modulus).unwrap_or(0)
     }
 
     /// The world's outcome for one action (deterministic under the seed, so a
@@ -1541,19 +1588,52 @@ pub struct HealthReport {
 
 /// The lesson's model: 4 states, 3 actions, 4 observations (design §2).
 ///
-/// `A` is the identity likelihood (each state names its own vowel/word), `B` is
-/// the identity transition per action, `C`/`D` are uniform, and `E` starts
-/// uniform over the three actions.
+/// `A` is identity-dominant with a small uniform leak (`LESSON_LIKELIHOOD_NOISE`),
+/// `B` advances the state one step of the cycle for every action, `C`/`D` are
+/// uniform, and `E` starts uniform over the three actions.
+///
+/// Both details are load-bearing, not decoration:
+///
+/// * `B` **cycles**, because the curriculum's observation advances with the step
+///   (`(2·stage + step) mod 4`). An identity `B` would hold the belief on the
+///   first state while the world moved on, and the second step would carry zero
+///   likelihood (`ZeroLikelihoodEvidence`).
+/// * `A` **leaks**, because the belief carried across a resume (or across two
+///   `run_lesson` calls, which restart the step counter at 0) can legitimately be
+///   anywhere when the next observation arrives. A pure identity `A` would make
+///   that a hard zero; the leak keeps surprise finite and learning well-defined
+///   while leaving the diagonally-dominant row the thing that gets learned.
 pub fn lesson_model() -> AgentResult<SparseGenerativeModel> {
     let n = 4usize;
     let u = 3usize;
+    let leak = 0.02;
+    let share = leak / (n - 1) as f64;
     let likelihood = LikelihoodFactor::from_rows(
         n,
         n,
         n,
-        (0..n).map(|state| vec![(state, 1.0)]).collect(),
+        (0..n)
+            .map(|state| {
+                (0..n)
+                    .map(|observation| {
+                        (
+                            observation,
+                            if observation == state {
+                                1.0 - leak
+                            } else {
+                                share
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .collect(),
     )?;
-    let transitions = TransitionFactor::stationary_identity(n, u)?;
+    // One kernel per action, each advancing the state by one step of the cycle.
+    let shift: Vec<Vec<Vec<(usize, f64)>>> = (0..u)
+        .map(|_| (0..n).map(|state| vec![((state + 1) % n, 1.0)]).collect())
+        .collect();
+    let transitions = TransitionFactor::from_action_rows(n, 1, shift)?;
     let preferences = PreferenceFactor::uniform(n)?;
     let initial = InitialStateFactor::uniform(n)?;
     let habits = HabitFactor::uniform(u, u)?;
@@ -1602,7 +1682,8 @@ fn last_symbol(bytes: &[u8]) -> Option<u16> {
 fn parse_symbol(bytes: &[u8]) -> usize {
     bytes.iter().fold(0usize, |acc, byte| {
         if byte.is_ascii_digit() {
-            acc.saturating_mul(10).saturating_add(usize::from(byte - b'0'))
+            acc.saturating_mul(10)
+                .saturating_add(usize::from(byte - b'0'))
         } else {
             acc
         }
@@ -1625,4 +1706,3 @@ pub fn lesson_engine_config(config: &UnifiedConfig) -> EngineConfig {
 pub fn lesson_learning_config(config: &UnifiedConfig) -> LearningConfig {
     config.learning_config()
 }
-

@@ -113,7 +113,7 @@ impl fmt::Display for AgentError {
                 f,
                 "checkpoint config digest {recorded:016x} differs from the opening config {opening:016x}"
             ),
-            Self::Halted(reason) => match reason {
+            Self::Halted(reason) => match reason.as_ref() {
                 HaltReason::Corruption { store, detail } => {
                     write!(f, "halted: {store} is corrupt ({detail})")
                 }
@@ -170,6 +170,12 @@ impl From<active_inference::learn::LearningError> for AgentError {
 
 impl From<active_inference::perceive::PerceptionError> for AgentError {
     fn from(error: active_inference::perceive::PerceptionError) -> Self {
+        Self::Model(format!("{error:?}"))
+    }
+}
+
+impl From<active_inference::predict::PredictionError> for AgentError {
+    fn from(error: active_inference::predict::PredictionError) -> Self {
         Self::Model(format!("{error:?}"))
     }
 }

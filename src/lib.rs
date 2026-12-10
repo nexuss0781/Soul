@@ -581,7 +581,7 @@ impl SoulModel {
         stage: u8,
         context: &[u8],
     ) -> SoulResult<Option<memory::Contingency>> {
-        Ok(self.semantics.recall_semantic(stage, context)?)
+        Ok(self.semantics.contingency(stage, context))
     }
 
     /// Learned conditional outcome probabilities: `(P(good|lean), P(good|rich))`.

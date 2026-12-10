@@ -92,11 +92,7 @@ impl EmotionSnapshot {
     /// This is the constructor the lesson path uses when it captured only the
     /// loop state; the snapshot is still written as v2 (with the canonical
     /// config recorded explicitly instead of guessed at read time).
-    pub fn new(
-        engine: EngineState,
-        expected_precision: f64,
-        inferred_precision: f64,
-    ) -> Self {
+    pub fn new(engine: EngineState, expected_precision: f64, inferred_precision: f64) -> Self {
         Self::with_config(
             engine,
             expected_precision,
@@ -498,7 +494,9 @@ mod tests {
         bytes.extend_from_slice(&EMOTION_VERSION_V1.to_be_bytes());
         bytes.extend_from_slice(&0u16.to_be_bytes());
         bytes.extend_from_slice(&0u64.to_be_bytes());
-        bytes.extend_from_slice(&v2[EMOTION_HEADER_LEN..EMOTION_HEADER_LEN + EMOTION_PAYLOAD_LEN_V1]);
+        bytes.extend_from_slice(
+            &v2[EMOTION_HEADER_LEN..EMOTION_HEADER_LEN + EMOTION_PAYLOAD_LEN_V1],
+        );
         let checksum = fnv1a64(&bytes[EMOTION_HEADER_LEN..]);
         bytes[8..16].copy_from_slice(&checksum.to_be_bytes());
         assert_eq!(bytes.len(), EMOTION_ENCODED_LEN_V1);

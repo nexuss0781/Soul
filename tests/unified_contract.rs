@@ -24,7 +24,7 @@
 //!   config only — this test exercises the API that the rule implies) |
 //! | Shelf/layers | `every_layer_kind_is_reachable_through_the_agent` |
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use soul_model::memory::{
     Actor, Episode, EpisodeOp, FLAG_PASSIVE, JournalEntry, LessonSemantics, MemoryOpenOptions,
@@ -50,7 +50,11 @@ fn scratch(name: &str) -> PathBuf {
 fn passive_diary_surprise_falls_and_resume_continues_the_stream() {
     // `ball ball cup ball ...`: repeats must be less surprising, the first `cup`
     // must spike, and the next-symbol prediction must beat chance.
-    let mut agent = UnifiedAgent::passive(64, 0.15).unwrap();
+    // The alphabet is the *model's* state space, so it must cover exactly the
+    // symbols the stream uses: an agent built for 64 symbols would carry 64
+    // states, and its predicted distribution over 64 symbols could not beat a
+    // two-symbol chance rate on a two-symbol stream.
+    let mut agent = UnifiedAgent::passive(2, 0.15).unwrap();
     assert!(agent.text_enabled());
     let stream: [&[u8]; 12] = [
         b"ball", b"ball", b"ball", b"cup", b"cup", b"cup", b"ball", b"ball", b"cup", b"ball",
@@ -108,21 +112,34 @@ fn passive_diary_surprise_falls_and_resume_continues_the_stream() {
         assert_eq!(episode.charge, 0.0);
         assert_eq!(episode.flags & FLAG_PASSIVE, FLAG_PASSIVE);
     }
-    // The context is the previous symbol (§4.2 step 6).
-    assert!(episodes[0].context.is_empty(), "the first observation has no context");
-    assert_eq!(episodes[1].context, b"0", "the second's context is symbol 0");
+    // The context is the previous symbol (§4.2 step 6). `recall_recent` is
+    // newest-first, so the stream's first observation is the *last* element.
+    let oldest_first: Vec<&Episode> = episodes.iter().rev().collect();
+    assert!(
+        oldest_first[0].context.is_empty(),
+        "the first observation has no context"
+    );
+    assert_eq!(
+        oldest_first[1].context, b"0",
+        "the second observation's context is the first symbol (0)"
+    );
+    assert_eq!(
+        oldest_first[3].context, b"0",
+        "the first cup's context is the third ball (0)"
+    );
 
     // Resume continues the stream identically: a persisted checkpoint reopened
     // and fed the same next scalar produces the same surprise.
     let dir = scratch("passive-diary");
-    let checkpoint = agent.checkpoint(dir.join("ckpt").as_path(), Actor::Metacognition).unwrap();
+    let checkpoint = agent
+        .checkpoint(dir.join("ckpt").as_path(), Actor::Metacognition)
+        .unwrap();
     assert!(checkpoint.is_exact());
-    let mut resumed = UnifiedAgent::resume(
-        &dir.join("ckpt"),
-        UnifiedConfig::default(),
-        false,
-    )
-    .unwrap();
+    // Resume with the *same* configuration the checkpoint recorded: this agent
+    // was built for a two-symbol alphabet, and §2's equality rule (not an
+    // override) is what the open must honour.
+    let mut resumed =
+        UnifiedAgent::resume(&dir.join("ckpt"), UnifiedConfig::passive(2, 0.15), false).unwrap();
     let continued = resumed.observe_passive(b"cup", Actor::Baby).unwrap();
     let mut control = agent;
     let expected = control.observe_passive(b"cup", Actor::Baby).unwrap();
@@ -163,10 +180,7 @@ fn the_alphabet_capacity_is_a_hard_error_never_a_resize() {
     let error = agent.perceive_text(b"c", Actor::Teacher).unwrap_err();
     assert!(matches!(
         error,
-        AgentError::TextCapacity {
-            capacity: 2,
-            ..
-        }
+        AgentError::TextCapacity { capacity: 2, .. }
     ));
     assert_eq!(error.code(), "agent.text_capacity");
     assert_eq!(agent.text().capacity(), 2);
@@ -199,9 +213,7 @@ fn checkpoint_resume_is_action_identical_to_uninterrupted() {
         );
     }
     let ckpt = dir.join("ckpt");
-    let written = interrupted
-        .checkpoint(&ckpt, Actor::Metacognition)
-        .unwrap();
+    let written = interrupted.checkpoint(&ckpt, Actor::Metacognition).unwrap();
     assert!(written.is_exact(), "a v2 checkpoint is exact");
     for name in [
         "soul-model.aiwm",
@@ -213,7 +225,10 @@ fn checkpoint_resume_is_action_identical_to_uninterrupted() {
     }
 
     let mut resumed = UnifiedAgent::resume(&ckpt, config, false).unwrap();
-    assert!(resumed.open_report().exact, "every field came from the stores");
+    assert!(
+        resumed.open_report().exact,
+        "every field came from the stores"
+    );
     assert!(!resumed.open_report().legacy_emotion);
     assert!(resumed.resume_report(Actor::Metacognition).unwrap());
     let second_half = resumed.run_lesson(0, 2, 4).unwrap();
@@ -226,7 +241,10 @@ fn checkpoint_resume_is_action_identical_to_uninterrupted() {
             b.expected_precision.to_bits(),
             "same precision trajectory"
         );
-        assert_eq!(a.inferred_precision.to_bits(), b.inferred_precision.to_bits());
+        assert_eq!(
+            a.inferred_precision.to_bits(),
+            b.inferred_precision.to_bits()
+        );
         assert_eq!(a.valence.to_bits(), b.valence.to_bits());
         assert_eq!(a.charge.to_bits(), b.charge.to_bits());
         assert_eq!(
@@ -297,12 +315,17 @@ fn a_checkpoint_without_a_snapshot_opens_with_exact_false() {
     assert!(!legacy.is_exact());
     legacy.write(&ckpt, None).unwrap();
     let resumed = UnifiedAgent::resume(&ckpt, UnifiedConfig::default(), false).unwrap();
-    assert!(!resumed.open_report().exact, "legacy opens with exact=false");
-    assert!(resumed
-        .open_report()
-        .notes
-        .iter()
-        .any(|note| note.contains("no symbols.sym") || note.contains("checkpoint")));
+    assert!(
+        !resumed.open_report().exact,
+        "legacy opens with exact=false"
+    );
+    assert!(
+        resumed
+            .open_report()
+            .notes
+            .iter()
+            .any(|note| note.contains("no symbols.sym") || note.contains("checkpoint"))
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -314,24 +337,23 @@ fn resume_refuses_a_different_config_unless_overridden() {
     agent.run_lesson(0, 1, 2).unwrap();
     agent.checkpoint(&ckpt, Actor::Metacognition).unwrap();
 
-    let mut other = UnifiedConfig::default();
-    other.horizon = 4;
+    let other = UnifiedConfig {
+        horizon: 4,
+        ..UnifiedConfig::default()
+    };
     let error = UnifiedAgent::resume(&ckpt, other, false).unwrap_err();
     assert!(matches!(error, AgentError::ConfigMismatch { .. }));
     assert_eq!(error.code(), "agent.config_mismatch");
 
     let resumed = UnifiedAgent::resume(&ckpt, other, true).unwrap();
     assert!(resumed.open_report().config_override);
-    assert!(resumed
-        .journal()
-        .markers()
-        .any(|marker| matches!(
-            marker,
-            JournalEntry::OpMarker {
-                kind: OpMarkerKind::ConfigChange,
-                ..
-            }
-        )));
+    assert!(resumed.journal().markers().any(|marker| matches!(
+        marker,
+        JournalEntry::OpMarker {
+            kind: OpMarkerKind::ConfigChange,
+            ..
+        }
+    )));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -421,7 +443,11 @@ fn trial_numbers_never_repeat_across_restarts() {
     }
     seen.sort_unstable();
     seen.dedup();
-    assert_eq!(seen.len(), 6, "six distinct trials across three sessions: {seen:?}");
+    assert_eq!(
+        seen.len(),
+        6,
+        "six distinct trials across three sessions: {seen:?}"
+    );
     assert_eq!(seen, vec![0, 1, 2, 3, 4, 5]);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -484,9 +510,11 @@ fn teaching_moves_the_probe_distribution_with_the_teacher_off() {
     // No step was a probe this run, so `success` remains the world's verdict and
     // the teacher's judgement stays independent of it.
     let episodes = agent.memory().recall_recent(0, usize::MAX).unwrap();
-    assert!(episodes
-        .iter()
-        .any(|episode| episode.teacher_signal == 0 && !episode.is_probe()));
+    assert!(
+        episodes
+            .iter()
+            .any(|episode| episode.teacher_signal == 0 && !episode.is_probe())
+    );
 }
 
 #[test]
@@ -494,10 +522,13 @@ fn teacher_calls_never_touch_c_or_the_expected_precision() {
     let mut agent = UnifiedAgent::new().unwrap();
     let c_before = agent.model().factor_c().logits().to_vec();
     let d_before = agent.model().factor_d().distribution().clone();
-    let a_before = agent.model().factor_a().matrix().clone();
-    let b_before = agent.model().factor_b().kernels().to_vec();
     let affect_before = *agent.affect();
     let outcome = agent.run_lesson(0, 1, 3).unwrap();
+    // The lesson's own loop learns `A` from what it observes — that is §4/§5's
+    // point, and it is not teaching. The snapshot below is taken *after* the
+    // lesson and *before* any judgement, so the comparison isolates reinforcing.
+    let a_after_lesson = agent.model().factor_a().matrix().clone();
+    let b_after_lesson = agent.model().factor_b().kernels().to_vec();
     for step in &outcome.steps {
         // The teacher's channel is E only, and only through metacognition.
         let delta = agent
@@ -510,9 +541,21 @@ fn teacher_calls_never_touch_c_or_the_expected_precision() {
         c_before.as_slice(),
         "C is untouched by teaching"
     );
-    assert_eq!(agent.model().factor_d().distribution(), &d_before, "D untouched");
-    assert_eq!(agent.model().factor_a().matrix(), &a_before, "A untouched by reinforcement");
-    assert_eq!(agent.model().factor_b().kernels(), b_before.as_slice(), "B untouched");
+    assert_eq!(
+        agent.model().factor_d().distribution(),
+        &d_before,
+        "D untouched"
+    );
+    assert_eq!(
+        agent.model().factor_a().matrix(),
+        &a_after_lesson,
+        "A untouched by reinforcement"
+    );
+    assert_eq!(
+        agent.model().factor_b().kernels(),
+        b_after_lesson.as_slice(),
+        "B untouched by reinforcement"
+    );
     // γ̄ moved only because the lesson's own loop ran, never by the teacher: a
     // reinforcement on its own leaves it bit-identical.
     let affect_after = *agent.affect();
@@ -629,8 +672,15 @@ fn every_mutating_tool_emits_an_envelope_and_a_journal_entry() {
         );
     }
     // Envelopes are monotonic and every mutating one has a journal trace.
-    let ids: Vec<u64> = agent.envelopes().iter().map(|envelope| envelope.op_id).collect();
-    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]), "op ids increase");
+    let ids: Vec<u64> = agent
+        .envelopes()
+        .iter()
+        .map(|envelope| envelope.op_id)
+        .collect();
+    assert!(
+        ids.windows(2).all(|pair| pair[0] < pair[1]),
+        "op ids increase"
+    );
     assert_eq!(ids[0], 1);
     let journal_markers = agent.journal().markers().count();
     assert!(journal_markers >= 5, "{journal_markers} journal markers");
@@ -641,7 +691,7 @@ fn every_mutating_tool_emits_an_envelope_and_a_journal_entry() {
 
 #[test]
 fn every_layer_kind_is_reachable_through_the_agent() {
-    use memory_systems::engines::long_term_memory::ExplicitKind;
+    use memory_systems::ExplicitKind;
     use memory_systems::{Sense, WorkingModality};
 
     let dir = scratch("layers");
@@ -659,10 +709,12 @@ fn every_layer_kind_is_reachable_through_the_agent() {
     layers.practice(b"skill", 50).unwrap();
     layers.prime(b"cue", 60).unwrap();
     layers.condition(b"bell", 1.0, 70).unwrap();
-    assert!(layers
-        .recall(ExplicitKind::Semantic, b"fact")
-        .unwrap()
-        .is_some());
+    assert!(
+        layers
+            .recall(ExplicitKind::Semantic, b"fact")
+            .unwrap()
+            .is_some()
+    );
     assert!(layers.procedure_strength(b"skill").unwrap().is_some());
     assert_eq!(layers.facade().now_ns(), 70);
     let digest = layers.digest();
@@ -687,7 +739,9 @@ fn the_agent_holds_no_engine_or_learner_only_data() {
     let mut agent = UnifiedAgent::new().unwrap();
     let before = agent.model_weights();
     agent.run_lesson(0, 1, 2).unwrap();
-    let evidence = agent.evidence().expect("the agent owns the evidence as data");
+    let evidence = agent
+        .evidence()
+        .expect("the agent owns the evidence as data");
     assert!(evidence.total_mass() > 0.0);
     assert_ne!(agent.model_weights(), before, "learning reached the model");
     agent.run_lesson(0, 1, 2).unwrap();
@@ -697,10 +751,12 @@ fn the_agent_holds_no_engine_or_learner_only_data() {
 
 #[test]
 fn memory_open_options_are_derived_from_the_config() {
-    let mut config = UnifiedConfig::default();
-    config.step_ns = 2_500_000_000;
-    config.stage_cap = 4;
-    config.trace_store = true;
+    let config = UnifiedConfig {
+        step_ns: 2_500_000_000,
+        stage_cap: 4,
+        trace_store: true,
+        ..UnifiedConfig::default()
+    };
     let options: MemoryOpenOptions = config.memory_options();
     assert_eq!(options.step_ns, 2_500_000_000);
     assert_eq!(options.max_episodes_per_stage, 4);
@@ -714,14 +770,13 @@ fn memory_open_options_are_derived_from_the_config() {
 
 #[test]
 fn a_halted_agent_refuses_further_work() {
-    let mut agent = UnifiedAgent::new().unwrap();
-    let error = agent.authorize(Actor::Teacher, "set_preference").unwrap_err();
+    let agent = UnifiedAgent::new().unwrap();
+    let error = agent
+        .authorize(Actor::Teacher, "set_preference")
+        .unwrap_err();
     assert!(matches!(error, AgentError::UnknownTool { .. }));
     assert_eq!(error.code(), "agent.unknown_tool");
     // The unknown tool is not in the frozen table, and the frozen table is exact.
     assert!(!agent.tools().contains(&"set_preference"));
     assert_eq!(agent.tools().len(), 13);
 }
-
-#[test]
-fn helper_for_paths(_path: &Path) {}

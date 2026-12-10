@@ -33,6 +33,7 @@
 use active_inference::learn::{Learner, LearningConfig};
 use active_inference::model::{MutableGenerativeModel, SparseVec};
 use active_inference::perceive::{filter_initial_step, filter_step, predict_step};
+use active_inference::predict;
 use text_perception::{Perceived, Signal, SymbolId, TextPerception};
 
 use crate::memory::{Actor, Episode, EpisodeOp, FLAG_PASSIVE, LearningEvidence};
@@ -65,6 +66,8 @@ pub struct Percept {
     pub belief_mode: SymbolId,
     /// The episode key written for this observation.
     pub episode_key: Vec<u8>,
+    /// The sensory trace registered for the raw bytes, when the trace store is on.
+    pub trace_id: Option<u64>,
     /// The envelope operation id that produced it.
     pub op_id: u64,
 }
@@ -78,7 +81,7 @@ pub struct TextChannel {
 
 impl TextChannel {
     /// A channel with a fixed capacity (§4.2: `text_alphabet_capacity`).
-    pub const fn new(capacity: usize) -> Self {
+    pub fn new(capacity: usize) -> Self {
         Self {
             inventory: TextPerception::new(),
             capacity,
@@ -87,11 +90,10 @@ impl TextChannel {
 
     /// Restores a channel from `SYM1` bytes (the symbols store).
     pub fn from_bytes(bytes: &[u8], capacity: usize) -> AgentResult<Self> {
-        let inventory = TextPerception::from_bytes(bytes).map_err(|error| {
-            AgentError::RestoreMismatch {
+        let inventory =
+            TextPerception::from_bytes(bytes).map_err(|error| AgentError::RestoreMismatch {
                 detail: format!("symbols.sym: {error}"),
-            }
-        })?;
+            })?;
         if inventory.symbol_count() > capacity {
             return Err(AgentError::RestoreMismatch {
                 detail: format!(
@@ -215,7 +217,7 @@ pub fn observe<M>(
     symbol: SymbolId,
 ) -> AgentResult<(Percept, LearningEvidence)>
 where
-    M: MutableGenerativeModel + ?Sized,
+    M: MutableGenerativeModel,
 {
     // 1. A learner over the model; the agent's evidence is authoritative.
     let mut learner = Learner::with_config(model, *config)?;
@@ -231,13 +233,14 @@ where
     // `predict_step(expected::State)` keeps the filter's own option-tolerant
     // behaviour: the observation is filtered from the belief actually held.
     let filtered = if first {
-        filter_initial_step(&*learner.model(), &belief, usize::from(symbol))?
+        filter_initial_step(learner.model(), &belief, usize::from(symbol))?
     } else {
-        filter_step(&*learner.model(), &belief, 0, usize::from(symbol))?
+        filter_step(learner.model(), &belief, 0, usize::from(symbol))?
     };
     // 3. Prediction before conditioning: the marginal over the next observation.
-    let predicted_state = predict_step(&*learner.model(), &belief, 0)?;
-    let predicted = learner.model().predict_observation(&predicted_state)?;
+    let observed_model = learner.model();
+    let predicted_state = predict_step(observed_model, &belief, 0)?;
+    let predicted = predict::predict_observation(observed_model, &predicted_state)?;
     let probability = predicted.prob(usize::from(symbol));
     let predicted_next = predicted.argmax().0 as SymbolId;
     let surprise = if probability > 0.0 {
@@ -265,12 +268,14 @@ where
         previous,
         belief_mode: filtered.posterior.argmax().0 as SymbolId,
         episode_key: Vec::new(),
+        trace_id: None,
         op_id: 0,
     };
     Ok((perception, exported))
 }
 
 /// Builds the `EP02` episode for one passive observation (design §4.2 step 6).
+#[allow(clippy::too_many_arguments)]
 pub fn passive_episode(
     symbol: SymbolId,
     previous: Option<SymbolId>,
@@ -280,7 +285,10 @@ pub fn passive_episode(
     at_ns: u64,
     epoch: u64,
     trace_id: Option<u64>,
-    surprise: f64,
+    // The recorded surprise is carried by `Percept` (it is a prediction verdict,
+    // not an episodic field), so the caller passes it only for symmetry with
+    // `observe`; it is deliberately not written into the episode.
+    _surprise: f64,
 ) -> Episode {
     let context = match previous {
         Some(previous) => previous.to_string().into_bytes(),
@@ -313,7 +321,7 @@ pub fn passive_episode(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use active_inference::model::passive_text_model;
+    use active_inference::model::{GenerativeModel, passive_text_model};
 
     fn channel(capacity: usize) -> TextChannel {
         TextChannel::new(capacity)
@@ -339,7 +347,7 @@ mod tests {
     fn the_symbol_store_roundtrips_and_respects_capacity() {
         let mut channel = channel(4);
         for (index, byte) in [b"a", b"b", b"c"].iter().enumerate() {
-            channel.perceive(byte, index as u64 + 1).unwrap();
+            channel.perceive(byte.as_slice(), index as u64 + 1).unwrap();
         }
         let bytes = channel.to_bytes();
         let restored = TextChannel::from_bytes(&bytes, 4).unwrap();
@@ -367,8 +375,11 @@ mod tests {
     #[test]
     fn passive_observation_learns_the_text_likelihood_and_never_touches_b() {
         let mut model = passive_text_model(8, 0.2).unwrap();
-        let b_before = model.try_transition(0).unwrap().rows().to_vec();
-        let mut state = PassiveState::new(model.initial());
+        let b_before = GenerativeModel::try_transition(&model, 0)
+            .unwrap()
+            .rows()
+            .to_vec();
+        let mut state = PassiveState::new(GenerativeModel::initial(&model));
         let config = LearningConfig::default();
         let mut evidence = None;
         let mut surprises = Vec::new();
@@ -384,7 +395,10 @@ mod tests {
         assert_eq!(state.observations, 6);
         assert!(evidence.is_some());
         // B is untouched: no action was taken.
-        assert_eq!(model.try_transition(0).unwrap().rows(), b_before.as_slice());
+        assert_eq!(
+            GenerativeModel::try_transition(&model, 0).unwrap().rows(),
+            b_before.as_slice()
+        );
         // Repeats are less surprising than a first sighting after them.
         assert!(
             surprises[4] > surprises[3],

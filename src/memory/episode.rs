@@ -472,7 +472,13 @@ impl Episode {
         let (actor, op, epoch, caused_by, recalled_key) = if legacy {
             // v1 meant exactly this: the system observed a step (memory spec
             // §3.2 legacy defaults).
-            (Actor::System, EpisodeOp::ObserveStep, 0u64, Vec::new(), Vec::new())
+            (
+                Actor::System,
+                EpisodeOp::ObserveStep,
+                0u64,
+                Vec::new(),
+                Vec::new(),
+            )
         } else {
             let actor = Actor::from_code(cursor.u8("actor")?).ok_or(MemoryError::Corrupt {
                 store: "episode",
@@ -1036,10 +1042,16 @@ mod provenance_tests {
             vec_push(&mut bytes, field);
         }
         vec_push(&mut bytes, &episode.action.to_be_bytes());
-        vec_push(&mut bytes, &(episode.world_outcome.len() as u16).to_be_bytes());
+        vec_push(
+            &mut bytes,
+            &(episode.world_outcome.len() as u16).to_be_bytes(),
+        );
         vec_push(&mut bytes, &episode.world_outcome);
         vec_push(&mut bytes, &episode.teacher_signal.to_be_bytes());
-        vec_push(&mut bytes, &episode.teacher_trace_id.unwrap_or(0).to_be_bytes());
+        vec_push(
+            &mut bytes,
+            &episode.teacher_trace_id.unwrap_or(0).to_be_bytes(),
+        );
         for value in [
             episode.valence,
             episode.expected_precision,
@@ -1077,13 +1089,8 @@ mod provenance_tests {
         let episode = v2(Actor::Baby, EpisodeOp::ObserveStep);
         let bytes = episode.to_bytes().unwrap();
         // actor sits right after the trace ids: find it by re-encoding a copy.
-        let base = bytes.len()
-            - 2
-            - 8
-            - 2
-            - episode.caused_by.len()
-            - 2
-            - episode.recalled_key.len();
+        let base =
+            bytes.len() - 2 - 8 - 2 - episode.caused_by.len() - 2 - episode.recalled_key.len();
         let mut bad = bytes.clone();
         bad[base] = 9;
         assert!(Episode::from_bytes(&bad).is_err());
