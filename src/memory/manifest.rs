@@ -79,6 +79,9 @@ pub struct MemoryManifest {
     pub updated_ns: u64,
     /// The lesson clock cursor; time resumes from here after a restart.
     pub clock_ns: u64,
+    /// The lesson clock step in nanoseconds. `0` means unspecified
+    /// (legacy manifest predating this field).
+    pub step_ns: u64,
     /// Current stage.
     pub stage: u8,
     /// Current trial.
@@ -103,6 +106,7 @@ impl MemoryManifest {
             created_ns: clock_ns,
             updated_ns: clock_ns,
             clock_ns,
+            step_ns: 0,
             stage: 0,
             trial: 0,
             step: 0,
@@ -131,6 +135,7 @@ impl MemoryManifest {
         out.push_str(&format!("  \"created_ns\": {},\n", self.created_ns));
         out.push_str(&format!("  \"updated_ns\": {},\n", self.updated_ns));
         out.push_str(&format!("  \"clock_ns\": {},\n", self.clock_ns));
+        out.push_str(&format!("  \"step_ns\": {},\n", self.step_ns));
         out.push_str(&format!("  \"stage\": {},\n", self.stage));
         out.push_str(&format!("  \"trial\": {},\n", self.trial));
         out.push_str(&format!("  \"step\": {},\n", self.step));
@@ -208,11 +213,19 @@ impl MemoryManifest {
                 present: store.get_bool("present")?,
             });
         }
+        let step_ns = match value.get("step_ns") {
+            None => 0,
+            Some(JsonValue::Number(value)) => *value,
+            Some(_) => {
+                return Err(MemoryError::corrupt("manifest", "step_ns is not a number"));
+            }
+        };
         Ok(Self {
             format,
             created_ns: value.get_u64("created_ns")?,
             updated_ns: value.get_u64("updated_ns")?,
             clock_ns: value.get_u64("clock_ns")?,
+            step_ns,
             stage: value.get_u64("stage")? as u8,
             trial: value.get_u64("trial")? as u32,
             step: value.get_u64("step")? as u32,

@@ -529,12 +529,10 @@ impl EpisodeStore {
 }
 
 /// Power-law retention `R = (1 + elapsed_days)^-c`, `c = 0.5 * 0.7^reviews`.
-pub fn power_retention(elapsed_ns: u64, reviews: u64) -> f64 {
-    const DAY_NS: f64 = 86_400_000_000_000.0;
-    let days = elapsed_ns as f64 / DAY_NS;
-    let exponent = 0.5 * 0.7_f64.powf(reviews as f64);
-    (1.0 + days).powf(-exponent)
-}
+///
+/// Single source of truth: delegated to the long-term-memory engine so the
+/// lesson store and the engine cannot drift.
+pub use memory_systems::engines::long_term_memory::power_retention;
 
 fn framed(encoded: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + encoded.len());
@@ -869,5 +867,29 @@ mod tests {
         assert!(restored.recall(&key).is_none());
         assert!(store.compact_to(&path, 3).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retention_formula_delegates_to_engine_single_source() {
+        let engine = memory_systems::engines::long_term_memory::power_retention;
+        for (elapsed_ns, reviews) in [
+            (0_u64, 0_u64),
+            (0, 5),
+            (86_400_000_000_000, 0),
+            (86_400_000_000_000, 3),
+            (30 * 86_400_000_000_000, 0),
+            (365 * 86_400_000_000_000, 10),
+            (u64::MAX / 2, 0),
+        ] {
+            let got = super::power_retention(elapsed_ns, reviews);
+            let expected = engine(elapsed_ns, reviews);
+            assert!(
+                (got - expected).abs() < f64::EPSILON,
+                "mismatch at elapsed_ns={elapsed_ns} reviews={reviews}: {got} != {expected}"
+            );
+            assert!(got > 0.0 && got <= 1.0);
+        }
+        // Spot-check the law itself: no elapsed time means full retention.
+        assert!((super::power_retention(0, 0) - 1.0).abs() < f64::EPSILON);
     }
 }
