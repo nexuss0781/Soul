@@ -113,6 +113,9 @@ pub struct MemoryOpenOptions {
     pub step_ns: u64,
     /// Maximum episodes per stage before the oldest are forgotten (0 = unbounded).
     pub max_episodes_per_stage: usize,
+    /// Whether `step_ns` was explicitly set by the caller (used to
+    /// distinguish "caller pinned the step" from "use default/manifest").
+    step_ns_explicit: bool,
 }
 
 impl Default for MemoryOpenOptions {
@@ -122,6 +125,7 @@ impl Default for MemoryOpenOptions {
             trace_capacity: DEFAULT_TRACE_CAPACITY,
             step_ns: DEFAULT_STEP_NS,
             max_episodes_per_stage: 0,
+            step_ns_explicit: false,
         }
     }
 }
@@ -142,9 +146,15 @@ impl MemoryOpenOptions {
     }
 
     /// Overrides the simulated step length.
+    ///
+    /// Precedence on open (highest first): an explicitly set `with_step_ns(...)`
+    /// value, then the persisted manifest `step_ns` when it is non-zero, then
+    /// [`DEFAULT_STEP_NS`]. Call this only when the caller wants to pin the step
+    /// regardless of what the manifest recorded.
     #[must_use]
     pub const fn with_step_ns(mut self, step_ns: u64) -> Self {
         self.step_ns = step_ns;
+        self.step_ns_explicit = true;
         self
     }
 }
@@ -244,27 +254,32 @@ impl LessonMemory {
 
     /// A persistent memory with explicit options.
     ///
-    /// When `MANIFEST.json` is present its clock cursor is adopted, so the lesson
-    /// clock resumes where the last commit left it (memory spec §8).
+    /// When `MANIFEST.json` is present its clock cursor and step are adopted, so
+    /// the lesson clock resumes where the last commit left it (memory spec §8).
+    /// Precedence for `step_ns`: an explicitly set
+    /// [`MemoryOpenOptions::with_step_ns`] value, then the persisted manifest
+    /// value when non-zero, then [`DEFAULT_STEP_NS`].
     pub fn open_persistent_with(dir: &Path, options: MemoryOpenOptions) -> MemoryResult<Self> {
         let memory_dir = dir.join(MEMORY_DIR);
         std::fs::create_dir_all(&memory_dir)
             .map_err(|source| MemoryError::io("creating memory directory", source))?;
-        let (episodes, _recovery) = EpisodeStore::open(&memory_dir.join(EPISODES_FILE))?;
-        let traces = if options.enable_trace_store {
-            Some(TraceStore::open(
+        let (episodes, episodes_recovery) = EpisodeStore::open(&memory_dir.join(EPISODES_FILE))?;
+        let (traces, traces_recovery) = if options.enable_trace_store {
+            let (store, recovery) = TraceStore::open(
                 &memory_dir.join(TRACES_FILE),
                 options.trace_capacity,
-            )?)
+            )?;
+            (Some(store), Some(recovery))
         } else {
-            None
+            (None, None)
         };
-        let has_trace_store = traces.is_some();
         // Restore the volatile register from the raw-trace mirror first, so the
         // sensory clock already sits at the earliest surviving trace.
         let sensory = SensoryBuffer::restored(traces)?;
         let manifest_path = memory_dir.join(MANIFEST_FILE);
-        let mut manifest = MemoryManifest::read(&manifest_path)?.unwrap_or_else(|| {
+        let manifest_on_disk = MemoryManifest::read(&manifest_path)?;
+        let manifest_existed = manifest_on_disk.is_some();
+        let manifest = manifest_on_disk.unwrap_or_else(|| {
             let mut manifest = MemoryManifest::new(episodes.updated_ns());
             manifest.stores.push(StoreEntry::required(
                 "episodes",
@@ -279,34 +294,49 @@ impl LessonMemory {
             manifest.stores.push(traces);
             manifest
         });
-        if has_trace_store && manifest.store("traces").is_none() {
-            manifest.stores.push(StoreEntry::optional(
-                "traces",
-                TRACES_FILE,
-                "LTR1",
-                TRACES_VERSION,
-            ));
-        }
         let clock_ns = manifest.clock_ns.max(episodes.updated_ns());
+        let step_ns = if options.step_ns_explicit {
+            options.step_ns.max(1)
+        } else if manifest.step_ns != 0 {
+            manifest.step_ns
+        } else {
+            DEFAULT_STEP_NS
+        };
         let mut memory = Self {
             sensory,
             episodes,
             manifest,
             root: Some(dir.to_path_buf()),
-            step_ns: options.step_ns.max(1),
+            step_ns,
             clock_ns,
             enabled: true,
             stage_cap: options.max_episodes_per_stage,
             checkpoints: count_checkpoints(&memory_dir),
         };
+        // When a manifest existed on disk, verify it against the just-loaded
+        // stores BEFORE syncing. Sync rewrites entries from live stats, so
+        // verifying after sync would compare the manifest against itself and
+        // could never detect tampering. A store that was repaired on open is
+        // exempt: the repair already rewrote that store file to a valid prefix,
+        // so its manifest entry is legitimately stale and will be resynced below.
+        if manifest_existed {
+            memory.verify_manifest_inner(
+                episodes_recovery.repaired(),
+                traces_recovery.as_ref().is_some_and(|report| report.repaired()),
+            )?;
+        }
         memory.sync_manifest_stores();
-        memory.verify_manifest()?;
         // Put the restored register on the lesson clock, so trace decay is
         // evaluated "now" rather than at the newest surviving trace.
         memory.sensory.advance(memory.clock_ns);
         // A store that was repaired on open is rewritten through a normal commit
-        // so the manifest and the log agree again.
-        if memory.episodes.is_dirty() {
+        // so the manifest and the log agree again. The store's own open() may
+        // have already cleared its dirty flag after repairing the file, so also
+        // commit when recovery happened.
+        if episodes_recovery.repaired()
+            || traces_recovery.as_ref().is_some_and(|report| report.repaired())
+            || memory.episodes.is_dirty()
+        {
             memory.commit()?;
         }
         Ok(memory)
@@ -665,6 +695,10 @@ impl LessonMemory {
 
     /// Checks that every required store present on disk matches the manifest.
     pub fn verify_manifest(&self) -> MemoryResult<()> {
+        self.verify_manifest_inner(false, false)
+    }
+
+    fn verify_manifest_inner(&self, skip_episodes: bool, skip_traces: bool) -> MemoryResult<()> {
         let Some(root) = self.root.as_ref() else {
             return Ok(());
         };
@@ -685,6 +719,9 @@ impl LessonMemory {
                 continue;
             }
             if entry.name == "episodes" {
+                if skip_episodes {
+                    continue;
+                }
                 let stats = self.episodes.stats();
                 if entry.records != stats.records as u64
                     || entry.bytes != stats.file_bytes
@@ -702,7 +739,21 @@ impl LessonMemory {
                 }
             }
             if entry.name == "traces" {
+                if skip_traces {
+                    continue;
+                }
                 if let Some(traces) = self.sensory.trace_store() {
+                    // A manifest that was synced while the trace store was not
+                    // loaded records the "absent" sentinel; the on-disk trace
+                    // store may still be valid. Skip the comparison in that case
+                    // and let sync restore the real stats.
+                    let manifest_absent_sentinel = !entry.present
+                        && entry.records == 0
+                        && entry.bytes == 0
+                        && entry.checksum == "0000000000000000";
+                    if manifest_absent_sentinel {
+                        continue;
+                    }
                     if entry.records != traces.len() as u64
                         || entry.bytes != traces.bytes_on_disk()
                         || entry.checksum != traces.checksum_hex()
@@ -718,6 +769,7 @@ impl LessonMemory {
     }
 
     fn sync_manifest_stores(&mut self) {
+        self.manifest.step_ns = self.step_ns;
         let episodes = &self.episodes;
         let stats = episodes.stats();
         let entry = self
@@ -1053,5 +1105,203 @@ mod tests {
         assert_eq!(exported.stats().episodes, 2);
         let _ = std::fs::remove_dir_all(&source_dir);
         let _ = std::fs::remove_dir_all(&export_dir);
+    }
+
+    #[test]
+    fn tampered_manifest_record_count_is_rejected_and_left_untouched() {
+        let dir = scratch("manifest-tamper-records");
+        {
+            let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+            for step in 0..3 {
+                let episode = episode(&mut memory, 0, 0, step, b"red");
+                memory.record(&episode).unwrap();
+            }
+            memory.commit().unwrap();
+        }
+        let manifest_path = dir.join(MEMORY_DIR).join(MANIFEST_FILE);
+        let original = std::fs::read(&manifest_path).unwrap();
+        let mut manifest = MemoryManifest::read(&manifest_path).unwrap().unwrap();
+        let entry = manifest.store_mut("episodes").unwrap();
+        entry.records += 99;
+        manifest.write(&manifest_path).unwrap();
+        let tampered = std::fs::read(&manifest_path).unwrap();
+        assert_ne!(tampered, original);
+
+        let err = LessonMemory::open_persistent(&dir).unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("manifest") || msg.contains("episodes"),
+            "unexpected error: {msg}"
+        );
+        let after = std::fs::read(&manifest_path).unwrap();
+        assert_eq!(
+            after, tampered,
+            "failed open must not rewrite the tampered manifest"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tampered_traces_manifest_entry_is_rejected_when_trace_store_enabled() {
+        let dir = scratch("manifest-tamper-traces");
+        {
+            let options = MemoryOpenOptions::default().with_trace_store();
+            let mut memory = LessonMemory::open_persistent_with(&dir, options).unwrap();
+            let at = memory.tick();
+            let trace = memory.sense(Sense::Haptic, b"good", 1, at).unwrap();
+            let mut ep = Episode::new(0, 0, 0, at, b"red");
+            ep.trace_ids.push(trace.id);
+            memory.record(&ep).unwrap();
+            memory.commit().unwrap();
+        }
+        let manifest_path = dir.join(MEMORY_DIR).join(MANIFEST_FILE);
+        let mut manifest = MemoryManifest::read(&manifest_path).unwrap().unwrap();
+        let entry = manifest.store_mut("traces").unwrap();
+        entry.records += 7;
+        manifest.write(&manifest_path).unwrap();
+        let tampered = std::fs::read(&manifest_path).unwrap();
+
+        let err = LessonMemory::open_persistent_with(
+            &dir,
+            MemoryOpenOptions::default().with_trace_store(),
+        )
+        .unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("manifest") || msg.contains("trace"),
+            "unexpected error: {msg}"
+        );
+        let after = std::fs::read(&manifest_path).unwrap();
+        assert_eq!(after, tampered, "tampered manifest must remain untouched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_manifest_reopens_via_synthesis() {
+        let dir = scratch("manifest-missing");
+        {
+            let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+            for step in 0..2 {
+                let episode = episode(&mut memory, 0, 0, step, b"red");
+                memory.record(&episode).unwrap();
+            }
+            memory.commit().unwrap();
+        }
+        let manifest_path = dir.join(MEMORY_DIR).join(MANIFEST_FILE);
+        assert!(manifest_path.is_file());
+        std::fs::remove_file(&manifest_path).unwrap();
+        assert!(!manifest_path.exists());
+
+        let reopened = LessonMemory::open_persistent(&dir).unwrap();
+        assert_eq!(reopened.stats().episodes, 2);
+        reopened.verify_manifest().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn untampered_reopen_verifies_manifest() {
+        let dir = scratch("manifest-untampered");
+        {
+            let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+            for step in 0..4 {
+                let episode = episode(&mut memory, 0, 0, step, b"red");
+                memory.record(&episode).unwrap();
+            }
+            memory.commit().unwrap();
+        }
+        let reopened = LessonMemory::open_persistent(&dir).unwrap();
+        assert_eq!(reopened.stats().episodes, 4);
+        reopened.verify_manifest().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn torn_episode_tail_reopens_and_manifest_resyncs() {
+        let dir = scratch("torn-tail-reopen");
+        {
+            let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+            for step in 0..3 {
+                let episode = episode(&mut memory, 0, 0, step, b"red");
+                memory.record(&episode).unwrap();
+            }
+            memory.commit().unwrap();
+        }
+        let episode_path = dir.join(MEMORY_DIR).join(EPISODES_FILE);
+        let mut bytes = std::fs::read(&episode_path).unwrap();
+        let original_len = bytes.len();
+        // Append an incomplete final record (torn tail).
+        bytes.extend_from_slice(&[0, 0, 0, 200, 1, 2, 3]);
+        std::fs::write(&episode_path, &bytes).unwrap();
+
+        let reopened = LessonMemory::open_persistent(&dir).unwrap();
+        assert_eq!(reopened.stats().episodes, 3);
+        reopened.verify_manifest().unwrap();
+        let repaired_len = std::fs::read(&episode_path).unwrap().len();
+        assert_eq!(repaired_len, original_len);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn step_ns_persists_across_reopen() {
+        let dir = scratch("step-ns-persist");
+        {
+            let options = MemoryOpenOptions::default().with_step_ns(250_000_000);
+            let mut memory = LessonMemory::open_persistent_with(&dir, options).unwrap();
+            let at = memory.tick();
+            assert_eq!(at, 250_000_000);
+            let ep = Episode::new(0, 0, 0, at, b"cue");
+            memory.record(&ep).unwrap();
+            memory.commit().unwrap();
+        }
+        let mut reopened = LessonMemory::open_persistent(&dir).unwrap();
+        assert_eq!(reopened.step_ns(), 250_000_000);
+        let next = reopened.tick();
+        assert_eq!(next, 250_000_000 + 250_000_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explicit_step_ns_overrides_persisted_value() {
+        let dir = scratch("step-ns-explicit");
+        {
+            let options = MemoryOpenOptions::default().with_step_ns(250_000_000);
+            let mut memory = LessonMemory::open_persistent_with(&dir, options).unwrap();
+            memory.tick();
+            memory.commit().unwrap();
+        }
+        let reopened = LessonMemory::open_persistent_with(
+            &dir,
+            MemoryOpenOptions::default().with_step_ns(500_000_000),
+        )
+        .unwrap();
+        assert_eq!(reopened.step_ns(), 500_000_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_manifest_without_step_ns_opens_with_default() {
+        let dir = scratch("step-ns-legacy");
+        {
+            let mut memory = LessonMemory::open_persistent(&dir).unwrap();
+            let at = memory.tick();
+            let ep = Episode::new(0, 0, 0, at, b"cue");
+            memory.record(&ep).unwrap();
+            memory.commit().unwrap();
+        }
+        let manifest_path = dir.join(MEMORY_DIR).join(MANIFEST_FILE);
+        let text = std::fs::read_to_string(&manifest_path).unwrap();
+        assert!(text.contains("\"step_ns\""));
+        let legacy = text
+            .lines()
+            .filter(|line| !line.contains("\"step_ns\""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!legacy.contains("\"step_ns\""));
+        std::fs::write(&manifest_path, legacy).unwrap();
+
+        let reopened = LessonMemory::open_persistent(&dir).unwrap();
+        assert_eq!(reopened.step_ns(), DEFAULT_STEP_NS);
+        reopened.verify_manifest().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -10,6 +10,7 @@ use std::collections::VecDeque;
 use std::fs;
 use std::path::Path;
 
+use super::episodes::RecoveryReport;
 use super::error::{MemoryError, MemoryResult};
 use super::format::{checksum_hex, fnv1a64, write_atomic};
 
@@ -98,6 +99,7 @@ pub struct TraceStore {
     capacity: usize,
     records: VecDeque<TraceRecord>,
     dirty: bool,
+    recovery: RecoveryReport,
 }
 
 impl TraceStore {
@@ -108,11 +110,18 @@ impl TraceStore {
             capacity: capacity.max(1),
             records: VecDeque::new(),
             dirty: false,
+            recovery: RecoveryReport::default(),
         }
     }
 
     /// Opens (or creates) the trace log at `path`.
-    pub fn open(path: &Path, capacity: usize) -> MemoryResult<Self> {
+    ///
+    /// A truncated *final* record is repaired by dropping it and rewriting the
+    /// file atomically to the valid prefix (corrected header length/checksum),
+    /// mirroring the `LEP1` episode-store recovery. Corruption that is not a
+    /// torn tail (bad magic/version, checksum mismatch over a complete-length
+    /// payload, or corrupt framing in a non-final record) fails closed.
+    pub fn open(path: &Path, capacity: usize) -> MemoryResult<(Self, RecoveryReport)> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .map_err(|source| MemoryError::io("creating trace directory", source))?;
@@ -124,10 +133,31 @@ impl TraceStore {
             .map_err(|source| MemoryError::io("probing trace store", source))?
         {
             store.commit(0)?;
-            return Ok(store);
+            return Ok((store, RecoveryReport::default()));
         }
         let bytes =
             fs::read(path).map_err(|source| MemoryError::io("reading trace store", source))?;
+        let report = store.recover(&bytes)?;
+        store.recovery = report;
+        if report.repaired() {
+            // Rewrite atomically to the valid prefix so a second open sees a
+            // clean file with no stale tail bytes.
+            store.commit(0)?;
+        }
+        Ok((store, report))
+    }
+
+    /// What opening the store recovered.
+    pub const fn recovery(&self) -> RecoveryReport {
+        self.recovery
+    }
+
+    /// Bytes dropped from a truncated final record during the last open.
+    pub const fn recovered_bytes(&self) -> u64 {
+        self.recovery.truncated_bytes
+    }
+
+    fn recover(&mut self, bytes: &[u8]) -> MemoryResult<RecoveryReport> {
         if bytes.len() < HEADER_LEN {
             return Err(MemoryError::corrupt(
                 "traces",
@@ -158,29 +188,19 @@ impl TraceStore {
             array.copy_from_slice(&bytes[start..start + 8]);
             u64::from_be_bytes(array)
         };
-        let payload_len = read_u64(32) as usize;
-        let checksum = read_u64(48);
-        if bytes.len() != HEADER_LEN + payload_len {
-            return Err(MemoryError::corrupt(
-                "traces",
-                "payload length does not match the header",
-            ));
-        }
+        let declared_payload_len = read_u64(32) as usize;
+        let declared_checksum = read_u64(48);
+        let declared_records = read_u64(24) as usize;
+
+        let mut report = RecoveryReport::default();
         let payload = &bytes[HEADER_LEN..];
-        if fnv1a64(payload) != checksum {
-            return Err(MemoryError::corrupt(
-                "traces",
-                format!(
-                    "payload checksum {} does not match header {}",
-                    checksum_hex(fnv1a64(payload)),
-                    checksum_hex(checksum)
-                ),
-            ));
-        }
         let mut at = 0usize;
         while at < payload.len() {
-            if payload.len() - at < 24 {
-                return Err(MemoryError::corrupt("traces", "truncated record header"));
+            let remaining = payload.len() - at;
+            if remaining < 24 {
+                // Incomplete record header at the tail.
+                report.truncated_bytes = remaining as u64;
+                break;
             }
             let len = u32::from_be_bytes([
                 payload[at + 20],
@@ -190,17 +210,85 @@ impl TraceStore {
             ]) as usize;
             let end = at + 24 + len;
             if end > payload.len() {
-                return Err(MemoryError::corrupt("traces", "truncated record payload"));
+                // Incomplete record payload at the tail.
+                report.truncated_bytes = remaining as u64;
+                break;
             }
-            store
-                .records
-                .push_back(TraceRecord::decode(&payload[at..end])?);
-            at = end;
+            match TraceRecord::decode(&payload[at..end]) {
+                Ok(record) => {
+                    self.records.push_back(record);
+                    at = end;
+                }
+                Err(error) => {
+                    if end == payload.len() {
+                        // Garbled final record reaching EOF: treat as a torn tail.
+                        report.truncated_bytes = remaining as u64;
+                        break;
+                    }
+                    return Err(MemoryError::corrupt(
+                        "traces",
+                        format!("record starting at payload offset {at} is invalid: {error}"),
+                    ));
+                }
+            }
         }
-        while store.records.len() > store.capacity {
-            store.records.pop_front();
+
+        if report.truncated_bytes == 0 {
+            let actual_checksum = fnv1a64(&bytes[HEADER_LEN..HEADER_LEN + at]);
+            if bytes.len() != HEADER_LEN + declared_payload_len || declared_payload_len != at {
+                return Err(MemoryError::corrupt(
+                    "traces",
+                    "payload length does not match the header",
+                ));
+            }
+            if actual_checksum != declared_checksum {
+                return Err(MemoryError::corrupt(
+                    "traces",
+                    format!(
+                        "payload checksum {} does not match header {}",
+                        checksum_hex(actual_checksum),
+                        checksum_hex(declared_checksum)
+                    ),
+                ));
+            }
+            if declared_records != self.records.len() {
+                return Err(MemoryError::corrupt(
+                    "traces",
+                    format!(
+                        "header record count {declared_records} does not match parsed {}",
+                        self.records.len()
+                    ),
+                ));
+            }
+        } else {
+            // A truncation was detected. Only a non-complete-length file can be a
+            // torn tail; a complete-length file with any parsing failure is
+            // corruption (the checksum/length check must still fail closed).
+            if bytes.len() == HEADER_LEN + declared_payload_len {
+                let actual_checksum = fnv1a64(&bytes[HEADER_LEN..HEADER_LEN + declared_payload_len]);
+                if actual_checksum != declared_checksum {
+                    return Err(MemoryError::corrupt(
+                        "traces",
+                        format!(
+                            "payload checksum {} does not match header {}",
+                            checksum_hex(actual_checksum),
+                            checksum_hex(declared_checksum)
+                        ),
+                    ));
+                }
+                return Err(MemoryError::corrupt(
+                    "traces",
+                    "record framing is corrupt in a complete-length payload",
+                ));
+            }
+            report.header_rebuilt = true;
         }
-        Ok(store)
+
+        report.records = self.records.len();
+        while self.records.len() > self.capacity {
+            self.records.pop_front();
+        }
+        Ok(report)
     }
 
     /// Whether the store persists to disk.
@@ -336,11 +424,16 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("traces.ltr");
         {
-            let mut store = TraceStore::open(&path, 8).unwrap();
+            let (mut store, report) = TraceStore::open(&path, 8).unwrap();
+            assert_eq!(report.records, 0);
+            assert_eq!(store.recovered_bytes(), 0);
             store.record(trace(7)).unwrap();
             store.commit(0).unwrap();
         }
-        let store = TraceStore::open(&path, 8).unwrap();
+        let (store, report) = TraceStore::open(&path, 8).unwrap();
+        assert_eq!(report.records, 1);
+        assert!(!report.repaired());
+        assert_eq!(store.recovered_bytes(), 0);
         assert_eq!(store.len(), 1);
         assert_eq!(store.get(7).unwrap().payload, b"bad");
         assert_eq!(store.get(7).unwrap().modality, 2);
@@ -375,5 +468,69 @@ mod tests {
             store.record(trace),
             Err(MemoryError::Limit { .. })
         ));
+    }
+
+    #[test]
+    fn torn_tail_is_repaired_and_rewritten() {
+        let dir = std::env::temp_dir().join(format!("soul-traces-torn-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("traces.ltr");
+        {
+            let (mut store, _) = TraceStore::open(&path, 8).unwrap();
+            for id in 1..=3 {
+                store.record(trace(id)).unwrap();
+            }
+            store.commit(0).unwrap();
+        }
+        let mut bytes = fs::read(&path).unwrap();
+        let original_len = bytes.len();
+        // Truncate inside the last record's payload.
+        bytes.truncate(original_len - 2);
+        fs::write(&path, &bytes).unwrap();
+
+        let (recovered, report) = TraceStore::open(&path, 8).unwrap();
+        assert!(report.repaired());
+        assert_eq!(report.records, 2);
+        assert!(recovered.recovered_bytes() > 0);
+        assert_eq!(recovered.len(), 2);
+        assert_eq!(recovered.get(1).unwrap().payload, b"bad");
+        assert_eq!(recovered.get(2).unwrap().payload, b"good");
+        assert!(recovered.get(3).is_none());
+
+        // File was rewritten atomically to the valid prefix: a second open is clean.
+        let (clean, report2) = TraceStore::open(&path, 8).unwrap();
+        assert!(!report2.repaired());
+        assert_eq!(report2.records, 2);
+        assert_eq!(clean.recovered_bytes(), 0);
+        assert_eq!(clean.len(), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mid_record_corruption_fails_closed() {
+        let dir =
+            std::env::temp_dir().join(format!("soul-traces-midcorrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("traces.ltr");
+        {
+            let (mut store, _) = TraceStore::open(&path, 8).unwrap();
+            for id in 1..=3 {
+                store.record(trace(id)).unwrap();
+            }
+            store.commit(0).unwrap();
+        }
+        let mut bytes = fs::read(&path).unwrap();
+        // Flip a byte inside the middle record's payload (not the tail).
+        // Record 1: 24-byte header + 3-byte payload = 27 bytes.
+        // Record 2 starts at HEADER_LEN + 27; its payload starts at +24.
+        let mid_payload = HEADER_LEN + 27 + 24;
+        assert!(mid_payload < bytes.len() - 10);
+        bytes[mid_payload] ^= 0xff;
+        fs::write(&path, &bytes).unwrap();
+        assert!(matches!(
+            TraceStore::open(&path, 8),
+            Err(MemoryError::Corrupt { .. })
+        ));
+        let _ = fs::remove_dir_all(&dir);
     }
 }
