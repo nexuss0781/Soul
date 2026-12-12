@@ -1,218 +1,261 @@
-//! Semantic and procedural lesson memory (P1: M-15, M-16).
+//! Semantic and procedural lesson memory — **derived by folding episodes**
+//! (unified design §3.5, D5: one durable notebook).
 //!
-//! These are **derived** summaries over the episodic log, not a second source
-//! of truth. They live in the shipped long-term engine's semantic and
-//! procedural branches so the four-layer architecture stays the one memory
-//! model (and so the `.ltm` durability path is the store's own, untouched by the
-//! episode contract):
+//! There is no second store. [`LessonSemantics`] is a pure fold over the episode
+//! log: for every `(stage, context, action)` it counts attempts and successes,
+//! and reports `P(success | context, action)`. Procedural strength applies the
+//! shipped power law of practice
+//! ([`procedure_strength`](memory_systems::engines::long_term_memory::procedure_strength))
+//! to the folded practice count.
 //!
-//! * **semantic** — a stable contingency for one context: the running
-//!   proportion of successful steps, `P(success | context)`;
-//! * **procedural** — a repeated successful action sequence observed in one
-//!   context: which action, and how often it worked.
+//! Consequences that matter:
 //!
-//! Neither is required by P0. Both are fed from the episodes the lesson writes,
-//! so disabling them changes speed of access, never the record of what happened.
+//! * **Deterministic.** Same episodes ⇒ same views, always. A restart rebuilds
+//!   exactly what the previous session computed, so nothing has to be persisted
+//!   for the views to be correct.
+//! * **No volatile string container.** The retired `"v1;s;…"` encoding and the
+//!   `long_term_memory::Memory` scratchpad no longer participate in the lesson
+//!   path at all.
+//! * **Tombstones are respected.** [`Self::rebuild`] takes the set of forgotten
+//!   keys from the journal, so a forgotten episode stops influencing the views
+//!   the moment it is forgotten — and stays forgotten across restarts.
 
-use memory_systems::engines::long_term_memory::{Key, Memory, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::episode::{Episode, hex_encode};
-use super::error::{MemoryError, MemoryResult};
+use super::error::MemoryResult;
 
-/// Semantic contingency for one context.
+/// Semantic contingency for one `(stage, context, action)` cell.
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cell {
+    /// Attempts observed with this action in this context.
+    pub attempts: u32,
+    /// Successful attempts.
+    pub successes: u32,
+    /// Learned `P(success | context, action)`, in `[0, 1]`.
+    pub p_success: f64,
+}
+
+/// Semantic contingency for one context, folded across actions.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Contingency {
     /// Successful steps observed in this context.
     pub successes: u32,
     /// Steps observed in this context.
     pub trials: u32,
-    /// Most recent value of `P(success | context)`.
+    /// `P(success | context)`.
     pub p_success: f64,
+    /// Per-action breakdown, ordered by action.
+    pub actions: Vec<(u16, Cell)>,
 }
 
-/// Procedural habit observed in one context.
+impl Contingency {
+    /// The action with the highest success rate, breaking ties toward the
+    /// smallest action index. Ties are decided deterministically so the fold is
+    /// reproducible.
+    pub fn best_action(&self) -> Option<(u16, Cell)> {
+        let mut best: Option<(u16, Cell)> = None;
+        for &(action, cell) in &self.actions {
+            best = Some(match best {
+                None => (action, cell),
+                Some((best_action, best_cell)) => {
+                    if cell.p_success > best_cell.p_success
+                        || (cell.p_success == best_cell.p_success && action < best_action)
+                    {
+                        (action, cell)
+                    } else {
+                        (best_action, best_cell)
+                    }
+                }
+            });
+        }
+        best
+    }
+}
+
+/// Procedural habit observed in one context: the repeated successful action and
+/// the strength the power law of practice assigns to its practice count.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Procedure {
     /// The action that repeatedly worked.
     pub action: u16,
-    /// Times the action was chosen in this context.
+    /// Times the action succeeded in this context (the practice count).
     pub attempts: u32,
     /// Times it succeeded.
     pub successes: u32,
+    /// `procedure_strength(successes)`.
+    pub strength: f64,
 }
 
-/// Semantic and procedural views over lesson episodes.
-#[derive(Debug)]
+/// Deterministic semantic/procedural views over the episode log.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct LessonSemantics {
-    /// The shipped long-term engine (volatile or `.ltm`-backed).
-    memory: Memory,
-    /// Clock used for mutation instants; never ahead of the lesson clock.
+    /// `(stage, context, action) → (attempts, successes)`.
+    cells: BTreeMap<(u8, Vec<u8>, u16), (u32, u32)>,
+    /// Clock of the newest folded episode; kept for reporting only.
     now_ns: u64,
-    /// `(stage, context, action)` triples with a practice record. Derived and
-    /// volatile by design: it only bounds the procedural lookup, so it can be
-    /// rebuilt by folding episodes again.
-    practiced: BTreeSet<(u8, Vec<u8>, u16)>,
-}
-
-impl Default for LessonSemantics {
-    fn default() -> Self {
-        Self::new()
-    }
 }
 
 impl LessonSemantics {
-    /// A volatile semantic/procedural store.
+    /// An empty fold.
     pub fn new() -> Self {
-        Self {
-            memory: Memory::new(),
-            now_ns: 0,
-            practiced: BTreeSet::new(),
-        }
+        Self::default()
     }
 
-    /// The number of semantic records.
-    pub fn semantic_len(&self) -> usize {
-        self.memory.semantic_len()
-    }
-
-    /// The number of procedural records.
-    pub fn procedural_len(&self) -> usize {
-        self.memory.procedural_len()
-    }
-
-    /// Folds one episode into the semantic contingency and the procedural habit.
+    /// Folds a whole episode log, skipping forgotten keys.
     ///
-    /// Called after the episode itself is recorded; failing to fold it is a
-    /// derived-view loss, never an episodic loss.
-    pub fn observe(&mut self, episode: &Episode) -> MemoryResult<()> {
-        self.now_ns = self.now_ns.max(episode.at_ns);
-        let key = semantic_key(episode.stage, &episode.context);
-        let mut contingency = self
-            .recall_semantic(episode.stage, &episode.context)?
-            .unwrap_or(Contingency {
-                successes: 0,
-                trials: 0,
-                p_success: 0.0,
-            });
-        contingency.trials = contingency.trials.saturating_add(1);
-        contingency.successes = contingency
-            .successes
-            .saturating_add(u32::from(episode.success));
-        contingency.p_success =
-            f64::from(contingency.successes) / f64::from(contingency.trials.max(1));
-        let semantic_value = format!(
-            "v1;s;{};{};{:.17}",
-            contingency.successes, contingency.trials, contingency.p_success
-        );
-        self.write_semantic(&key, semantic_value.as_bytes())?;
-
-        // Procedural memory: the repeated *successful* action for this context.
-        // The shipped engine owns the counts (`practice`) and the skill curve
-        // (`strength = 1 - (1+n)^-0.4`), so this only decides *what* repeats.
-        if episode.success {
-            let mut procedure = self
-                .recall_procedure(episode.stage, &episode.context)?
-                .unwrap_or(Procedure {
-                    action: episode.action,
-                    attempts: 0,
-                    successes: 0,
-                });
-            procedure.action = episode.action;
-            procedure.successes = procedure.successes.saturating_add(1);
-            let practice_key = repeated_action_key(episode.stage, &episode.context, episode.action);
-            self.write_procedural(&practice_key, procedure.successes)?;
-            self.practiced
-                .insert((episode.stage, episode.context.clone(), episode.action));
+    /// This is the one entry point used on open and after replay: `rebuild` is
+    /// idempotent and order-independent (counts commute), so a restart produces
+    /// bit-identical views to the session that recorded the episodes.
+    pub fn rebuild<'a, I>(episodes: I, tombstoned: &BTreeSet<Vec<u8>>) -> MemoryResult<Self>
+    where
+        I: IntoIterator<Item = &'a Episode>,
+    {
+        let mut semantics = Self::new();
+        for episode in episodes {
+            if tombstoned.contains(&episode.key()) {
+                continue;
+            }
+            semantics.fold(episode);
         }
+        Ok(semantics)
+    }
+
+    /// Folds one episode into the counters.
+    pub fn observe(&mut self, episode: &Episode) -> MemoryResult<()> {
+        self.fold(episode);
         Ok(())
     }
 
-    /// Reads the semantic contingency for one context.
-    pub fn recall_semantic(
-        &mut self,
-        stage: u8,
-        context: &[u8],
-    ) -> MemoryResult<Option<Contingency>> {
-        let key = semantic_key(stage, context);
-        let Ok(key) = Key::new(&key) else {
-            return Ok(None);
-        };
-        let record = self
-            .memory
-            .retrieve_semantic(&key, self.now_ns)
-            .map_err(|error| MemoryError::Sensory(error.to_string()))?;
-        Ok(record.and_then(|record| parse_contingency(record.value().bytes())))
-    }
-
-    /// Reads the strongest repeated successful action for one context.
-    ///
-    /// The engine stores one record per `(context, action)`; this reports the
-    /// action with the most successful repetitions, plus the engine's own
-    /// practice count so callers can read its skill curve.
-    pub fn recall_procedure(
-        &mut self,
-        stage: u8,
-        context: &[u8],
-    ) -> MemoryResult<Option<Procedure>> {
-        let mut best: Option<Procedure> = None;
-        let actions: Vec<u16> = self
-            .practiced
-            .range((stage, context.to_vec(), 0)..=(stage, context.to_vec(), u16::MAX))
-            .map(|(_, _, action)| *action)
-            .collect();
-        for action in actions {
-            let key = repeated_action_key(stage, context, action);
-            let Ok(key) = Key::new(&key) else {
-                continue;
-            };
-            let record = self
-                .memory
-                .procedural(&key, self.now_ns)
-                .map_err(|error| MemoryError::Sensory(error.to_string()))?;
-            if let Some(record) = record {
-                let practices = record.practices();
-                let candidate = Procedure {
-                    action,
-                    attempts: u32::try_from(practices).unwrap_or(u32::MAX),
-                    successes: u32::try_from(practices).unwrap_or(u32::MAX),
-                };
-                if best
-                    .as_ref()
-                    .is_none_or(|current| candidate.attempts > current.attempts)
-                {
-                    best = Some(candidate);
-                }
-            }
+    fn fold(&mut self, episode: &Episode) {
+        self.now_ns = self.now_ns.max(episode.at_ns);
+        let entry = self
+            .cells
+            .entry((episode.stage, episode.context.clone(), episode.action))
+            .or_insert((0, 0));
+        entry.0 = entry.0.saturating_add(1);
+        if episode.success {
+            entry.1 = entry.1.saturating_add(1);
         }
-        Ok(best)
     }
 
-    fn write_semantic(&mut self, key: &[u8], value: &[u8]) -> MemoryResult<()> {
-        let key =
-            Key::new(key).map_err(|_| MemoryError::Key("semantic key too long".to_owned()))?;
-        let value =
-            Value::new(value).map_err(|_| MemoryError::Invalid("semantic value too long"))?;
-        self.memory
-            .store_semantic(key, value, self.now_ns)
-            .map_err(|error| MemoryError::Sensory(error.to_string()))
+    /// The folded contingency for one context.
+    pub fn contingency(&self, stage: u8, context: &[u8]) -> Option<Contingency> {
+        let mut actions: Vec<(u16, Cell)> = Vec::new();
+        let mut attempts = 0u32;
+        let mut successes = 0u32;
+        for ((folded_stage, folded_context, action), (trials, wins)) in &self.cells {
+            if *folded_stage != stage || folded_context.as_slice() != context {
+                continue;
+            }
+            actions.push((
+                *action,
+                Cell {
+                    attempts: *trials,
+                    successes: *wins,
+                    p_success: ratio(*wins, *trials),
+                },
+            ));
+            attempts = attempts.saturating_add(*trials);
+            successes = successes.saturating_add(*wins);
+        }
+        if actions.is_empty() {
+            return None;
+        }
+        actions.sort_by_key(|(action, _)| *action);
+        Some(Contingency {
+            successes,
+            trials: attempts,
+            p_success: ratio(successes, attempts),
+            actions,
+        })
     }
 
-    fn write_procedural(&mut self, key: &[u8], _successes: u32) -> MemoryResult<()> {
-        let key =
-            Key::new(key).map_err(|_| MemoryError::Key("procedural key too long".to_owned()))?;
-        self.memory
-            .practice(key, self.now_ns)
-            .map_err(|error| MemoryError::Sensory(error.to_string()))
+    /// The folded contingency for one `(stage, context, action)` cell.
+    pub fn cell(&self, stage: u8, context: &[u8], action: u16) -> Option<Cell> {
+        self.cells
+            .get(&(stage, context.to_vec(), action))
+            .map(|(trials, wins)| Cell {
+                attempts: *trials,
+                successes: *wins,
+                p_success: ratio(*wins, *trials),
+            })
     }
 
-    /// Borrow the underlying long-term engine (read-only).
-    pub const fn engine(&self) -> &Memory {
-        &self.memory
+    /// The strongest repeated successful action in one context, with the shipped
+    /// power law of practice applied to the folded count.
+    pub fn procedure(&self, stage: u8, context: &[u8]) -> Option<Procedure> {
+        let contingency = self.contingency(stage, context)?;
+        let mut best: Option<(u16, Cell)> = None;
+        for &(action, cell) in &contingency.actions {
+            if cell.successes == 0 {
+                continue;
+            }
+            best = Some(match best {
+                None => (action, cell),
+                Some((best_action, best_cell)) => {
+                    if cell.successes > best_cell.successes
+                        || (cell.successes == best_cell.successes && action < best_action)
+                    {
+                        (action, cell)
+                    } else {
+                        (best_action, best_cell)
+                    }
+                }
+            });
+        }
+        best.map(|(action, cell)| Procedure {
+            action,
+            attempts: cell.attempts,
+            successes: cell.successes,
+            strength: procedure_strength(u64::from(cell.successes)),
+        })
+    }
+
+    /// Number of distinct `(stage, context, action)` cells with practice.
+    pub fn cell_len(&self) -> usize {
+        self.cells.len()
+    }
+
+    /// Number of distinct contexts with practice.
+    pub fn semantic_len(&self) -> usize {
+        self.cells
+            .keys()
+            .map(|(stage, context, _)| (*stage, context.clone()))
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
+    /// Number of distinct contexts holding a successful action.
+    pub fn procedural_len(&self) -> usize {
+        self.cells
+            .iter()
+            .filter(|(_, (_, wins))| *wins > 0)
+            .map(|((stage, context, _), _)| (*stage, context.clone()))
+            .collect::<BTreeSet<_>>()
+            .len()
+    }
+
+    /// The newest folded instant, nanoseconds.
+    pub fn now_ns(&self) -> u64 {
+        self.now_ns
     }
 }
 
-/// Semantic key: `stage/{stage:02}/sem/{context_hex}` (or `-` for empty).
+/// The shipped power law of practice, re-exported so the fold cannot drift from
+/// the long-term engine's own curve.
+pub use memory_systems::engines::long_term_memory::procedure_strength;
+
+fn ratio(successes: u32, attempts: u32) -> f64 {
+    if attempts == 0 {
+        0.0
+    } else {
+        f64::from(successes) / f64::from(attempts)
+    }
+}
+
+/// Semantic cell key: `stage/{stage:02}/act/{action:04}/ctx/{context_hex}`
+/// (a readable identifier for reports; the fold itself is the source of truth).
 pub fn semantic_key(stage: u8, context: &[u8]) -> Vec<u8> {
     let context = if context.is_empty() {
         "-".to_owned()
@@ -222,7 +265,7 @@ pub fn semantic_key(stage: u8, context: &[u8]) -> Vec<u8> {
     format!("stage/{stage:02}/sem/{context}").into_bytes()
 }
 
-/// Procedural key: `stage/{stage:02}/proc/{context_hex}` (or `-` for empty).
+/// Procedural cell key: `stage/{stage:02}/proc/{context_hex}`.
 pub fn procedural_key(stage: u8, context: &[u8]) -> Vec<u8> {
     let context = if context.is_empty() {
         "-".to_owned()
@@ -237,19 +280,6 @@ pub fn repeated_action_key(stage: u8, context: &[u8], action: u16) -> Vec<u8> {
     let mut key = procedural_key(stage, context);
     key.extend_from_slice(format!("/act/{action:04}").as_bytes());
     key
-}
-
-fn parse_contingency(bytes: &[u8]) -> Option<Contingency> {
-    let text = std::str::from_utf8(bytes).ok()?;
-    let mut parts = text.split(';');
-    if parts.next()? != "v1" || parts.next()? != "s" {
-        return None;
-    }
-    Some(Contingency {
-        successes: parts.next()?.parse().ok()?,
-        trials: parts.next()?.parse().ok()?,
-        p_success: parts.next()?.parse().ok()?,
-    })
 }
 
 #[cfg(test)]
@@ -271,11 +301,12 @@ mod tests {
                 .observe(&episode(b"cue", 1, success, index as u64 + 1))
                 .unwrap();
         }
-        let contingency = semantics.recall_semantic(0, b"cue").unwrap().unwrap();
+        let contingency = semantics.contingency(0, b"cue").unwrap();
         assert_eq!(contingency.trials, 4);
         assert_eq!(contingency.successes, 3);
         assert!((contingency.p_success - 0.75).abs() < 1e-12);
         assert_eq!(semantics.semantic_len(), 1);
+        assert_eq!(contingency.actions.len(), 1);
     }
 
     #[test]
@@ -286,20 +317,69 @@ mod tests {
         }
         // A failure repeats nothing: only successes strengthen a habit.
         semantics.observe(&episode(b"cue", 0, false, 4)).unwrap();
-        let procedure = semantics.recall_procedure(0, b"cue").unwrap().unwrap();
+        let procedure = semantics.procedure(0, b"cue").unwrap();
         assert_eq!(procedure.action, 1);
         assert_eq!(procedure.attempts, 3);
+        assert_eq!(procedure.successes, 3);
+        assert!((procedure.strength - procedure_strength(3)).abs() < 1e-12);
         // A second action that succeeded once is weaker than the repeated one.
         semantics.observe(&episode(b"cue", 2, true, 5)).unwrap();
-        let strongest = semantics.recall_procedure(0, b"cue").unwrap().unwrap();
+        let strongest = semantics.procedure(0, b"cue").unwrap();
         assert_eq!(strongest.action, 1, "the most repeated action wins");
-        assert_eq!(semantics.procedural_len(), 2);
-        assert!(semantics.recall_procedure(1, b"cue").unwrap().is_none());
+        assert_eq!(semantics.procedural_len(), 1);
+        assert!(semantics.procedure(1, b"cue").is_none());
     }
 
     #[test]
-    fn keys_are_hex_encoded_and_short() {
+    fn the_fold_is_deterministic_and_order_independent() {
+        let episodes: Vec<Episode> = (0..12)
+            .map(|step| episode(b"cue", (step % 3) as u16, step % 2 == 0, step as u64 + 1))
+            .collect();
+        let mut forward = LessonSemantics::new();
+        for record in &episodes {
+            forward.observe(record).unwrap();
+        }
+        let mut backward = LessonSemantics::new();
+        for record in episodes.iter().rev() {
+            backward.observe(record).unwrap();
+        }
+        assert_eq!(forward, backward);
+        let empty = BTreeSet::new();
+        let rebuilt = LessonSemantics::rebuild(&episodes, &empty).unwrap();
+        assert_eq!(rebuilt, forward);
+    }
+
+    #[test]
+    fn rebuild_skips_tombstoned_episodes() {
+        let episodes: Vec<Episode> = (0..4)
+            .map(|step| episode(b"cue", 1, true, step as u64 + 1))
+            .collect();
+        let empty = BTreeSet::new();
+        let full = LessonSemantics::rebuild(&episodes, &empty).unwrap();
+        assert_eq!(full.cell(0, b"cue", 1).unwrap().attempts, 4);
+
+        let mut tombstoned = BTreeSet::new();
+        tombstoned.insert(episodes[0].key());
+        let reduced = LessonSemantics::rebuild(&episodes, &tombstoned).unwrap();
+        assert_eq!(reduced.cell(0, b"cue", 1).unwrap().attempts, 3);
+    }
+
+    #[test]
+    fn best_action_breaks_ties_deterministically() {
+        let mut semantics = LessonSemantics::new();
+        semantics.observe(&episode(b"cue", 3, true, 1)).unwrap();
+        semantics.observe(&episode(b"cue", 1, true, 2)).unwrap();
+        let contingency = semantics.contingency(0, b"cue").unwrap();
+        assert_eq!(contingency.best_action().unwrap().0, 1);
+    }
+
+    #[test]
+    fn keys_are_hex_encoded_and_stable() {
         assert_eq!(semantic_key(1, b"ab"), b"stage/01/sem/6162");
         assert_eq!(procedural_key(0, b""), b"stage/00/proc/-");
+        assert_eq!(
+            repeated_action_key(0, b"ab", 7),
+            b"stage/00/proc/6162/act/0007"
+        );
     }
 }
