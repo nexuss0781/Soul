@@ -9,6 +9,7 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 active-inference = { path = "active_inference" }
 memory-systems = { path = "memory/facade" }
+text-perception = { path = "Perception/Text" }
 
 [workspace]
 members = ["Perception/Text"]

@@ -46,7 +46,9 @@ pub use math::{
     logsumexp, normalize_weights_in_place, shannon_entropy_masses, softmax,
     validate_and_normalize_simplex, validate_finite_slice,
 };
-pub use presets::{epistemic_foraging_world, ergodic_chain_world, grid_2d_world, line_world};
+pub use presets::{
+    epistemic_foraging_world, ergodic_chain_world, grid_2d_world, line_world, passive_text_model,
+};
 pub use sparse_mat::SparseMat;
 pub use sparse_vec::SparseVec;
 pub use types::{Action, Observation, Policy, Prob, State};

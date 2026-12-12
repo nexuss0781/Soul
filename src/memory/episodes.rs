@@ -125,9 +125,14 @@ impl EpisodeStore {
             .map_err(|source| MemoryError::io("probing episode store", source))?;
         if !exists {
             // Create through the atomic writer so a crash leaves either nothing
-            // or a valid empty store, never a torn header.
-            let empty = Header::default().encode();
-            write_atomic(path, &empty)?;
+            // or a valid empty store, never a torn header. The checksum is the
+            // real checksum of the (empty) payload: the volatile default is not,
+            // and recovery compares it against what the file declares.
+            let empty = Header::default();
+            let mut encoded = empty.encode();
+            let checksum = fnv1a64(&[]).to_be_bytes();
+            encoded[HEADER_LEN - 8..].copy_from_slice(&checksum);
+            write_atomic(path, &encoded)?;
         }
         let mut file = OpenOptions::new()
             .read(true)
@@ -288,7 +293,7 @@ impl EpisodeStore {
     /// The `limit` newest episodes of `stage` in `context`, newest first.
     pub fn recall_recent_context(&self, stage: u8, context: &[u8], limit: usize) -> Vec<&Episode> {
         let mut out = self.recall_context(stage, context, usize::MAX);
-        out.sort_by(|a, b| b.at_ns.cmp(&a.at_ns));
+        out.sort_by_key(|episode| std::cmp::Reverse(episode.at_ns));
         out.truncate(limit);
         out
     }
@@ -334,6 +339,52 @@ impl EpisodeStore {
     /// The last review instant of one episode.
     pub fn last_review_ns(&self, key: &[u8]) -> Option<u64> {
         self.index.get(key).map(|entry| entry.last_review_ns)
+    }
+
+    /// Installs review bookkeeping read back from the journal (`JRN1`), so
+    /// retention survives a restart (unified design §3.3).
+    ///
+    /// Only the counters move; the record payload is untouched, which is why a
+    /// reopened store keeps its checksum while reporting the same retention it
+    /// reported before the restart.
+    pub fn restore_review(&mut self, key: &[u8], reviews: u64, last_review_ns: u64) -> bool {
+        let Some(entry) = self.index.get_mut(key) else {
+            return false;
+        };
+        entry.reviews = reviews;
+        entry.last_review_ns = last_review_ns;
+        self.dirty = true;
+        true
+    }
+
+    /// The newest trial number recorded for `stage`, when any episode exists.
+    pub fn max_trial(&self) -> Option<u32> {
+        self.records.values().map(|episode| episode.trial).max()
+    }
+
+    /// Drops every record whose key is in `tombstoned`, returning how many were
+    /// removed. Used on open so a crash between the journal append and the store
+    /// commit still yields "reads miss it".
+    pub fn apply_tombstones(&mut self, tombstoned: &std::collections::BTreeSet<Vec<u8>>) -> usize {
+        if tombstoned.is_empty() {
+            return 0;
+        }
+        let doomed: Vec<Vec<u8>> = self
+            .records
+            .keys()
+            .filter(|key| tombstoned.contains(*key))
+            .cloned()
+            .collect();
+        for key in &doomed {
+            self.records.remove(key);
+            self.index.remove(key);
+        }
+        if !doomed.is_empty() {
+            self.rebuild_payload();
+            self.rewrite_needed = true;
+            self.dirty = true;
+        }
+        doomed.len()
     }
 
     /// Removes one episode. Returns whether it existed.
@@ -396,17 +447,37 @@ impl EpisodeStore {
         Ok(self.generation)
     }
 
+    /// Writes a full image of the live records to `path`, whatever the store's
+    /// own persistence is.
+    ///
+    /// This is the **writer behind `compact_to`** without the
+    /// different-file check, so a checkpoint can snapshot a notebook that only
+    /// ever lived in memory: the export is the same bytes the store would have
+    /// written, header included.
+    pub fn write_image(&self, path: &Path) -> MemoryResult<()> {
+        let header = Header {
+            flags: FLAG_COMPACTED,
+            created_ns: self.created_ns,
+            updated_ns: self.updated_ns,
+            records: self.records.len() as u64,
+            payload_len: self.payload.len() as u64,
+            generation: self.generation.saturating_add(1),
+            checksum: fnv1a64(&self.payload),
+        };
+        let mut bytes = header.encode();
+        bytes.extend_from_slice(&self.payload);
+        write_atomic(path, &bytes)
+    }
+
     /// Writes a compacted copy of the live records to `path` (a `LEP1` file).
     ///
     /// The destination must differ from the live log: a store never overwrites
     /// its own file from a checkpoint. Returns the number of records copied.
     pub fn compact_to(&self, path: &Path, now_ns: u64) -> MemoryResult<usize> {
-        if let Some(own) = self.path() {
-            if own == path {
-                return Err(MemoryError::Invalid(
-                    "checkpoint target must differ from the live log",
-                ));
-            }
+        if self.path() == Some(path) {
+            return Err(MemoryError::Invalid(
+                "checkpoint target must differ from the live log",
+            ));
         }
         let header = Header {
             flags: FLAG_COMPACTED,
@@ -478,11 +549,11 @@ impl EpisodeStore {
                     at = record_end;
                 }
                 Err(error) => {
-                    if record_end == bytes.len() {
-                        valid_end = at;
-                        report.truncated_bytes = remaining as u64;
-                        break;
-                    }
+                    // A *torn tail* is an incomplete frame: the length prefix
+                    // promised bytes the file does not have. A frame that is
+                    // fully present but does not parse is **corruption**, even
+                    // when it happens to be the last one — repairing that would
+                    // silently drop a written episode (§13.12).
                     return Err(MemoryError::corrupt(
                         "episodes",
                         format!("record starting at byte {at} is invalid: {error}"),
@@ -622,12 +693,12 @@ mod tests {
 
     fn episode(stage: u8, trial: u32, step: u32, at_ns: u64, context: &[u8]) -> Episode {
         let mut episode = Episode::new(stage, trial, step, at_ns, context.to_vec());
-        episode.world_outcome = if step % 2 == 0 {
+        episode.world_outcome = if step.is_multiple_of(2) {
             b"good".to_vec()
         } else {
             b"bad".to_vec()
         };
-        episode.success = step % 2 == 0;
+        episode.success = step.is_multiple_of(2);
         episode
     }
 
