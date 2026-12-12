@@ -293,7 +293,7 @@ impl EpisodeStore {
     /// The `limit` newest episodes of `stage` in `context`, newest first.
     pub fn recall_recent_context(&self, stage: u8, context: &[u8], limit: usize) -> Vec<&Episode> {
         let mut out = self.recall_context(stage, context, usize::MAX);
-        out.sort_by(|a, b| b.at_ns.cmp(&a.at_ns));
+        out.sort_by_key(|episode| std::cmp::Reverse(episode.at_ns));
         out.truncate(limit);
         out
     }

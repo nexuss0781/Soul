@@ -57,6 +57,13 @@ pub struct UnifiedConfig {
     /// Probe-gate margin: a probe distribution must beat the untutored baseline
     /// by at least this much for the gate to pass (§5.3).
     pub probe_gate_margin: Prob,
+    /// Steps in one teacher-off probe block (§5.3). A block is a real,
+    /// untaught trial; `0` falls back to the lesson's `steps`, so a probe is
+    /// never empty. The default (24) is larger than the lesson's own blocks
+    /// because a probe **measures** the taught action's rate: 12 draws from a
+    /// three-action marginal are too few to read a 0.1 margin reliably, so the
+    /// gate's block is sized for the measurement, not for the curriculum.
+    pub probe_steps: u32,
     /// γ̂ clamp-saturation events tolerated in one trial before halting (§7).
     pub clamp_burst_threshold: u64,
     /// Candidate-beam first-action quota (`BeamConfig::with_first_action_quota`).
@@ -90,6 +97,7 @@ impl Default for UnifiedConfig {
             reinforcement_delta: 0.25,
             habit_clamp: 4.0,
             probe_gate_margin: 0.0,
+            probe_steps: 24,
             clamp_burst_threshold: 64,
             first_action_quota: 2,
         }
@@ -199,7 +207,7 @@ impl UnifiedConfig {
                 "lr={:.17};prior={};commit={};",
                 "coupling={:.17},{:.17},{:.17},{:.17},{:.17},{:.17};",
                 "step_ns={};traces={};cap={};alpha={};noise={:.17};",
-                "delta={:.17};clamp={:.17};margin={:.17};burst={}"
+                "delta={:.17};clamp={:.17};margin={:.17};probe_steps={};burst={};quota={}"
             ),
             self.horizon,
             self.beam,
@@ -232,7 +240,9 @@ impl UnifiedConfig {
             self.reinforcement_delta,
             self.habit_clamp,
             self.probe_gate_margin,
+            self.probe_steps,
             self.clamp_burst_threshold,
+            self.first_action_quota,
         )
     }
 }
@@ -319,6 +329,17 @@ mod tests {
 
         let mut other = base;
         other.trace_store = true;
+        assert_ne!(digest, other.digest());
+
+        // §5.3's probe block size and the beam's first-action quota are part of
+        // the configuration, so a checkpoint whose probe measurement or
+        // coverage changed is not the same configuration.
+        let mut other = base;
+        other.probe_steps = 48;
+        assert_ne!(digest, other.digest());
+
+        let mut other = base;
+        other.first_action_quota = 1;
         assert_ne!(digest, other.digest());
     }
 

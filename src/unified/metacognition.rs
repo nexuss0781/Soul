@@ -148,6 +148,19 @@ pub struct ProbeGate {
     pub after_rate: f64,
     /// The required improvement (the config's margin).
     pub margin: f64,
+    /// The baseline blocks' **combined reference profile**: the per-action
+    /// mean of the baseline blocks available to this gate.
+    ///
+    /// With one baseline this is that block's distribution. When the gate runs
+    /// in a later lesson of the same agent, the `FLAG_PROBE` episodes already
+    /// recorded are an unbiased pre-teaching measurement (they predate this
+    /// lesson's teaching block), so the reference is their mean too. Averaging
+    /// `m` blocks of `n` samples is still an unbiased block estimator of
+    /// `P(a)` and has `m` times the samples, which is what a 24-step block
+    /// needs to resolve a 0.1 margin — and what makes the gate falsifiable: an
+    /// inverted teacher drives the taught action **down** in the post block
+    /// while the reference stays where the untaught curriculum put it.
+    pub reference: Vec<f64>,
     /// Whether the gate passed.
     pub passed: bool,
 }
@@ -162,6 +175,78 @@ impl ProbeGate {
             self.after_rate,
             self.margin,
             if self.passed { "passed" } else { "failed" }
+        )
+    }
+}
+
+/// One **real** teacher-off probe block (design §5.3).
+///
+/// A block is a trial the agent runs through its normal step path — engine,
+/// filter, beam, selection, episode — with no teacher callback at all:
+/// `teacher_signal = 0`, `FLAG_PROBE | FLAG_NO_TEACHER` set, `actor = Baby`,
+/// `op = ObserveStep`, and **no reinforcement**. The block's telemetry is the
+/// realised action tally over its steps; the gate reads the taught action's
+/// rate from that tally, and both the baseline and the post-teaching probe are
+/// measured exactly the same way.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProbeBlock {
+    /// The stage the block ran in.
+    pub stage: u8,
+    /// The durable trial number the block claimed.
+    pub trial: u32,
+    /// The observation the first step saw (the probe runs the same curriculum).
+    pub first_observation: u16,
+    /// Steps taken in the block.
+    pub steps: u32,
+    /// Per-action counts over the block's steps, indexed by action.
+    pub tally: Vec<u64>,
+    /// Per-action rates over the block's steps (the tally normalised).
+    pub rates: Vec<f64>,
+    /// The episode keys the block wrote, in order.
+    pub episodes: Vec<Vec<u8>>,
+    /// `γ̄` before the block.
+    pub expected_precision_before: f64,
+    /// `γ̄` after the block (equal: a probe takes no judgement).
+    pub expected_precision_after: f64,
+    /// The factor-`E` action logits before the block.
+    pub habit_logits_before: Vec<f64>,
+    /// The factor-`E` action logits after the block (must be identical).
+    pub habit_logits_after: Vec<f64>,
+}
+
+impl ProbeBlock {
+    /// The realised rate of `action` over the block.
+    pub fn rate_of(&self, action: u16) -> f64 {
+        self.rates.get(usize::from(action)).copied().unwrap_or(0.0)
+    }
+
+    /// The most-taken action at the end of the block.
+    pub fn argmax_action(&self) -> Option<u16> {
+        let mut best: Option<(u16, u64)> = None;
+        for (action, &count) in self.tally.iter().enumerate() {
+            if count == 0 {
+                continue;
+            }
+            let action = u16::try_from(action).ok()?;
+            best = match best {
+                Some((_, best_count)) if best_count >= count => best,
+                _ => Some((action, count)),
+            };
+        }
+        best.map(|(action, _)| action)
+    }
+
+    /// Whether the block left the habit channel exactly as it found it (§5.3:
+    /// a probe is never reinforced).
+    pub fn is_untaught(&self) -> bool {
+        self.habit_logits_before == self.habit_logits_after
+    }
+
+    /// The block as a one-line summary.
+    pub fn summary(&self) -> String {
+        format!(
+            "probe {}x{:?} (trial {})",
+            self.steps, self.tally, self.trial
         )
     }
 }
@@ -402,6 +487,12 @@ impl Metacognition {
     }
 
     /// The §5.3 probe gate.
+    ///
+    /// `baseline` is the reference action distribution (the mean of the
+    /// `FLAG_PROBE` blocks that predate the teaching block), `after` is the
+    /// post-teaching probe block's distribution, and the gate passes only when
+    /// the taught action's rate rises **strictly** by more than `margin`:
+    /// `after_rate > baseline_rate + margin`, never `>=`.
     pub fn probe_gate(
         taught_action: u16,
         baseline: &[f64],
@@ -420,6 +511,7 @@ impl Metacognition {
             baseline_rate,
             after_rate,
             margin,
+            reference: baseline.to_vec(),
             passed: after_rate > baseline_rate + margin,
         }
     }

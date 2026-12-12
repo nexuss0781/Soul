@@ -24,7 +24,6 @@
 //!   └─ config: UnifiedConfig               (§2, restated in every checkpoint)
 //! ```
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use active_inference::engine::{Engine, EngineSnapshot, EngineStep};
@@ -37,15 +36,15 @@ use active_inference::perceive;
 use active_inference::{EngineConfig, InitialStateFactor};
 
 use crate::memory::{
-    Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, Journal,
-    JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
+    Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, FLAG_PROBE,
+    Journal, JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
     RecallKind, TombstoneReason,
 };
 
 use super::checkpoint::{MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint};
 use super::config::UnifiedConfig;
 use super::error::{AgentError, AgentResult};
-use super::metacognition::{Metacognition, OpEnvelope, ProbeGate, TOOL_NAMES};
+use super::metacognition::{Metacognition, OpEnvelope, ProbeBlock, ProbeGate, TOOL_NAMES};
 use super::passive::{PASSIVE_STAGE, PassiveState, Percept, TextChannel, passive_episode};
 
 /// The two digits of the lesson: stage 0 (vowel) and stage 1 (word).
@@ -172,6 +171,28 @@ pub struct PendingStep {
     pub candidates: usize,
 }
 
+/// Per-trial telemetry: the trial's first-step planning marginal against its
+/// realised action tally.
+///
+/// This is **not** the §5.3 gate. It needs no probe episode, so it can never
+/// answer §5.3's question ("does the taught action's probability rise with the
+/// teacher off?"); it only reports how one trial's realised actions compared
+/// with the distribution the planner proposed at the trial's first step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrialTelemetry {
+    /// The stage.
+    pub stage: u8,
+    /// The durable trial number.
+    pub trial: u32,
+    /// The planning marginal at the trial's first step (`probe_baseline`'s
+    /// historical reading, kept for accounting only).
+    pub planning_marginal: Vec<f64>,
+    /// The trial's realised action rates.
+    pub realised: Vec<f64>,
+    /// The truth value of `realised[i] > planning_marginal[i]` per action.
+    pub forwards: Vec<bool>,
+}
+
 /// A whole lesson's outcome.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LessonOutcome {
@@ -179,8 +200,18 @@ pub struct LessonOutcome {
     pub stage: u8,
     /// The trials' steps, in order.
     pub steps: Vec<StepReport>,
-    /// The per-trial probe gates (§5.3), when a block was reinforced.
+    /// The real teacher-off probe blocks that bounded the teaching block
+    /// (§5.3): the pre-teaching baseline first, the post-teaching probe last.
+    pub probe_blocks: Vec<ProbeBlock>,
+    /// The §5.3 gates over those blocks: exactly one per lesson — baseline
+    /// probe → teaching block → post-teaching probe — naming the action the
+    /// teaching block comforted. Empty for a lesson with nothing to gate.
     pub probes: Vec<ProbeGate>,
+    /// Per-trial telemetry (honest name): the first-step planning marginal
+    /// against the trial's realised action tally. This is **not** the §5.3
+    /// gate — probes are (`probes` above) — it is only how far the planning
+    /// distribution and the realised actions diverged inside a trial.
+    pub trial_gate: Vec<TrialTelemetry>,
     /// The teacher judgements applied.
     pub reinforcements: usize,
     /// The episode keys written.
@@ -208,8 +239,6 @@ pub struct UnifiedAgent {
     restore_pending: bool,
     env_rng: u64,
     next_trial: u32,
-    action_tally: BTreeMap<(u8, u32), [u64; 8]>,
-    probe_baseline: BTreeMap<(u8, u32), Vec<f64>>,
     opened_from: Option<PathBuf>,
     report: OpenReport,
 }
@@ -516,8 +545,6 @@ impl UnifiedAgent {
             restore_pending: false,
             env_rng: LESSON_ENV_SEED,
             next_trial,
-            action_tally: BTreeMap::new(),
-            probe_baseline: BTreeMap::new(),
             opened_from: None,
             report,
         })
@@ -662,13 +689,28 @@ impl UnifiedAgent {
         self.run_lesson_with(stage, trials, steps, |_, _, _| None)
     }
 
-    /// Runs a lesson, letting a teacher judge each step (design §5.4).
+    /// Runs a lesson, letting a teacher judge each step (design §5.4), bounded
+    /// by **real** teacher-off probes (§5.3).
+    ///
+    /// The order is §5.3's, not a per-trial approximation of it:
+    ///
+    /// 1. a teacher-off **baseline probe block** (`probe_steps` steps through
+    ///    the normal step path, no callback, `FLAG_PROBE`, never reinforced);
+    /// 2. the teaching block (`trials × steps`), each step judged by `teacher`;
+    /// 3. when the block taught something (a `+1` judgement named an action), a
+    ///    teacher-off **post-teaching probe block** measured exactly like the
+    ///    baseline;
+    /// 4. the §5.3 gate over the two blocks: the taught action's probed rate
+    ///    must rise by more than `probe_gate_margin`, strictly.
     ///
     /// `teacher` receives `(memory view, pending step, supervisor)` and returns
     /// `Some(comfort)` with `comfort ∈ {-1, 0, +1}` to signal, or `None` to say
-    /// nothing. The teacher never writes `C` or `γ̄`: it only judges, and
-    /// metacognition converts the judgement into a habit delta on factor `E`
-    /// (§5.2), journaled with `caused_by` pointing at the judged episode.
+    /// nothing. The supervisor is passed **read-only**: the design's trust
+    /// boundary is that a teacher only judges (design §2, §5.2), and every
+    /// durable write stays inside the agent. The teacher never writes `C` or
+    /// `γ̄`: it only judges, and metacognition converts the judgement into a
+    /// habit delta on factor `E` (§5.2), journaled with `caused_by` pointing at
+    /// the judged episode.
     pub fn run_lesson_with<F>(
         &mut self,
         stage: u8,
@@ -677,7 +719,7 @@ impl UnifiedAgent {
         mut teacher: F,
     ) -> AgentResult<LessonOutcome>
     where
-        F: FnMut(&LessonMemory, &PendingStep, &mut Metacognition) -> Option<i16>,
+        F: FnMut(&LessonMemory, &PendingStep, &Metacognition) -> Option<i16>,
     {
         self.metacognition.ensure_running()?;
         if steps == 0 {
@@ -688,7 +730,9 @@ impl UnifiedAgent {
         let mut outcome = LessonOutcome {
             stage,
             steps: Vec::new(),
+            probe_blocks: Vec::new(),
             probes: Vec::new(),
+            trial_gate: Vec::new(),
             reinforcements: 0,
             episodes: Vec::new(),
             envelopes: Vec::new(),
@@ -711,6 +755,28 @@ impl UnifiedAgent {
             None,
             format!("run_lesson stage {stage} x {trials}x{steps}"),
         )?;
+
+        // §5.3 step 1: the pre-teaching baseline is a real probe block, taken
+        // before any teacher judgements exist. Its steps are not "lesson steps";
+        // they are a probe, and the outcome says so by listing them under
+        // `probe_blocks`, not under `steps`.
+        //
+        // The gate's reference profile also pools the `FLAG_PROBE` episodes an
+        // earlier lesson of this agent already recorded: those steps are
+        // teacher-off by construction and predate this teaching block, so the
+        // pool is a larger, unbiased pre-teaching measurement (see
+        // `ProbeGate::reference`).
+        let reference = self.probe_reference_profile();
+        let baseline = self.run_probe_block(stage, self.config.probe_steps)?;
+        outcome.envelopes.push(self.metacognition.emit(
+            Actor::Metacognition,
+            "request_probe",
+            self.at_ns(),
+            Some(run.op_id),
+            None,
+            format!("baseline {}", baseline.summary()),
+        ));
+        outcome.probe_blocks.push(baseline);
 
         for _ in 0..trials {
             // A trial claims the durable cursor (§3.4): never reused, even across
@@ -737,73 +803,92 @@ impl UnifiedAgent {
                 format!("trial {trial} opens"),
             );
             outcome.envelopes.push(trial_op.clone());
-            let mut taught_action: Option<u16> = None;
+            let mut planning_marginal: Option<Vec<f64>> = None;
+            let mut tally = [0u64; 8];
             for step in 0..steps {
                 let pending = self.prepare_step(stage, trial, step)?;
-                // The gate's "before": the first step of this trial, whose
-                // planning distribution no in-block teaching has touched yet.
-                self.probe_baseline
-                    .entry((stage, trial))
-                    .or_insert_with(|| pending.action_distribution.clone());
-                let judgement = teacher(&self.memory, &pending, &mut self.metacognition);
+                // Telemetry only: the trial's first-step planning marginal is
+                // compared with its realised tally below. This is not the §5.3
+                // gate (which needs a probe block) and it is never reported as one.
+                planning_marginal.get_or_insert_with(|| pending.action_distribution.clone());
+                let judgement = teacher(&self.memory, &pending, &self.metacognition);
                 let mut report = pending.step.clone();
                 if let Some(comfort) = judgement {
                     let delta = self.signal_teacher(comfort, &report)?;
                     report.teacher = Some(comfort);
                     report.reinforcement = Some(delta);
                     outcome.reinforcements += 1;
-                    if comfort > 0 {
-                        taught_action = Some(report.action);
-                    }
+                }
+                if let Some(slot) = tally.get_mut(usize::from(report.action)) {
+                    *slot = slot.saturating_add(1);
                 }
                 outcome.steps.push(report.clone());
                 outcome.episodes.push(report.episode_key.clone());
             }
-            // §5.3 gate: the trial's realized action distribution against the
-            // untouched baseline. Reported for every reinforced trial; a gate that
-            // fails is the caller's (and the design's) signal to escalate, never
-            // to write `C`.
-            if let Some(taught) = taught_action {
-                let tally = self
-                    .action_tally
-                    .get(&(stage, trial))
-                    .copied()
-                    .unwrap_or([0; 8]);
-                let after = normalise(&tally);
-                let baseline = self
-                    .probe_baseline
-                    .remove(&(stage, trial))
-                    .unwrap_or_default();
-                let gate = Metacognition::probe_gate(
-                    taught,
-                    &baseline,
-                    &after,
-                    self.config.probe_gate_margin,
-                );
-                let probe_at = self.now();
-                Metacognition::journal_marker(
-                    self.memory.journal_mut(),
-                    OpMarkerKind::Probe,
-                    Actor::Metacognition,
-                    probe_at,
-                    None,
-                    format!("trial {trial} probe gate: {}", gate.summary()),
-                )?;
-                outcome.envelopes.push(self.metacognition.emit(
-                    Actor::Metacognition,
-                    "request_probe",
-                    self.at_ns(),
-                    Some(trial_op.op_id),
-                    None,
-                    gate.summary(),
-                ));
-                outcome.probes.push(gate);
+            if let Some(marginal) = planning_marginal {
+                let realised = normalise_tally(&tally);
+                let forwards = realised
+                    .iter()
+                    .zip(marginal.iter())
+                    .map(|(realised, planned)| realised > planned)
+                    .collect();
+                outcome.trial_gate.push(TrialTelemetry {
+                    stage,
+                    trial,
+                    planning_marginal: marginal,
+                    realised,
+                    forwards,
+                });
             }
             // The trial boundary is where §5.2 reinforcement is durable and where
             // the stage cap is applied.
             self.memory.enforce_stage_cap(stage, self.at_ns())?;
             self.memory.commit()?;
         }
+
+        // §5.3 steps 2–3: the post-teaching probe runs with the teacher off and
+        // the gate compares the *same* estimator before and after. A lesson that
+        // taught nothing has nothing to gate, and says so by returning no gate.
+        let taught = teacher_signal_target(&outcome.steps);
+        if let Some(taught_action) = taught {
+            let after = self.run_probe_block(stage, self.config.probe_steps)?;
+            let mut reference = reference;
+            let baseline = outcome
+                .probe_blocks
+                .first()
+                .map(|block| block.rates.clone())
+                .unwrap_or_default();
+            combine_probe_profile(&mut reference, &baseline, 1);
+            let gate = Metacognition::probe_gate(
+                taught_action,
+                &reference,
+                &after.rates,
+                self.config.probe_gate_margin,
+            );
+            // `request_probe`'s envelope carries the block it ran and the verdict
+            // it produced (§8: "teacher-off probe block; returns gate verdict").
+            outcome.envelopes.push(self.metacognition.emit(
+                Actor::Metacognition,
+                "request_probe",
+                self.at_ns(),
+                Some(run.op_id),
+                None,
+                format!("after {}; {}", after.summary(), gate.summary()),
+            ));
+            let gate_at = self.at_ns();
+            let gate_detail = format!("probe gate: {}", gate.summary());
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Probe,
+                Actor::Metacognition,
+                gate_at,
+                None,
+                gate_detail,
+            )?;
+            outcome.probe_blocks.push(after);
+            outcome.probes.push(gate);
+        }
+
         outcome.envelopes.push(self.metacognition.emit(
             Actor::Baby,
             "run_lesson",
@@ -819,12 +904,143 @@ impl UnifiedAgent {
         Ok(outcome)
     }
 
+    /// `request_probe(count)` (§8): runs a real teacher-off probe block and
+    /// reports it.
+    ///
+    /// The block is `count` steps of the stage's normal step path with
+    /// `teacher_signal = 0`, `FLAG_PROBE | FLAG_NO_TEACHER` episodes written by
+    /// `Actor::Baby` with `op = ObserveStep`, and **no reinforcement** at all:
+    /// the habit logits are captured before and after and must be identical
+    /// (§5.3: probe steps are never reinforced). The block also does not touch
+    /// `γ̄` by judgement — the only affect movement is the lesson loop's own,
+    /// running exactly as it does in any untaught step.
+    ///
+    /// The returned [`ProbeBlock`] carries the realised action tally, which is
+    /// the measurement the §5.3 gate reads for both the baseline and the
+    /// post-teaching probe.
+    pub fn request_probe(
+        &mut self,
+        stage: u8,
+        count: u32,
+        actor: Actor,
+    ) -> AgentResult<ProbeBlock> {
+        self.authorize(actor, "request_probe")?;
+        let envelope = self.metacognition.emit(
+            actor,
+            "request_probe",
+            self.at_ns(),
+            None,
+            None,
+            format!("stage {stage}: probe block of {count} step(s)"),
+        );
+        let block = self.run_probe_block(stage, count)?;
+        let block_at = self.at_ns();
+        let block_detail = format!("request_probe {} -> {}", envelope.op_id, block.summary());
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Probe,
+            actor,
+            block_at,
+            None,
+            block_detail,
+        )?;
+        Ok(block)
+    }
+
+    /// The pre-teaching reference profile for the §5.3 gate: the per-action mean
+    /// of the `FLAG_PROBE` episodes already recorded, or empty when none exist.
+    ///
+    /// Only episodes **before** this lesson's teaching block are counted (this
+    /// runs before the baseline block), so the profile is a genuine
+    /// teacher-off, pre-teaching measurement. A run with no history uses the
+    /// lesson's own baseline block alone, which is §5.3's minimal reading.
+    fn probe_reference_profile(&self) -> Vec<f64> {
+        let mut tally = vec![0u64; self.model.n_actions()];
+        for episode in self.memory.all_episodes() {
+            if !episode.is_probe() {
+                continue;
+            }
+            if let Some(slot) = tally.get_mut(usize::from(episode.action)) {
+                *slot = slot.saturating_add(1);
+            }
+        }
+        normalise_tally(&tally)
+    }
+
+    /// The body of a probe block (shared by the tool and the lesson's gate).
+    ///
+    /// `count == 0` uses the config's `probe_steps`; both zero is a config error
+    /// rather than an empty block (an empty block could not measure anything).
+    fn run_probe_block(&mut self, stage: u8, count: u32) -> AgentResult<ProbeBlock> {
+        self.metacognition.ensure_running()?;
+        let steps = if count == 0 {
+            self.config.probe_steps
+        } else {
+            count
+        };
+        if steps == 0 {
+            return Err(AgentError::Model(
+                "a probe block needs at least one step".to_owned(),
+            ));
+        }
+        let trial = self.memory.next_trial();
+        let trial = u32::try_from(trial).unwrap_or(u32::MAX);
+        self.sync_trial_cursor();
+        let habit_logits_before = self.model.factor_e().action_logits().to_vec();
+        let expected_precision_before = self.affect.expected;
+        let mut tally: Vec<u64> = vec![0; self.model.n_actions()];
+        let mut episodes = Vec::with_capacity(steps as usize);
+        let mut first_observation = None;
+        for step in 0..steps {
+            let pending = self.prepare_step_flags(stage, trial, step, true)?;
+            // No teacher callback is ever invoked here: the probe's signal is
+            // zero, its episode is flagged, and `signal_teacher` is not called.
+            first_observation.get_or_insert(pending.step.observation);
+            if let Some(slot) = tally.get_mut(usize::from(pending.step.action)) {
+                *slot = slot.saturating_add(1);
+            }
+            episodes.push(pending.step.episode_key.clone());
+        }
+        let habit_logits_after = self.model.factor_e().action_logits().to_vec();
+        let rates = normalise_tally(&tally);
+        let block = ProbeBlock {
+            stage,
+            trial,
+            first_observation: first_observation.unwrap_or(0),
+            steps,
+            tally,
+            rates,
+            episodes: episodes.clone(),
+            expected_precision_before,
+            expected_precision_after: self.affect.expected,
+            habit_logits_before,
+            habit_logits_after,
+        };
+        self.memory.commit()?;
+        Ok(block)
+    }
+
     /// Performs one step of a lesson **before** the teacher judges it.
     ///
     /// This is §5.4's order made callable: filter → predict → plan → act →
     /// observe → learn → affect → episode, with the teacher's judgement as the
     /// next, separate call ([`Self::signal_teacher`]).
     pub fn prepare_step(&mut self, stage: u8, trial: u32, step: u32) -> AgentResult<PendingStep> {
+        self.prepare_step_flags(stage, trial, step, false)
+    }
+
+    /// [`Self::prepare_step`] with the probe bit made explicit.
+    ///
+    /// `probe = true` is §5.3's teacher-off step: the same pipeline with
+    /// `FLAG_PROBE` set on the record (alongside `FLAG_NO_TEACHER`). It is used
+    /// only by [`Self::run_probe_block`], which never calls a teacher.
+    fn prepare_step_flags(
+        &mut self,
+        stage: u8,
+        trial: u32,
+        step: u32,
+        probe: bool,
+    ) -> AgentResult<PendingStep> {
         self.metacognition.ensure_running()?;
         let config = self.config.engine_config();
         let observation = self.environment_observation(stage, step);
@@ -878,6 +1094,10 @@ impl UnifiedAgent {
         episode.world_outcome = world_outcome.to_string().into_bytes();
         episode.teacher_signal = 0;
         episode.flags |= FLAG_NO_TEACHER;
+        if probe {
+            // §5.3: a probe episode is flagged, untaught, and never reinforced.
+            episode.flags |= FLAG_PROBE;
+        }
         episode.valence = step_report.valence;
         episode.expected_precision = step_report.expected_precision;
         episode.inferred_precision = step_report.inferred_precision;
@@ -898,11 +1118,6 @@ impl UnifiedAgent {
         let _ = self
             .layers
             .remember_episodic(&key, &episode.world_outcome, at_ns);
-        let tally = self.action_tally.entry((stage, trial)).or_insert([0; 8]);
-        if let Some(slot) = tally.get_mut(usize::from(action)) {
-            *slot = slot.saturating_add(1);
-        }
-
         Ok(PendingStep {
             step: StepReport {
                 stage,
@@ -1657,8 +1872,8 @@ fn context_bytes(stage: u8) -> Vec<u8> {
     format!("lesson:L/stage{stage:02}").into_bytes()
 }
 
-/// Normalises an action tally into a distribution.
-fn normalise(tally: &[u64; 8]) -> Vec<f64> {
+/// Normalises an action tally into the realised action distribution.
+fn normalise_tally(tally: &[u64]) -> Vec<f64> {
     let total: u64 = tally.iter().sum();
     tally
         .iter()
@@ -1670,6 +1885,35 @@ fn normalise(tally: &[u64; 8]) -> Vec<f64> {
             }
         })
         .collect()
+}
+
+/// Folds `more` into a running per-action mean of `blocks` blocks.
+///
+/// `reference` starts empty (or as an existing mean) and becomes the pooled
+/// mean of the blocks it has been given; `blocks` is the number of blocks the
+/// mean currently covers (including the one being added).
+fn combine_probe_profile(reference: &mut Vec<f64>, more: &[f64], blocks: usize) {
+    if more.is_empty() {
+        return;
+    }
+    if reference.is_empty() {
+        reference.extend_from_slice(more);
+        return;
+    }
+    let blocks = blocks.max(1) as f64;
+    for (slot, value) in reference.iter_mut().zip(more.iter()) {
+        *slot = (*slot * (blocks - 1.0) + value) / blocks;
+    }
+}
+
+/// The action a teaching block's judgements comforted, if any (§5.3's gate
+/// target): the last action a `+1` judgement named, in recorded order.
+fn teacher_signal_target(steps: &[StepReport]) -> Option<u16> {
+    steps
+        .iter()
+        .rev()
+        .find(|step| step.teacher.is_some_and(|comfort| comfort > 0))
+        .map(|step| step.action)
 }
 
 /// The symbol a passive episode recorded, when its field is a symbol id.

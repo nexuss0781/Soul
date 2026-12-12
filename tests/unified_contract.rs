@@ -48,22 +48,26 @@ fn scratch(name: &str) -> PathBuf {
 
 #[test]
 fn passive_diary_surprise_falls_and_resume_continues_the_stream() {
-    // `ball ball cup ball ...`: repeats must be less surprising, the first `cup`
-    // must spike, and the next-symbol prediction must beat chance.
-    // The alphabet is the *model's* state space, so it must cover exactly the
-    // symbols the stream uses: an agent built for 64 symbols would carry 64
-    // states, and its predicted distribution over 64 symbols could not beat a
-    // two-symbol chance rate on a two-symbol stream.
+    // §4.1 + §18.1: one signal is one scalar's UTF-8 bytes. The diary is two
+    // symbols repeated, and every signal below is exactly one scalar — `b"a"`
+    // or `b"b"` — never a word. The alphabet is the *model's* state space, so
+    // it must cover exactly the scalars the stream uses: an agent built for 64
+    // symbols would carry 64 states, and its predicted distribution over 64
+    // symbols could not beat two-symbol chance on a two-symbol stream.
     let mut agent = UnifiedAgent::passive(2, 0.15).unwrap();
     assert!(agent.text_enabled());
     let stream: [&[u8]; 12] = [
-        b"ball", b"ball", b"ball", b"cup", b"cup", b"cup", b"ball", b"ball", b"cup", b"ball",
-        b"cup", b"ball",
+        b"a", b"a", b"a", b"b", b"b", b"b", b"a", b"a", b"b", b"a", b"b", b"a",
     ];
     let mut surprises = Vec::new();
     let mut correct = 0usize;
     for (index, scalar) in stream.iter().enumerate() {
+        assert_eq!(scalar.len(), 1, "one signal is one scalar");
         let percept = agent.observe_passive(scalar, Actor::Baby).unwrap();
+        // §18.1: the frame is the scalar identity, not a byte offset into a
+        // word. Symbols are *discovered* ids in first-seen order (`a`=0, `b`=1),
+        // and the two scalar signals map to exactly those two ids.
+        assert_eq!(percept.symbol, if scalar[0] == b'a' { 0 } else { 1 });
         assert!(percept.surprise.is_finite());
         assert!(percept.predicted_probability > 0.0);
         assert!(percept.predicted_probability <= 1.0);
@@ -74,21 +78,21 @@ fn passive_diary_surprise_falls_and_resume_continues_the_stream() {
         assert_eq!(
             percept.novel,
             index == 0 || index == 3,
-            "only the first ball and the first cup are novel"
+            "only the first `a` and the first `b` are novel"
         );
     }
     // Repeats after evidence are less surprising than the very first sighting.
     assert!(
         surprises[1] < surprises[0],
-        "a repeat after the first sighting is less surprising: {surprises:?}"
+        "a repeated `a` is less surprising: {surprises:?}"
     );
     assert!(
         surprises[3] > surprises[2],
-        "the first cup after three balls is more surprising: {surprises:?}"
+        "the first `b` after three `a`s is more surprising: {surprises:?}"
     );
     assert!(
         surprises[4] < surprises[3],
-        "a repeated cup is less surprising than the first: {surprises:?}"
+        "a repeated `b` is less surprising than the first: {surprises:?}"
     );
     // Prediction beats chance (two symbols, so chance is 0.5).
     assert!(
@@ -111,21 +115,30 @@ fn passive_diary_surprise_falls_and_resume_continues_the_stream() {
         assert_eq!(episode.expected_precision, 1.0);
         assert_eq!(episode.charge, 0.0);
         assert_eq!(episode.flags & FLAG_PASSIVE, FLAG_PASSIVE);
+        // §18.1: one signal, one scalar — the recorded observation is a
+        // one-scalar frame (`b"0"` or `b"1"`), never a word's bytes.
+        assert_eq!(episode.observation.len(), 1, "{:?}", episode.observation);
+        assert!(
+            episode.observation == b"0" || episode.observation == b"1",
+            "every passive episode is one scalar frame: {:?}",
+            episode.observation
+        );
     }
-    // The context is the previous symbol (§4.2 step 6). `recall_recent` is
+    // The observation is the scalar's own decimal frame (`b"97"` for `a`), and
+    // the context is the previous symbol (§4.2 step 6). `recall_recent` is
     // newest-first, so the stream's first observation is the *last* element.
     let oldest_first: Vec<&Episode> = episodes.iter().rev().collect();
+    assert_eq!(oldest_first[0].observation, b"0");
     assert!(
         oldest_first[0].context.is_empty(),
-        "the first observation has no context"
+        "the first signal has no context"
     );
-    assert_eq!(
-        oldest_first[1].context, b"0",
-        "the second observation's context is the first symbol (0)"
-    );
+    assert_eq!(oldest_first[1].observation, b"0");
+    assert_eq!(oldest_first[1].context, b"0", "the previous symbol");
+    assert_eq!(oldest_first[3].observation, b"1");
     assert_eq!(
         oldest_first[3].context, b"0",
-        "the first cup's context is the third ball (0)"
+        "the first `b`'s context is the `a` before it"
     );
 
     // Resume continues the stream identically: a persisted checkpoint reopened
@@ -140,9 +153,9 @@ fn passive_diary_surprise_falls_and_resume_continues_the_stream() {
     // override) is what the open must honour.
     let mut resumed =
         UnifiedAgent::resume(&dir.join("ckpt"), UnifiedConfig::passive(2, 0.15), false).unwrap();
-    let continued = resumed.observe_passive(b"cup", Actor::Baby).unwrap();
+    let continued = resumed.observe_passive(b"b", Actor::Baby).unwrap();
     let mut control = agent;
-    let expected = control.observe_passive(b"cup", Actor::Baby).unwrap();
+    let expected = control.observe_passive(b"b", Actor::Baby).unwrap();
     assert_eq!(
         continued.surprise.to_bits(),
         expected.surprise.to_bits(),
@@ -151,6 +164,49 @@ fn passive_diary_surprise_falls_and_resume_continues_the_stream() {
     assert_eq!(continued.symbol, expected.symbol);
     assert_eq!(continued.previous, expected.previous);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_word_is_a_run_of_scalar_signals_not_one_frame() {
+    // The framing rule (§18.1) stated as a test, not just as a diary convention:
+    // `"ball"` is four signals — `b"b"`, `b"a"`, `b"l"`, `b"l"` — and a repeat
+    // resolves to the *same* symbol ids. Feeding the word as one signal would be
+    // a lower-level convenience, never the diary gate's definition of framing.
+    let mut agent = UnifiedAgent::passive(128, 0.1).unwrap();
+    let word = b"ball";
+    let mut symbols = Vec::new();
+    for byte in word {
+        let signal = [*byte];
+        let percept = agent.observe_passive(&signal, Actor::Baby).unwrap();
+        symbols.push(percept.symbol);
+    }
+    assert_eq!(symbols.len(), 4, "four scalars, four signals");
+    // Three distinct scalars, so three discovered symbols; the repeated `l`
+    // resolves to the same id, in the same first-seen order.
+    assert_eq!(symbols, vec![0, 1, 2, 2], "b a l l as ids");
+    // A repeat resolves identically: symbol identity is total and stable.
+    let mut again = Vec::new();
+    for byte in word {
+        let signal = [*byte];
+        let percept = agent.observe_passive(&signal, Actor::Baby).unwrap();
+        again.push(percept.symbol);
+    }
+    assert_eq!(again, symbols, "the same bytes are the same symbols");
+    // The four signals wrote four independent passive episodes, each one
+    // scalar wide — the framing is visible in the store, not just in the API.
+    let episodes = agent.memory().recall_recent(2, usize::MAX).unwrap();
+    assert_eq!(episodes.len(), 8);
+    // `recall_recent` is newest-first; reverse to read the stream in order.
+    let last_four: Vec<&Episode> = episodes.iter().take(4).rev().collect();
+    let observations: Vec<&[u8]> = last_four
+        .iter()
+        .map(|ep| ep.observation.as_slice())
+        .collect();
+    assert_eq!(
+        observations,
+        vec![&b"0"[..], &b"1"[..], &b"2"[..], &b"2"[..]],
+        "four one-scalar observations, in stream order"
+    );
 }
 
 #[test]
@@ -434,21 +490,54 @@ fn semantics_after_restart_equal_a_manual_fold() {
 #[test]
 fn trial_numbers_never_repeat_across_restarts() {
     let dir = scratch("trials");
-    let mut seen = Vec::new();
+    let mut taught = Vec::new();
+    let mut everything: Vec<u32> = Vec::new();
     for _ in 0..3 {
         let mut agent = UnifiedAgent::open(&dir, UnifiedConfig::default()).unwrap();
         let outcome = agent.run_lesson(0, 2, 1).unwrap();
-        seen.extend(outcome.steps.iter().map(|step| step.trial));
+        // A trial number is claimed by the durable cursor (§3.4), so the two
+        // teaching trials of this session are distinct from every earlier one.
+        taught.extend(outcome.steps.iter().map(|step| step.trial));
+        // The §5.3 probe blocks are trials too (they write real episodes), so
+        // *every* recorded trial number must be unique across restarts.
+        everything.extend(
+            agent
+                .memory()
+                .recall_recent(0, usize::MAX)
+                .unwrap()
+                .iter()
+                .map(|episode| episode.trial),
+        );
+        everything.extend(
+            agent
+                .memory()
+                .recall_recent(2, usize::MAX)
+                .unwrap()
+                .iter()
+                .map(|episode| episode.trial),
+        );
         agent.memory_mut().commit().unwrap();
     }
-    seen.sort_unstable();
-    seen.dedup();
+    taught.sort_unstable();
+    taught.dedup();
     assert_eq!(
-        seen.len(),
+        taught.len(),
         6,
-        "six distinct trials across three sessions: {seen:?}"
+        "six distinct teaching trials across three sessions: {taught:?}"
     );
-    assert_eq!(seen, vec![0, 1, 2, 3, 4, 5]);
+    assert_eq!(
+        taught,
+        vec![1, 2, 4, 5, 7, 8],
+        "the first session takes the baseline probe's sibling trial"
+    );
+    everything.sort_unstable();
+    everything.dedup();
+    assert_eq!(
+        everything.len(),
+        9,
+        "every trial number, probe blocks included, is claimed once: {everything:?}"
+    );
+    assert_eq!(everything, (0..9).collect::<Vec<u32>>());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -481,11 +570,24 @@ fn a_v1_episode_file_still_opens() {
 
 #[test]
 fn teaching_moves_the_probe_distribution_with_the_teacher_off() {
-    let mut agent = UnifiedAgent::new().unwrap();
-    let taught = 1u16;
+    // §5.3 in its own terms: a real teacher-off probe block **before** the
+    // teaching block, a real one **after** it, and the gate over the same
+    // estimator both times. The margin is non-zero so the assertion is a real
+    // improvement, not noise asymmetry.
+    let margin = 0.10;
+    let config = UnifiedConfig {
+        probe_gate_margin: margin,
+        ..UnifiedConfig::default()
+    };
+    let mut agent = UnifiedAgent::with_config(config).unwrap();
+    let habit_before = agent.model().factor_e().action_logits().to_vec();
     let outcome = agent
-        .run_lesson_with(0, 3, 4, |_, pending, _| {
-            if pending.step.action == taught {
+        .run_lesson_with(0, 3, 4, |_, pending, supervisor| {
+            // The teacher decides from the step alone; the supervisor is
+            // read-only by construction (`&Metacognition`), proving §2's trust
+            // boundary at the type level.
+            let _habits = supervisor.habit(1);
+            if pending.step.action == 1 {
                 Some(1)
             } else if pending.step.action == 0 {
                 Some(-1)
@@ -494,27 +596,152 @@ fn teaching_moves_the_probe_distribution_with_the_teacher_off() {
             }
         })
         .unwrap();
+
+    // The teaching block ran: every step was judged, and the teacher's signal
+    // **diverged** from the world's verdict on at least one step (§5.1).
     assert_eq!(outcome.reinforcements, 12);
-    assert_eq!(outcome.probes.len(), 3, "one gate per reinforced trial");
-    // The habit channel demonstrably moves the planning distribution toward the
-    // comforted action: the last trial's arrangement is closer than the first.
-    let first = &outcome.probes[0];
-    let last = &outcome.probes[outcome.probes.len() - 1];
+    let diverged = outcome
+        .steps
+        .iter()
+        .filter(|step| step.teacher.is_some_and(|comfort| comfort > 0) && !step.rewarded)
+        .count();
     assert!(
-        last.after_rate >= first.after_rate,
-        "the comforted action's rate does not fall: {first:?} -> {last:?}"
+        diverged > 0,
+        "the teacher comforted an action the world did not reward on {diverged} step(s)"
     );
+
+    // Baseline probe, teaching block, post probe: exactly two blocks, one gate.
+    assert_eq!(outcome.probe_blocks.len(), 2, "a real probe on each side");
+    let baseline = &outcome.probe_blocks[0];
+    let after = &outcome.probe_blocks[1];
+    let taught = 1u16;
+    assert_eq!(outcome.probes.len(), 1);
+    let gate = &outcome.probes[0];
+    assert_eq!(gate.taught_action, taught);
+    assert!(
+        gate.baseline_rate > 0.0,
+        "the baseline saw the action: {gate:?}"
+    );
+    assert_eq!(
+        gate.baseline_rate.to_bits(),
+        baseline.rate_of(taught).to_bits()
+    );
+    assert_eq!(gate.after_rate.to_bits(), after.rate_of(taught).to_bits());
+    assert!(
+        after.rate_of(taught) > baseline.rate_of(taught) + margin,
+        "the probe distribution moved strictly by more than the margin: {gate:?}"
+    );
+    assert!(gate.passed, "the gate passed: {gate:?}");
+
+    // Probe blocks are probes: steps through the normal path, no teacher, never
+    // reinforced, habit logits bit-identical before/after each block.
+    assert!(baseline.is_untaught() && after.is_untaught());
+    assert_eq!(baseline.habit_logits_before, habit_before);
+    assert_eq!(
+        baseline.habit_logits_after, habit_before,
+        "the baseline probe reinforces nothing"
+    );
+    let probe_keys: Vec<Vec<u8>> = baseline
+        .episodes
+        .iter()
+        .chain(after.episodes.iter())
+        .cloned()
+        .collect();
+    assert_eq!(probe_keys.len(), 48, "24 steps in each probe block");
+    for key in &probe_keys {
+        let episode = agent.recall_by_key(key, Actor::Teacher).unwrap().unwrap();
+        assert!(episode.is_probe(), "a probe episode is flagged");
+        assert!(episode.is_untaught(), "and carries no teacher signal");
+        assert_eq!(episode.teacher_signal, 0);
+        assert_eq!(episode.actor, Actor::Baby);
+        assert_eq!(episode.op, EpisodeOp::ObserveStep);
+    }
+    // No reinforcement happened during the probe blocks: the count is exactly
+    // the teaching block's judgements (12), never more, and the journal has no
+    // Reinforcement entry pointing at a probe episode.
+    assert_eq!(outcome.reinforcements, 12);
+    let reinforcement_causes: Vec<Vec<u8>> = agent
+        .journal()
+        .markers()
+        .filter_map(|marker| match marker {
+            JournalEntry::OpMarker {
+                kind: OpMarkerKind::Reinforcement,
+                caused_by,
+                ..
+            } => caused_by.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reinforcement_causes.len(), 12);
+    for cause in &reinforcement_causes {
+        assert!(
+            !probe_keys.contains(cause),
+            "a probe episode was reinforced: {cause:?}"
+        );
+    }
+
     // And the habit logit is where the change lives (§5.2's channel).
     assert!(agent.metacognition().habit(taught) > 0.0);
     assert!(agent.metacognition().habit(0) < 0.0);
-    // No step was a probe this run, so `success` remains the world's verdict and
-    // the teacher's judgement stays independent of it.
-    let episodes = agent.memory().recall_recent(0, usize::MAX).unwrap();
-    assert!(
-        episodes
-            .iter()
-            .any(|episode| episode.teacher_signal == 0 && !episode.is_probe())
+}
+
+#[test]
+fn the_probe_gate_can_fail_when_the_teaching_block_says_the_opposite() {
+    // The same curriculum, the same probes and the same gate, with the teacher's
+    // signal inverted: it comforts the action the honest block punished and
+    // punishes the action the honest block comforted. Two facts must hold, and
+    // together they prove the gate is falsifiable rather than a tautology:
+    //
+    // 1. the verdict follows the signal — the run's own gate, which targets the
+    //    action this teacher actually comforted (0), passes;
+    // 2. the gate **on the action the honest block taught (1) fails**: the
+    //    inverted teacher removed the support for it, so its probed rate does
+    //    not rise by the margin. Had the gate always passed, this would pass too.
+    let margin = 0.10;
+    let config = UnifiedConfig {
+        probe_gate_margin: margin,
+        ..UnifiedConfig::default()
+    };
+    let mut agent = UnifiedAgent::with_config(config).unwrap();
+    let outcome = agent
+        .run_lesson_with(0, 3, 4, |_, pending, _| {
+            if pending.step.action == 1 {
+                Some(-1)
+            } else if pending.step.action == 0 {
+                Some(1)
+            } else {
+                Some(0)
+            }
+        })
+        .unwrap();
+    assert_eq!(outcome.probes.len(), 1);
+    let baseline = &outcome.probe_blocks[0];
+    let after = &outcome.probe_blocks[1];
+    let run_gate = &outcome.probes[0];
+    assert_eq!(
+        run_gate.taught_action, 0,
+        "the verdict targets the action this teacher comforted"
     );
+    assert!(
+        run_gate.passed,
+        "the comforted action's rate rose: {run_gate:?}"
+    );
+
+    // The honest block's taught action is now the one the teacher punishes. Its
+    // own gate must fail: the same estimator, the same margin, no verdict.
+    let gated_on_one =
+        soul_model::unified::Metacognition::probe_gate(1, &baseline.rates, &after.rates, margin);
+    assert!(
+        !gated_on_one.passed,
+        "the inverted teacher cannot pass a gate on action 1: {gated_on_one:?}"
+    );
+    assert!(
+        after.rate_of(1) <= baseline.rate_of(1) + margin,
+        "action 1 did not rise by the margin: {gated_on_one:?}"
+    );
+    // And the habit channel moved the other way, which is why the gate could tell.
+    assert!(agent.metacognition().habit(0) > 0.0);
+    assert!(agent.metacognition().habit(1) < 0.0);
 }
 
 #[test]
@@ -648,6 +875,28 @@ fn every_mutating_tool_emits_an_envelope_and_a_journal_entry() {
     let key = outcome.episodes[0].clone();
     agent.reinforce(&key, 1, Actor::Metacognition).unwrap();
     agent.replay(Actor::Metacognition).unwrap();
+    // §8's `request_probe` is a real tool: it runs a teacher-off block, returns
+    // its tally, and is enveloped like every other mutating call.
+    let probe_envelopes_before = agent
+        .envelopes()
+        .iter()
+        .filter(|envelope| envelope.operation == "request_probe")
+        .count();
+    let block = agent.request_probe(0, 4, Actor::Metacognition).unwrap();
+    let probe_envelopes_after = agent
+        .envelopes()
+        .iter()
+        .filter(|envelope| envelope.operation == "request_probe")
+        .count();
+    assert_eq!(
+        probe_envelopes_after,
+        probe_envelopes_before + 1,
+        "the tool emits its own envelope"
+    );
+    assert_eq!(block.steps, 4);
+    assert!(block.is_untaught(), "a probe reinforces nothing");
+    assert_eq!(block.episodes.len(), 4);
+    assert_eq!(block.tally.iter().sum::<u64>(), 4);
     agent.memory_health(Actor::Teacher).unwrap();
     agent.checkpoint(&dir.join("ckpt"), Actor::Teacher).unwrap();
     agent.forget(&key, Actor::Metacognition).unwrap();
@@ -662,6 +911,7 @@ fn every_mutating_tool_emits_an_envelope_and_a_journal_entry() {
         "run_lesson",
         "signal_teacher",
         "replay",
+        "request_probe",
         "memory_health",
         "checkpoint",
         "forget",

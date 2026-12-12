@@ -341,6 +341,40 @@ mod tests {
         assert_eq!(channel.symbol_count(), 2);
         assert_eq!(channel.signal_of(first.symbol), Some(&b"b"[..]));
         assert_eq!(channel.symbol_of(b"c"), Some(cup.symbol));
+
+        // §18.1's framing rule end to end: `"ball"` is **four** signals —
+        // `b"b"`, `b"a"`, `b"l"`, `b"l"` — each its own scalar frame, and the
+        // repeated `l` resolves to the id the first `l` discovered.
+        let mut symbols = Vec::new();
+        for (index, scalar) in [b"b", b"a", b"l", b"l"].iter().enumerate() {
+            let percept = channel.perceive(*scalar, 10 + index as u64).unwrap();
+            assert_eq!(
+                percept.novel,
+                index == 1 || index == 2,
+                "only the unseen scalars are novel: {percept:?}"
+            );
+            symbols.push(percept.symbol);
+        }
+        assert_eq!(
+            symbols[0], first.symbol,
+            "the repeated `b` keeps its symbol"
+        );
+        assert_eq!(symbols[2], symbols[3], "the two `l`s share one symbol");
+        assert_ne!(symbols[1], symbols[2], "`a` and `l` are different symbols");
+        // Four one-scalar signals, and only the three scalars behind them.
+        assert_eq!(channel.symbol_count(), 4);
+        let mut seen: Vec<&[u8]> = symbols
+            .iter()
+            .filter_map(|s| channel.signal_of(*s))
+            .collect();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen, vec![&b"a"[..], &b"b"[..], &b"l"[..]]);
+        // A multi-byte signal is *one* signal of its own, not a word framing of
+        // the scalars inside it: the rule is one call = one signal.
+        let word = channel.perceive(b"ball", 20).unwrap();
+        assert!(word.novel);
+        assert_ne!(word.symbol, symbols[2], "the word is not the `l` scalar");
     }
 
     #[test]
