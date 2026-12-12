@@ -8,7 +8,7 @@ Report of work done on the reviewer follow-up described in
 | Branch under work | `arena/52dd3a9c-soul` (this session's branch), base `main` @ `e1e1ef0` |
 | Original PR | **#10** `feat(unified): interconnect Emotion, Active Inference, and Memory into UnifiedAgent`, head `arena/591dffa9-soul` |
 | Follow-up commit | `de110a9` `fix(unified): real §5.3 teacher-off probes, scalar diary, callback hygiene` |
-| New PR (this report's companion) | opened from `arena/52dd3a9c-soul`; see §7 for the number |
+| New PR (this report's companion) | **#11** `feat(unified): integrated UnifiedAgent with the §5.3 teacher-off probe fix + harness-officer report`, head `arena/52dd3a9c-soul` @ `a07eeb6` |
 | Scope | exactly the three blockers; nothing else |
 | Rule applied | where the prompt and the branch disagree, the branch is quoted and the disagreement is flagged |
 
@@ -281,10 +281,12 @@ caveat that used to open the body is deleted, because it is no longer true.
 `de110a9`, state OPEN, `MERGEABLE`, 24 files, checks `pass` / `pass`. Its body
 was rewritten to lead with the re-verified gate table.
 
-**New PR** from this session's branch `arena/52dd3a9c-soul`: carries the same
-unified integration plus `SPECS/FOLLOWUP_PR10.md` and this report. It is opened
-so that the follow-up work is reviewable from the branch this session actually
-owns; it is **not** a replacement for #10 and must not be merged alongside it.
+**PR #11** (https://github.com/nexuss0781/Soul/pull/11), from this session's
+branch `arena/52dd3a9c-soul` @ `a07eeb6`: carries the same unified integration
+plus `SPECS/FOLLOWUP_PR10.md` and this report — 25 files, `MERGEABLE`. It is
+opened so that the follow-up work is reviewable from the branch this session
+actually owns; it is **not** a replacement for #10 and must not be merged
+alongside it.
 
 **Neither PR has been merged.** The reviewer merges.
 
