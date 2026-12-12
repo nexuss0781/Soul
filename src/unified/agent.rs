@@ -1,0 +1,1952 @@
+//! `UnifiedAgent` — the shipped subsystems composed into one model (design §1).
+//!
+//! # Ownership (design §1 R1–R3), expressed in the type
+//!
+//! * **R1** — the agent never stores an `Engine`. `Engine::new` borrows
+//!   `&mut model`, so storing one would alias the model. The model is a field;
+//!   engines are created inside one operation and dropped before returning.
+//! * **R2** — the agent never stores a `Learner` either. A learner borrows
+//!   `&mut model` the same way. The authoritative Dirichlet evidence is **data**
+//!   ([`LearningEvidence`]) that the agent owns; each learner is created, seeded
+//!   with that evidence, used, and dropped, and the evidence is exported back.
+//! * **R3** — affect state is data too: `γ̄`/`γ̂` (and, on the v2 path, the whole
+//!   `EMST` tuple) live in the agent; the coupling function is run and dropped.
+//!
+//! ```text
+//! UnifiedAgent
+//!   ├─ model: SparseGenerativeModel        (owned; the one mutable model)
+//!   ├─ evidence: LearningEvidence          (R2: data, not a learner)
+//!   ├─ memory: LessonMemory                (durable lessons, journal, epoch)
+//!   ├─ layers: MemoryLayers                (the other layer kinds, on demand)
+//!   ├─ affect: AffectState                 (R3: γ̄/γ̂, not a coupling borrow)
+//!   ├─ text: TextChannel                   (§4 passive channel)
+//!   ├─ metacognition: Metacognition        (§7 envelopes, §8 permissions)
+//!   └─ config: UnifiedConfig               (§2, restated in every checkpoint)
+//! ```
+
+use std::path::{Path, PathBuf};
+
+use active_inference::engine::{Engine, EngineSnapshot, EngineStep};
+use active_inference::learn::{Learner, LearningConfig};
+use active_inference::model::{
+    GenerativeModel, HabitFactor, LikelihoodFactor, PreferenceFactor, SparseGenerativeModel,
+    TransitionFactor,
+};
+use active_inference::perceive;
+use active_inference::{EngineConfig, InitialStateFactor};
+
+use crate::memory::{
+    Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, FLAG_PROBE,
+    Journal, JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
+    RecallKind, TombstoneReason,
+};
+
+use super::checkpoint::{MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint};
+use super::config::UnifiedConfig;
+use super::error::{AgentError, AgentResult};
+use super::metacognition::{Metacognition, OpEnvelope, ProbeBlock, ProbeGate, TOOL_NAMES};
+use super::passive::{PASSIVE_STAGE, PassiveState, Percept, TextChannel, passive_episode};
+
+/// The two digits of the lesson: stage 0 (vowel) and stage 1 (word).
+pub const LESSON_STAGES: [u8; 2] = [0, 1];
+
+/// The lesson's environment seed (the `SoulModel` default stream).
+pub const LESSON_ENV_SEED: u64 = 0x5EED_2026;
+
+/// The affect loop's data, owned by the agent (design §1 R3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AffectState {
+    /// Discrete expected (valence) precision `γ̄`.
+    pub expected: f64,
+    /// Discrete inferred precision `γ̂`.
+    pub inferred: f64,
+    /// The continuous engine state `(t, u, m, P, ℓ)`.
+    pub continuous: active_inference::continuous::EngineState,
+    /// Whether the coupling has run at least once (the continuous tuple is then
+    /// meaningful rather than the initial condition).
+    pub coupled: bool,
+}
+
+impl AffectState {
+    /// The initial condition of the loop (design §2: `initial_precision`).
+    pub fn new(initial_precision: f64) -> Self {
+        Self {
+            expected: initial_precision,
+            inferred: initial_precision,
+            continuous: initial_continuous(),
+            coupled: false,
+        }
+    }
+
+    /// The `EMST` v2 image of this state, under the agent's own config.
+    pub fn snapshot(
+        &self,
+        eta: f64,
+        coupling: active_inference::CouplingConfig,
+    ) -> EmotionSnapshot {
+        EmotionSnapshot::with_config(
+            self.continuous,
+            self.expected,
+            self.inferred,
+            eta,
+            coupling,
+            active_inference::default_affective_params(),
+        )
+    }
+
+    /// Adopts an `EMST` state (checkpoint resume, §6).
+    pub fn adopt(&mut self, snapshot: &EmotionSnapshot) {
+        self.expected = snapshot.expected_precision;
+        self.inferred = snapshot.inferred_precision;
+        self.continuous = snapshot.engine;
+        self.coupled = true;
+    }
+}
+
+/// The continuous engine's initial state: zero means, unit covariance, no
+/// evidence yet.
+fn initial_continuous() -> active_inference::continuous::EngineState {
+    active_inference::continuous::EngineState {
+        t: 0.0,
+        u: [0.0, 0.0],
+        m: [0.0, 0.0],
+        p: [[1.0, 0.0], [0.0, 1.0]],
+        log_likelihood: 0.0,
+    }
+}
+
+/// One step of a lesson, as the caller sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepReport {
+    /// Stage the step ran in.
+    pub stage: u8,
+    /// Trial number (taken from the durable cursor, §3.4).
+    pub trial: u32,
+    /// Step within the trial.
+    pub step: u32,
+    /// The instant of the step.
+    pub at_ns: u64,
+    /// The observation the environment emitted.
+    pub observation: u16,
+    /// The action the agent took.
+    pub action: u16,
+    /// The world outcome the environment produced.
+    pub world_outcome: u16,
+    /// Whether the step was rewarded (the world's own verdict).
+    pub rewarded: bool,
+    /// The teacher's judgement, when a teacher signalled.
+    pub teacher: Option<i16>,
+    /// The teacher's habit delta actually applied.
+    pub reinforcement: Option<f64>,
+    /// Affect after the loop: `γ̄`.
+    pub expected_precision: f64,
+    /// Affect after the loop: `γ̂`.
+    pub inferred_precision: f64,
+    /// Valence.
+    pub valence: f64,
+    /// Charge (arousal).
+    pub charge: f64,
+    /// Accumulated observation log evidence.
+    pub log_evidence: f64,
+    /// The episode key of the step.
+    pub episode_key: Vec<u8>,
+}
+
+/// A lesson step *before* the teacher judges it (§5.4 step 1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PendingStep {
+    /// The step, with `teacher`/`reinforcement` empty.
+    pub step: StepReport,
+    /// The first-action marginal at planning time.
+    pub action_distribution: Vec<f64>,
+    /// The candidate policies' expected free energy (the §4 affect input).
+    pub g_values: Vec<f64>,
+    /// `γ̄` used for this step's selection.
+    pub expected_precision: f64,
+    /// `γ̂` read back for the next step.
+    pub inferred_precision: f64,
+    /// The filtered belief's most probable state.
+    pub belief_mode: u16,
+    /// The number of candidates the beam retained.
+    pub candidates: usize,
+}
+
+/// Per-trial telemetry: the trial's first-step planning marginal against its
+/// realised action tally.
+///
+/// This is **not** the §5.3 gate. It needs no probe episode, so it can never
+/// answer §5.3's question ("does the taught action's probability rise with the
+/// teacher off?"); it only reports how one trial's realised actions compared
+/// with the distribution the planner proposed at the trial's first step.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrialTelemetry {
+    /// The stage.
+    pub stage: u8,
+    /// The durable trial number.
+    pub trial: u32,
+    /// The planning marginal at the trial's first step (`probe_baseline`'s
+    /// historical reading, kept for accounting only).
+    pub planning_marginal: Vec<f64>,
+    /// The trial's realised action rates.
+    pub realised: Vec<f64>,
+    /// The truth value of `realised[i] > planning_marginal[i]` per action.
+    pub forwards: Vec<bool>,
+}
+
+/// A whole lesson's outcome.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LessonOutcome {
+    /// Stage the lesson ran in.
+    pub stage: u8,
+    /// The trials' steps, in order.
+    pub steps: Vec<StepReport>,
+    /// The real teacher-off probe blocks that bounded the teaching block
+    /// (§5.3): the pre-teaching baseline first, the post-teaching probe last.
+    pub probe_blocks: Vec<ProbeBlock>,
+    /// The §5.3 gates over those blocks: exactly one per lesson — baseline
+    /// probe → teaching block → post-teaching probe — naming the action the
+    /// teaching block comforted. Empty for a lesson with nothing to gate.
+    pub probes: Vec<ProbeGate>,
+    /// Per-trial telemetry (honest name): the first-step planning marginal
+    /// against the trial's realised action tally. This is **not** the §5.3
+    /// gate — probes are (`probes` above) — it is only how far the planning
+    /// distribution and the realised actions diverged inside a trial.
+    pub trial_gate: Vec<TrialTelemetry>,
+    /// The teacher judgements applied.
+    pub reinforcements: usize,
+    /// The episode keys written.
+    pub episodes: Vec<Vec<u8>>,
+    /// The envelopes emitted by this run.
+    pub envelopes: Vec<OpEnvelope>,
+}
+
+/// The unified agent (design §1).
+pub struct UnifiedAgent {
+    config: UnifiedConfig,
+    model: SparseGenerativeModel,
+    evidence: Option<LearningEvidence>,
+    memory: LessonMemory,
+    layers: MemoryLayers,
+    affect: AffectState,
+    text: TextChannel,
+    metacognition: Metacognition,
+    passive: PassiveState,
+    passive_trial: u32,
+    passive_step: u32,
+    pending_snapshot: Option<EngineSnapshot>,
+    /// Set when a *checkpoint's* snapshot is still to be applied at the first
+    /// step (distinct from the per-step continuation snapshot).
+    restore_pending: bool,
+    env_rng: u64,
+    next_trial: u32,
+    opened_from: Option<PathBuf>,
+    report: OpenReport,
+}
+
+impl std::fmt::Debug for UnifiedAgent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UnifiedAgent")
+            .field("config_digest", &self.config.digest())
+            .field("n_states", &self.model.n_states())
+            .field("next_trial", &self.next_trial)
+            .field("opened_from", &self.opened_from)
+            .field("open_report", &self.report)
+            .finish_non_exhaustive()
+    }
+}
+
+impl UnifiedAgent {
+    // ================================================================ construction
+
+    /// A fresh, volatile agent with the canonical configuration (§2).
+    pub fn new() -> AgentResult<Self> {
+        Self::with_config(UnifiedConfig::default())
+    }
+
+    /// A fresh, volatile agent with an explicit configuration.
+    pub fn with_config(config: UnifiedConfig) -> AgentResult<Self> {
+        validate_config(&config)?;
+        // A volatile notebook still honours the config's caps: `stage_cap` is an
+        // agent property (§2), not something only the persistent open path knows.
+        let memory = LessonMemory::open_volatile()?.with_stage_cap(config.stage_cap);
+        Self::assemble(
+            config,
+            lesson_model()?,
+            None,
+            memory,
+            MemoryLayers::volatile()?,
+            OpenReport::fresh(0),
+            None,
+            None,
+        )
+    }
+
+    /// A **volatile** passive-text agent: the `passive_text_model` with one
+    /// action, `capacity` symbols, and the canonical config (§4).
+    pub fn passive(capacity: usize, noise: f64) -> AgentResult<Self> {
+        let config = UnifiedConfig::passive(capacity, noise);
+        validate_config(&config)?;
+        let model = active_inference::model::passive_text_model(capacity, noise)?;
+        Self::assemble(
+            config,
+            model,
+            None,
+            LessonMemory::open_volatile()?,
+            MemoryLayers::volatile()?,
+            OpenReport::fresh(0),
+            None,
+            None,
+        )
+    }
+
+    /// A persistent agent rooted at `dir`: memory stores, layer files, symbols.
+    ///
+    /// This opens the stores; it does **not** apply a checkpoint (there may not
+    /// be one). Use [`Self::resume`] for an exact whole-mind restore; the open
+    /// report says `session_only` so the difference is never implicit.
+    pub fn open(dir: &Path, config: UnifiedConfig) -> AgentResult<Self> {
+        validate_config(&config)?;
+        let memory = LessonMemory::open_persistent_with(dir, config.memory_options())?;
+        let mut report = OpenReport::fresh(memory.current_epoch());
+        report.exact = false;
+        report.session_only = true;
+        report.next_trial = memory.peek_trial();
+        report.notes.push(
+            "opened the stores at this root without applying a checkpoint; use resume() for an \
+             exact whole-mind restore"
+                .to_owned(),
+        );
+        let layers = MemoryLayers::open(&dir.join("layers"))?;
+        let text = TextChannel::load(&dir.join(MODEL_SYMBOLS_FILE), config.text_alphabet_capacity)?;
+        let mut agent = Self::assemble(
+            config,
+            lesson_model()?,
+            None,
+            memory,
+            layers,
+            report,
+            None,
+            None,
+        )?;
+        if let Some(text) = text {
+            agent.text = text;
+            agent.report.symbols_loaded = true;
+        }
+        agent.opened_from = Some(dir.to_path_buf());
+        agent.sync_trial_cursor();
+        Ok(agent)
+    }
+
+    /// Resumes a whole mind from a checkpoint directory (§6.3 order).
+    ///
+    /// Normative order: parse `AIWM` → `ALPH1` → `EMST` → `ESNP` → open memory →
+    /// cross-validate (`eta` equality, belief dimension vs `n_states`, config
+    /// equality) → construct the agent. The engine snapshot is applied lazily at
+    /// the first step, because engines are per-run (§1 R1).
+    pub fn resume(
+        dir: &Path,
+        config: UnifiedConfig,
+        allow_config_change: bool,
+    ) -> AgentResult<Self> {
+        validate_config(&config)?;
+        // 1–4: parse and validate every artifact before anything is built.
+        let checkpoint = UnifiedCheckpoint::read(dir)?;
+        let mut notes = Vec::new();
+        let mut config_override = false;
+        if checkpoint.config_digest != 0 && checkpoint.config_digest != config.digest() {
+            if !allow_config_change {
+                return Err(AgentError::ConfigMismatch {
+                    recorded: checkpoint.config_digest,
+                    opening: config.digest(),
+                });
+            }
+            config_override = true;
+            notes.push(format!(
+                "configuration overridden by the caller: checkpoint {:016x}, opening {:016x}",
+                checkpoint.config_digest,
+                config.digest()
+            ));
+        }
+        // 5: the stores (manifest verify-before-sync happens inside).
+        let memory = UnifiedCheckpoint::open_memory(dir, config.memory_options())?;
+        let recovered = memory.journal_recovered();
+        // Cross-validate before constructing the agent (§6.3 step 4–5).
+        let model = SparseGenerativeModel::from_bytes(&checkpoint.factors)?;
+        let n_states = model.n_states();
+        // The resume must reconstruct the *same shape* the model has: a
+        // checkpoint of a passive-text model cannot be resumed under a lesson
+        // configuration and vice versa, because the factor dimensions are fixed.
+        // A passive-text checkpoint's alphabet must still fit the opening
+        // configuration: a symbol id is a state index, so a smaller alphabet would
+        // silently truncate the model the checkpoint describes (§4.2's hard bound).
+        if model.n_actions() == 1 && config.text_alphabet_capacity < model.n_observations() {
+            return Err(AgentError::RestoreMismatch {
+                detail: format!(
+                    "model holds {} symbols but the configuration's alphabet is {} (the alphabet is never resized)",
+                    model.n_observations(),
+                    config.text_alphabet_capacity
+                ),
+            });
+        }
+        let mut engine_snapshot = None;
+        if let Some(episode) = &checkpoint.snapshot {
+            let emotion =
+                checkpoint
+                    .emotion
+                    .as_ref()
+                    .ok_or_else(|| AgentError::RestoreMismatch {
+                        detail:
+                            "an episode snapshot without an emotion state is not a v2 checkpoint"
+                                .to_owned(),
+                    })?;
+            engine_snapshot = Some(episode.restore(emotion, n_states)?);
+        }
+        if let Some(emotion) = &checkpoint.emotion {
+            if !emotion.exact {
+                notes.push(
+                    "emotion state was an EMST v1 file: its config, params and eta were defaulted"
+                        .to_owned(),
+                );
+            }
+            if emotion.eta.to_bits() != config.eta.to_bits() {
+                return Err(AgentError::RestoreMismatch {
+                    detail: format!(
+                        "checkpoint eta {} differs from the opening configuration's {}",
+                        emotion.eta, config.eta
+                    ),
+                });
+            }
+        }
+        let evidence = match &checkpoint.evidence {
+            Some(bytes) => Some(crate::memory::decode_evidence(bytes)?),
+            None => None,
+        };
+        let text = TextChannel::load(&dir.join(MODEL_SYMBOLS_FILE), config.text_alphabet_capacity)?;
+        if text.is_none() {
+            notes.push(
+                "no symbols.sym beside the checkpoint: the discovered alphabet starts empty"
+                    .to_owned(),
+            );
+        }
+        let layers = MemoryLayers::open(&dir.join("layers"))?;
+        let exact = checkpoint.is_exact() && checkpoint.config_digest == config.digest();
+        let mut report = OpenReport {
+            exact,
+            legacy_emotion: checkpoint
+                .emotion
+                .as_ref()
+                .is_some_and(|emotion| !emotion.exact),
+            symbols_loaded: text.is_some(),
+            session_only: false,
+            clamp_events: 0,
+            config_override,
+            epoch: memory.current_epoch(),
+            next_trial: memory.peek_trial(),
+            notes,
+        };
+        if recovered {
+            report
+                .notes
+                .push("the journal recovered a torn tail on open (bytes dropped)".to_owned());
+        }
+        let mut agent = Self::assemble(
+            config,
+            model,
+            evidence,
+            memory,
+            layers,
+            report,
+            checkpoint.emotion,
+            checkpoint.snapshot.clone(),
+        )?;
+        if let Some(text) = text {
+            agent.text = text;
+        }
+        agent.restore_pending = engine_snapshot.is_some() && !agent.text_enabled();
+        agent.pending_snapshot = engine_snapshot;
+        agent.env_rng = checkpoint
+            .snapshot
+            .as_ref()
+            .map_or(LESSON_ENV_SEED, |snapshot| snapshot.env_rng);
+        if config_override {
+            let override_at = agent.memory.now_ns();
+            Metacognition::journal_marker(
+                agent.memory.journal_mut(),
+                OpMarkerKind::ConfigChange,
+                Actor::Metacognition,
+                override_at,
+                None,
+                format!(
+                    "resume accepted config {:016x} over checkpoint {:016x}",
+                    config.digest(),
+                    checkpoint.config_digest
+                ),
+            )?;
+            agent.memory.commit()?;
+        }
+        agent.opened_from = Some(dir.to_path_buf());
+        agent.sync_trial_cursor();
+        Ok(agent)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        config: UnifiedConfig,
+        model: SparseGenerativeModel,
+        evidence: Option<LearningEvidence>,
+        memory: LessonMemory,
+        layers: MemoryLayers,
+        report: OpenReport,
+        affect: Option<EmotionSnapshot>,
+        snapshot: Option<EpisodeSnapshot>,
+    ) -> AgentResult<Self> {
+        let mut state = AffectState::new(config.initial_precision);
+        if let Some(snapshot) = affect.as_ref() {
+            state.adopt(snapshot);
+        }
+        let prior = model.initial();
+        let next_trial = report.next_trial.min(u64::from(u32::MAX)) as u32;
+        // Continue the passive channel exactly where the notebook left it: the
+        // previous symbol is the newest stage-2 observation, the step index is
+        // the number of passive records already written, and the held belief is
+        // the checkpoint's (`ESNP`) when one was supplied. Nothing here is
+        // fabricated: every value comes from a stored record.
+        let passive_trial = memory.max_trial_in(PASSIVE_STAGE).unwrap_or(0);
+        let passive_records = memory.recall_recent(PASSIVE_STAGE, usize::MAX)?;
+        let passive_step = u32::try_from(passive_records.len()).unwrap_or(u32::MAX);
+        let previous = passive_records
+            .first()
+            .and_then(|episode| last_symbol(&episode.observation));
+        let mut passive = PassiveState::new(prior);
+        passive.previous = previous;
+        passive.observations = u64::from(passive_step);
+        if let Some(snapshot) = snapshot.as_ref()
+            && snapshot.belief.dimension() == model.n_states()
+        {
+            passive.belief = snapshot.belief.clone();
+        }
+        Ok(Self {
+            config,
+            model,
+            evidence,
+            memory,
+            layers,
+            affect: state,
+            text: TextChannel::new(config.text_alphabet_capacity),
+            metacognition: Metacognition::new(
+                config.habit_clamp,
+                config.reinforcement_delta,
+                config.clamp_burst_threshold,
+            ),
+            passive,
+            passive_trial,
+            passive_step,
+            pending_snapshot: None,
+            restore_pending: false,
+            env_rng: LESSON_ENV_SEED,
+            next_trial,
+            opened_from: None,
+            report,
+        })
+    }
+
+    fn sync_trial_cursor(&mut self) {
+        self.next_trial = self
+            .memory
+            .peek_trial()
+            .min(u64::from(u32::MAX))
+            .try_into()
+            .unwrap_or(u32::MAX);
+    }
+
+    // ================================================================ accessors
+
+    /// The canonical configuration (§2).
+    pub const fn config(&self) -> &UnifiedConfig {
+        &self.config
+    }
+
+    /// The model's state count `n`.
+    pub fn n_states(&self) -> usize {
+        self.model.n_states()
+    }
+
+    /// The model's action count `u`.
+    pub fn n_actions(&self) -> usize {
+        self.model.n_actions()
+    }
+
+    /// The model's observation count.
+    pub fn n_observations(&self) -> usize {
+        self.model.n_observations()
+    }
+
+    /// The model (read-only).
+    pub const fn model(&self) -> &SparseGenerativeModel {
+        &self.model
+    }
+
+    /// The model's `AIWM` image.
+    pub fn model_weights(&self) -> Vec<u8> {
+        self.model.to_bytes()
+    }
+
+    /// The durable lesson notebook.
+    pub const fn memory(&self) -> &LessonMemory {
+        &self.memory
+    }
+
+    /// The lesson notebook, mutably (journal and store administration).
+    pub const fn memory_mut(&mut self) -> &mut LessonMemory {
+        &mut self.memory
+    }
+
+    /// The layer kinds (the façade door, design §3 "available on demand").
+    pub const fn layers(&self) -> &MemoryLayers {
+        &self.layers
+    }
+
+    /// The layer kinds, mutably — how an on-demand caller uses them.
+    pub const fn layers_mut(&mut self) -> &mut MemoryLayers {
+        &mut self.layers
+    }
+
+    /// The text channel.
+    pub const fn text(&self) -> &TextChannel {
+        &self.text
+    }
+
+    /// The text channel, mutably.
+    pub const fn text_mut(&mut self) -> &mut TextChannel {
+        &mut self.text
+    }
+
+    /// The affect state `γ̄`/`γ̂` (design §1 R3).
+    pub const fn affect(&self) -> &AffectState {
+        &self.affect
+    }
+
+    /// The supervisor (§7/§8).
+    pub const fn metacognition(&self) -> &Metacognition {
+        &self.metacognition
+    }
+
+    /// The operation envelopes emitted so far.
+    pub fn envelopes(&self) -> &[OpEnvelope] {
+        self.metacognition.envelopes()
+    }
+
+    /// What the open loaded (§6.1).
+    pub const fn open_report(&self) -> &OpenReport {
+        &self.report
+    }
+
+    /// The directory this agent was opened from, if any.
+    pub fn opened_from(&self) -> Option<&Path> {
+        self.opened_from.as_deref()
+    }
+
+    /// The next trial number the durable cursor will hand out (§3.4).
+    pub const fn next_trial(&self) -> u32 {
+        self.next_trial
+    }
+
+    /// The frozen tool names (§8).
+    pub const fn tools(&self) -> [&'static str; 13] {
+        TOOL_NAMES
+    }
+
+    /// The journal (read-only).
+    pub const fn journal(&self) -> &Journal {
+        self.memory.journal()
+    }
+
+    /// The current lesson clock.
+    pub fn at_ns(&self) -> u64 {
+        self.memory.now_ns()
+    }
+
+    /// The current lesson clock, by value, for use as an argument while another
+    /// field of the agent is borrowed mutably.
+    fn now(&self) -> u64 {
+        self.memory.now_ns()
+    }
+
+    /// The derived semantic fold over the live log (§3.5).
+    pub fn semantics(&self) -> AgentResult<crate::memory::LessonSemantics> {
+        Ok(self.memory.build_semantics()?)
+    }
+
+    /// The evidence the agent owns (R2), for reporting.
+    pub const fn evidence(&self) -> Option<&LearningEvidence> {
+        self.evidence.as_ref()
+    }
+
+    // ================================================================ the lesson step (§3, §5.4)
+
+    /// Runs `trials × steps` steps of `stage`'s lesson with no teacher.
+    pub fn run_lesson(&mut self, stage: u8, trials: u32, steps: u32) -> AgentResult<LessonOutcome> {
+        self.run_lesson_with(stage, trials, steps, |_, _, _| None)
+    }
+
+    /// Runs a lesson, letting a teacher judge each step (design §5.4), bounded
+    /// by **real** teacher-off probes (§5.3).
+    ///
+    /// The order is §5.3's, not a per-trial approximation of it:
+    ///
+    /// 1. a teacher-off **baseline probe block** (`probe_steps` steps through
+    ///    the normal step path, no callback, `FLAG_PROBE`, never reinforced);
+    /// 2. the teaching block (`trials × steps`), each step judged by `teacher`;
+    /// 3. when the block taught something (a `+1` judgement named an action), a
+    ///    teacher-off **post-teaching probe block** measured exactly like the
+    ///    baseline;
+    /// 4. the §5.3 gate over the two blocks: the taught action's probed rate
+    ///    must rise by more than `probe_gate_margin`, strictly.
+    ///
+    /// `teacher` receives `(memory view, pending step, supervisor)` and returns
+    /// `Some(comfort)` with `comfort ∈ {-1, 0, +1}` to signal, or `None` to say
+    /// nothing. The supervisor is passed **read-only**: the design's trust
+    /// boundary is that a teacher only judges (design §2, §5.2), and every
+    /// durable write stays inside the agent. The teacher never writes `C` or
+    /// `γ̄`: it only judges, and metacognition converts the judgement into a
+    /// habit delta on factor `E` (§5.2), journaled with `caused_by` pointing at
+    /// the judged episode.
+    pub fn run_lesson_with<F>(
+        &mut self,
+        stage: u8,
+        trials: u32,
+        steps: u32,
+        mut teacher: F,
+    ) -> AgentResult<LessonOutcome>
+    where
+        F: FnMut(&LessonMemory, &PendingStep, &Metacognition) -> Option<i16>,
+    {
+        self.metacognition.ensure_running()?;
+        if steps == 0 {
+            return Err(AgentError::Model(
+                "a lesson needs at least one step".to_owned(),
+            ));
+        }
+        let mut outcome = LessonOutcome {
+            stage,
+            steps: Vec::new(),
+            probe_blocks: Vec::new(),
+            probes: Vec::new(),
+            trial_gate: Vec::new(),
+            reinforcements: 0,
+            episodes: Vec::new(),
+            envelopes: Vec::new(),
+        };
+        let run = self.metacognition.emit(
+            Actor::Baby,
+            "run_lesson",
+            self.at_ns(),
+            None,
+            None,
+            format!("stage {stage}: {trials} trials x {steps} steps"),
+        );
+        outcome.envelopes.push(run.clone());
+        let opened_at = self.now();
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Teacher,
+            opened_at,
+            None,
+            format!("run_lesson stage {stage} x {trials}x{steps}"),
+        )?;
+
+        // §5.3 step 1: the pre-teaching baseline is a real probe block, taken
+        // before any teacher judgements exist. Its steps are not "lesson steps";
+        // they are a probe, and the outcome says so by listing them under
+        // `probe_blocks`, not under `steps`.
+        //
+        // The gate's reference profile also pools the `FLAG_PROBE` episodes an
+        // earlier lesson of this agent already recorded: those steps are
+        // teacher-off by construction and predate this teaching block, so the
+        // pool is a larger, unbiased pre-teaching measurement (see
+        // `ProbeGate::reference`).
+        let reference = self.probe_reference_profile();
+        let baseline = self.run_probe_block(stage, self.config.probe_steps)?;
+        outcome.envelopes.push(self.metacognition.emit(
+            Actor::Metacognition,
+            "request_probe",
+            self.at_ns(),
+            Some(run.op_id),
+            None,
+            format!("baseline {}", baseline.summary()),
+        ));
+        outcome.probe_blocks.push(baseline);
+
+        for _ in 0..trials {
+            // A trial claims the durable cursor (§3.4): never reused, even across
+            // restarts, so numbering cannot collide.
+            let trial = self.memory.next_trial();
+            let trial = u32::try_from(trial).unwrap_or(u32::MAX);
+            self.sync_trial_cursor();
+            let cursor = self.memory.peek_trial();
+            let trial_at = self.now();
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Trial,
+                Actor::Metacognition,
+                trial_at,
+                None,
+                format!("trial {trial} opened at cursor {cursor}"),
+            )?;
+            let trial_op = self.metacognition.emit(
+                Actor::Metacognition,
+                "run_lesson",
+                self.at_ns(),
+                Some(run.op_id),
+                None,
+                format!("trial {trial} opens"),
+            );
+            outcome.envelopes.push(trial_op.clone());
+            let mut planning_marginal: Option<Vec<f64>> = None;
+            let mut tally = [0u64; 8];
+            for step in 0..steps {
+                let pending = self.prepare_step(stage, trial, step)?;
+                // Telemetry only: the trial's first-step planning marginal is
+                // compared with its realised tally below. This is not the §5.3
+                // gate (which needs a probe block) and it is never reported as one.
+                planning_marginal.get_or_insert_with(|| pending.action_distribution.clone());
+                let judgement = teacher(&self.memory, &pending, &self.metacognition);
+                let mut report = pending.step.clone();
+                if let Some(comfort) = judgement {
+                    let delta = self.signal_teacher(comfort, &report)?;
+                    report.teacher = Some(comfort);
+                    report.reinforcement = Some(delta);
+                    outcome.reinforcements += 1;
+                }
+                if let Some(slot) = tally.get_mut(usize::from(report.action)) {
+                    *slot = slot.saturating_add(1);
+                }
+                outcome.steps.push(report.clone());
+                outcome.episodes.push(report.episode_key.clone());
+            }
+            if let Some(marginal) = planning_marginal {
+                let realised = normalise_tally(&tally);
+                let forwards = realised
+                    .iter()
+                    .zip(marginal.iter())
+                    .map(|(realised, planned)| realised > planned)
+                    .collect();
+                outcome.trial_gate.push(TrialTelemetry {
+                    stage,
+                    trial,
+                    planning_marginal: marginal,
+                    realised,
+                    forwards,
+                });
+            }
+            // The trial boundary is where §5.2 reinforcement is durable and where
+            // the stage cap is applied.
+            self.memory.enforce_stage_cap(stage, self.at_ns())?;
+            self.memory.commit()?;
+        }
+
+        // §5.3 steps 2–3: the post-teaching probe runs with the teacher off and
+        // the gate compares the *same* estimator before and after. A lesson that
+        // taught nothing has nothing to gate, and says so by returning no gate.
+        let taught = teacher_signal_target(&outcome.steps);
+        if let Some(taught_action) = taught {
+            let after = self.run_probe_block(stage, self.config.probe_steps)?;
+            let mut reference = reference;
+            let baseline = outcome
+                .probe_blocks
+                .first()
+                .map(|block| block.rates.clone())
+                .unwrap_or_default();
+            combine_probe_profile(&mut reference, &baseline, 1);
+            let gate = Metacognition::probe_gate(
+                taught_action,
+                &reference,
+                &after.rates,
+                self.config.probe_gate_margin,
+            );
+            // `request_probe`'s envelope carries the block it ran and the verdict
+            // it produced (§8: "teacher-off probe block; returns gate verdict").
+            outcome.envelopes.push(self.metacognition.emit(
+                Actor::Metacognition,
+                "request_probe",
+                self.at_ns(),
+                Some(run.op_id),
+                None,
+                format!("after {}; {}", after.summary(), gate.summary()),
+            ));
+            let gate_at = self.at_ns();
+            let gate_detail = format!("probe gate: {}", gate.summary());
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Probe,
+                Actor::Metacognition,
+                gate_at,
+                None,
+                gate_detail,
+            )?;
+            outcome.probe_blocks.push(after);
+            outcome.probes.push(gate);
+        }
+
+        outcome.envelopes.push(self.metacognition.emit(
+            Actor::Baby,
+            "run_lesson",
+            self.at_ns(),
+            Some(run.op_id),
+            None,
+            format!(
+                "{} steps, {} reinforcements",
+                outcome.steps.len(),
+                outcome.reinforcements
+            ),
+        ));
+        Ok(outcome)
+    }
+
+    /// `request_probe(count)` (§8): runs a real teacher-off probe block and
+    /// reports it.
+    ///
+    /// The block is `count` steps of the stage's normal step path with
+    /// `teacher_signal = 0`, `FLAG_PROBE | FLAG_NO_TEACHER` episodes written by
+    /// `Actor::Baby` with `op = ObserveStep`, and **no reinforcement** at all:
+    /// the habit logits are captured before and after and must be identical
+    /// (§5.3: probe steps are never reinforced). The block also does not touch
+    /// `γ̄` by judgement — the only affect movement is the lesson loop's own,
+    /// running exactly as it does in any untaught step.
+    ///
+    /// The returned [`ProbeBlock`] carries the realised action tally, which is
+    /// the measurement the §5.3 gate reads for both the baseline and the
+    /// post-teaching probe.
+    pub fn request_probe(
+        &mut self,
+        stage: u8,
+        count: u32,
+        actor: Actor,
+    ) -> AgentResult<ProbeBlock> {
+        self.authorize(actor, "request_probe")?;
+        let envelope = self.metacognition.emit(
+            actor,
+            "request_probe",
+            self.at_ns(),
+            None,
+            None,
+            format!("stage {stage}: probe block of {count} step(s)"),
+        );
+        let block = self.run_probe_block(stage, count)?;
+        let block_at = self.at_ns();
+        let block_detail = format!("request_probe {} -> {}", envelope.op_id, block.summary());
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Probe,
+            actor,
+            block_at,
+            None,
+            block_detail,
+        )?;
+        Ok(block)
+    }
+
+    /// The pre-teaching reference profile for the §5.3 gate: the per-action mean
+    /// of the `FLAG_PROBE` episodes already recorded, or empty when none exist.
+    ///
+    /// Only episodes **before** this lesson's teaching block are counted (this
+    /// runs before the baseline block), so the profile is a genuine
+    /// teacher-off, pre-teaching measurement. A run with no history uses the
+    /// lesson's own baseline block alone, which is §5.3's minimal reading.
+    fn probe_reference_profile(&self) -> Vec<f64> {
+        let mut tally = vec![0u64; self.model.n_actions()];
+        for episode in self.memory.all_episodes() {
+            if !episode.is_probe() {
+                continue;
+            }
+            if let Some(slot) = tally.get_mut(usize::from(episode.action)) {
+                *slot = slot.saturating_add(1);
+            }
+        }
+        normalise_tally(&tally)
+    }
+
+    /// The body of a probe block (shared by the tool and the lesson's gate).
+    ///
+    /// `count == 0` uses the config's `probe_steps`; both zero is a config error
+    /// rather than an empty block (an empty block could not measure anything).
+    fn run_probe_block(&mut self, stage: u8, count: u32) -> AgentResult<ProbeBlock> {
+        self.metacognition.ensure_running()?;
+        let steps = if count == 0 {
+            self.config.probe_steps
+        } else {
+            count
+        };
+        if steps == 0 {
+            return Err(AgentError::Model(
+                "a probe block needs at least one step".to_owned(),
+            ));
+        }
+        let trial = self.memory.next_trial();
+        let trial = u32::try_from(trial).unwrap_or(u32::MAX);
+        self.sync_trial_cursor();
+        let habit_logits_before = self.model.factor_e().action_logits().to_vec();
+        let expected_precision_before = self.affect.expected;
+        let mut tally: Vec<u64> = vec![0; self.model.n_actions()];
+        let mut episodes = Vec::with_capacity(steps as usize);
+        let mut first_observation = None;
+        for step in 0..steps {
+            let pending = self.prepare_step_flags(stage, trial, step, true)?;
+            // No teacher callback is ever invoked here: the probe's signal is
+            // zero, its episode is flagged, and `signal_teacher` is not called.
+            first_observation.get_or_insert(pending.step.observation);
+            if let Some(slot) = tally.get_mut(usize::from(pending.step.action)) {
+                *slot = slot.saturating_add(1);
+            }
+            episodes.push(pending.step.episode_key.clone());
+        }
+        let habit_logits_after = self.model.factor_e().action_logits().to_vec();
+        let rates = normalise_tally(&tally);
+        let block = ProbeBlock {
+            stage,
+            trial,
+            first_observation: first_observation.unwrap_or(0),
+            steps,
+            tally,
+            rates,
+            episodes: episodes.clone(),
+            expected_precision_before,
+            expected_precision_after: self.affect.expected,
+            habit_logits_before,
+            habit_logits_after,
+        };
+        self.memory.commit()?;
+        Ok(block)
+    }
+
+    /// Performs one step of a lesson **before** the teacher judges it.
+    ///
+    /// This is §5.4's order made callable: filter → predict → plan → act →
+    /// observe → learn → affect → episode, with the teacher's judgement as the
+    /// next, separate call ([`Self::signal_teacher`]).
+    pub fn prepare_step(&mut self, stage: u8, trial: u32, step: u32) -> AgentResult<PendingStep> {
+        self.prepare_step_flags(stage, trial, step, false)
+    }
+
+    /// [`Self::prepare_step`] with the probe bit made explicit.
+    ///
+    /// `probe = true` is §5.3's teacher-off step: the same pipeline with
+    /// `FLAG_PROBE` set on the record (alongside `FLAG_NO_TEACHER`). It is used
+    /// only by [`Self::run_probe_block`], which never calls a teacher.
+    fn prepare_step_flags(
+        &mut self,
+        stage: u8,
+        trial: u32,
+        step: u32,
+        probe: bool,
+    ) -> AgentResult<PendingStep> {
+        self.metacognition.ensure_running()?;
+        let config = self.config.engine_config();
+        let observation = self.environment_observation(stage, step);
+        let step_report = {
+            // The engine lives inside this block only (§1 R1). Continuity across
+            // steps is carried by **data** — the previous engine's snapshot — not
+            // by a stored engine, exactly as §5.2 step 5 describes (flush, drop,
+            // recreate, restore). The learner is seeded with the agent's
+            // authoritative evidence and exports it back before the borrow ends
+            // (§1 R2).
+            let mut engine = Engine::new(&mut self.model, config)?;
+            if let Some(snapshot) = self.pending_snapshot.take() {
+                engine.restore_snapshot(&snapshot)?;
+            }
+            self.restore_pending = false;
+            if let Some(evidence) = &self.evidence {
+                engine.learner_mut().restore_evidence(evidence)?;
+            }
+            let step_report = engine.step(usize::from(observation))?;
+            let evidence = engine.learner().export_evidence();
+            engine.flush()?;
+            self.evidence = Some(evidence);
+            // The snapshot is taken before the engine is dropped, so the next
+            // step resumes this exact belief/action/evidence/RNG.
+            let snapshot = engine.snapshot();
+            // The same snapshot supplies the **whole** affect image for `EMST`:
+            // the discrete precisions and the continuous `(t, u, m, P, ℓ)` all
+            // come from the engine that just ran. Keeping only γ̄/γ̂ here would
+            // make a checkpoint reopen the continuous subsystem at its initial
+            // condition, and the resumed run would diverge from the
+            // uninterrupted one on the very next step's γ̂.
+            self.affect.expected = snapshot.expected_precision;
+            self.affect.inferred = snapshot.inferred_precision;
+            self.affect.continuous = snapshot.continuous;
+            self.affect.coupled = true;
+            self.pending_snapshot = Some(snapshot);
+            step_report
+        };
+        self.apply_engine_step(&step_report);
+
+        let action = step_report.action as u16;
+        let world_outcome = self.lesson_world(stage, action, step);
+        let rewarded = world_outcome == correct_outcome(stage);
+        let at_ns = self.memory.tick();
+        let context = context_bytes(stage);
+        let mut episode = Episode::new(stage, trial, step, at_ns, context);
+        episode.actor = Actor::Baby;
+        episode.op = EpisodeOp::ObserveStep;
+        episode.action = action;
+        episode.observation = observation.to_string().into_bytes();
+        episode.world_outcome = world_outcome.to_string().into_bytes();
+        episode.teacher_signal = 0;
+        episode.flags |= FLAG_NO_TEACHER;
+        if probe {
+            // §5.3: a probe episode is flagged, untaught, and never reinforced.
+            episode.flags |= FLAG_PROBE;
+        }
+        episode.valence = step_report.valence;
+        episode.expected_precision = step_report.expected_precision;
+        episode.inferred_precision = step_report.inferred_precision;
+        episode.charge = step_report.charge;
+        episode.success = rewarded;
+        let trace = self.memory.sense(
+            memory_systems::Sense::Haptic,
+            &episode.world_outcome,
+            1,
+            at_ns,
+        )?;
+        episode.trace_ids.push(trace.id);
+        let key = self.memory.record(&episode)?;
+        self.memory.review(&key, at_ns)?;
+
+        // The layer kinds stay in step with the lesson (on demand, not
+        // critical path): the outcome lands in the long-term episodic layer.
+        let _ = self
+            .layers
+            .remember_episodic(&key, &episode.world_outcome, at_ns);
+        Ok(PendingStep {
+            step: StepReport {
+                stage,
+                trial,
+                step,
+                at_ns,
+                observation,
+                action,
+                world_outcome,
+                rewarded,
+                teacher: None,
+                reinforcement: None,
+                expected_precision: step_report.expected_precision,
+                inferred_precision: step_report.inferred_precision,
+                valence: step_report.valence,
+                charge: step_report.charge,
+                log_evidence: step_report.log_evidence,
+                episode_key: key,
+            },
+            action_distribution: step_report.action_marginal.clone(),
+            g_values: step_report.g.clone(),
+            expected_precision: step_report.expected_precision,
+            inferred_precision: step_report.inferred_precision,
+            belief_mode: step_report.belief.argmax().0 as u16,
+            candidates: step_report.g.len(),
+        })
+    }
+
+    /// Carries one engine step's telemetry into the agent's owned affect state
+    /// (§1 R3) and reports non-finite telemetry through the supervisor (§7).
+    fn apply_engine_step(&mut self, step: &EngineStep) {
+        self.affect.expected = step.expected_precision;
+        self.affect.inferred = step.inferred_precision;
+        self.affect.coupled = true;
+        // A non-finite scalar halts the supervisor; the step is still recorded
+        // (the episode is evidence), and the next operation refuses.
+        let _ = self.metacognition.check_finite(&[
+            ("expected_precision", step.expected_precision),
+            ("inferred_precision", step.inferred_precision),
+            ("valence", step.valence),
+            ("charge", step.charge),
+            ("log_evidence", step.log_evidence),
+        ]);
+    }
+
+    /// `signal_teacher` (§5.1/§5.2): journal the judgement and apply its habit
+    /// delta to factor `E`.
+    ///
+    /// The teacher's signal is `{-1, 0, +1}` — a *judgement*, not a preference.
+    /// It never reaches `C` and never writes `γ̄`; it becomes a habit delta on
+    /// `E`, clamped to `[−4, +4]`, journaled as `OpMarker/Reinforcement` with
+    /// `caused_by` pointing at the judged episode.
+    pub fn signal_teacher(&mut self, comfort: i16, step: &StepReport) -> AgentResult<f64> {
+        if !(-1..=1).contains(&comfort) {
+            return Err(AgentError::InvalidTeacherSignal { comfort });
+        }
+        let at_ns = self.memory.tick();
+        self.metacognition.emit(
+            Actor::Teacher,
+            "signal_teacher",
+            at_ns,
+            None,
+            Some(step.episode_key.clone()),
+            format!("comfort {comfort:+} action {}", step.action),
+        );
+        // The judgement is journaled before it is applied, so a crash cannot lose
+        // the audit of a signal that changed learning.
+        self.memory.journal_mut().append(JournalEntry::OpMarker {
+            kind: OpMarkerKind::Tool,
+            actor: Actor::Teacher,
+            at_ns,
+            caused_by: Some(step.episode_key.clone()),
+            summary: format!(
+                "signal_teacher {comfort:+} action {} stage {}",
+                step.action, step.stage
+            ),
+        })?;
+        // §5.2: metacognition owns the delta table and the clamp.
+        let applied = self
+            .metacognition
+            .plan_reinforcement(step.action, comfort)?;
+        if applied != 0.0 {
+            let mut habits = self.model.factor_e().action_logits().to_vec();
+            if let Some(slot) = habits.get_mut(usize::from(step.action)) {
+                *slot = (*slot + applied).clamp(-self.config.habit_clamp, self.config.habit_clamp);
+            }
+            let habit = HabitFactor::with_policy_and_action_logits(
+                self.model.factor_e().policy_logits().to_vec(),
+                habits,
+            )?;
+            // `SparseGenerativeModel` exposes no per-factor setter, so factor E is
+            // replaced by rebuilding the model around the untouched A–D.
+            let (a, b, c, d) = (
+                self.model.factor_a().clone(),
+                self.model.factor_b().clone(),
+                self.model.factor_c().clone(),
+                self.model.factor_d().clone(),
+            );
+            self.model = SparseGenerativeModel::new(a, b, c, d, habit)?;
+        }
+        Metacognition::journal_reinforcement(
+            self.memory.journal_mut(),
+            at_ns,
+            &step.episode_key,
+            step.action,
+            applied,
+            comfort,
+        )?;
+        if applied != 0.0 {
+            // The procedural layer mirrors the habit channel (the skill is
+            // "perform this action when comforted"), on demand.
+            let _ = self
+                .layers
+                .practice(format!("habit/{}", step.action).as_bytes(), at_ns);
+        }
+        Ok(applied)
+    }
+
+    // ================================================================ passive text (§4)
+
+    /// `perceive_text`: frame one scalar's bytes and discover its symbol.
+    pub fn perceive_text(&mut self, bytes: &[u8], actor: Actor) -> AgentResult<Percept> {
+        self.authorize(actor, "perceive_text")?;
+        let at_ns = self.memory.tick();
+        let perceived = self.text.perceive(bytes, at_ns)?;
+        self.text.check_capacity(perceived.symbol)?;
+        // The raw bytes land in the iconic store when it is enabled, so the
+        // episode can be audited back to what was actually seen (§4.2 step 6).
+        let _trace_id = self
+            .memory
+            .sense(memory_systems::Sense::Iconic, bytes, 0, at_ns)
+            .ok()
+            .map(|registration| registration.id);
+        self.metacognition.emit(
+            actor,
+            "perceive_text",
+            at_ns,
+            None,
+            None,
+            format!(
+                "symbol {} ({})",
+                perceived.symbol,
+                if perceived.novel { "new" } else { "known" }
+            ),
+        );
+        if actor == Actor::Teacher {
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Tool,
+                actor,
+                at_ns,
+                None,
+                format!("perceive_text symbol {}", perceived.symbol),
+            )?;
+        }
+        Ok(Percept {
+            symbol: perceived.symbol,
+            novel: perceived.novel,
+            exposures: perceived.exposures,
+            surprise: 0.0,
+            predicted_next: 0,
+            predicted_probability: 0.0,
+            correct: false,
+            previous: self.passive.previous,
+            belief_mode: self.passive.belief.argmax().0 as u16,
+            episode_key: Vec::new(),
+            trace_id: None,
+            op_id: 0,
+        })
+    }
+
+    /// `observe_passive`: one passive observation through the text model (§4.2).
+    ///
+    /// Requires the text model (`n_actions == 1`). The observation is learned
+    /// into the likelihood only, recorded as an `EP02` stage-2 episode with
+    /// `FLAG_PASSIVE`, and the affect loop is **not** advanced.
+    pub fn observe_passive(&mut self, bytes: &[u8], actor: Actor) -> AgentResult<Percept> {
+        self.authorize(actor, "observe_passive")?;
+        if !self.text_enabled() {
+            return Err(AgentError::TextDisabled);
+        }
+        let at_ns = self.memory.tick();
+        let perceived = self.text.perceive(bytes, at_ns)?;
+        self.text.check_capacity(perceived.symbol)?;
+        // The raw bytes land in the iconic store when it is enabled, so the
+        // episode can be audited back to what was actually seen (§4.2 step 6).
+        let trace_id = self
+            .memory
+            .sense(memory_systems::Sense::Iconic, bytes, 0, at_ns)
+            .ok()
+            .map(|registration| registration.id);
+        let learning = self.config.learning_config();
+        let (mut percept, exported) = super::passive::observe(
+            &mut self.model,
+            &mut self.passive,
+            self.evidence.as_ref(),
+            &learning,
+            perceived.symbol,
+        )?;
+        self.evidence = Some(exported);
+        percept.novel = perceived.novel;
+        percept.exposures = perceived.exposures;
+        percept.trace_id = trace_id;
+        let episode = passive_episode(
+            percept.symbol,
+            percept.previous,
+            PASSIVE_STAGE,
+            self.passive_trial,
+            self.passive_step,
+            at_ns,
+            self.memory.current_epoch(),
+            percept.trace_id,
+            percept.surprise,
+        );
+        self.passive_step = self.passive_step.saturating_add(1);
+        let key = self.memory.record(&episode)?;
+        percept.episode_key = key;
+        let envelope = self.metacognition.emit(
+            actor,
+            "observe_passive",
+            at_ns,
+            None,
+            Some(percept.episode_key.clone()),
+            format!(
+                "symbol {} surprise {:.3} predicted {} ({})",
+                percept.symbol,
+                percept.surprise,
+                percept.predicted_next,
+                if percept.correct { "hit" } else { "miss" }
+            ),
+        );
+        percept.op_id = envelope.op_id;
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::ObservePassive,
+            actor,
+            at_ns,
+            Some(percept.episode_key.clone()),
+            format!("observe_passive symbol {}", percept.symbol),
+        )?;
+        self.memory.commit()?;
+        Ok(percept)
+    }
+
+    /// Whether the model is the passive-text shape (one action).
+    pub fn text_enabled(&self) -> bool {
+        self.model.n_actions() == 1
+    }
+
+    // ================================================================ tools (§8)
+
+    /// `recall_context`: the episodes of one `(stage, context)`, oldest first.
+    pub fn recall_context(
+        &mut self,
+        stage: u8,
+        context: &[u8],
+        limit: usize,
+        actor: Actor,
+    ) -> AgentResult<Vec<Episode>> {
+        self.authorize(actor, "recall_context")?;
+        let at_ns = self.memory.tick();
+        let episodes = self.memory.recall_context(stage, context, limit)?;
+        self.log_recall(actor, RecallKind::Context, &episodes, at_ns)?;
+        Ok(episodes)
+    }
+
+    /// The most recent episode of one `(stage, context)`.
+    pub fn recall_latest(
+        &mut self,
+        stage: u8,
+        context: &[u8],
+        actor: Actor,
+    ) -> AgentResult<Option<Episode>> {
+        self.authorize(actor, "recall_context")?;
+        let at_ns = self.memory.tick();
+        let episode = self.memory.recall_latest(stage, context)?;
+        let slice: Vec<Episode> = episode.iter().cloned().collect();
+        self.log_recall(actor, RecallKind::Context, &slice, at_ns)?;
+        Ok(episode)
+    }
+
+    /// `recall_recent`: the newest episodes of one stage, newest first.
+    pub fn recall_recent(
+        &mut self,
+        stage: u8,
+        limit: usize,
+        actor: Actor,
+    ) -> AgentResult<Vec<Episode>> {
+        self.authorize(actor, "recall_context")?;
+        let at_ns = self.memory.tick();
+        let episodes = self.memory.recall_recent(stage, limit)?;
+        self.log_recall(actor, RecallKind::Recent, &episodes, at_ns)?;
+        Ok(episodes)
+    }
+
+    /// `recall_by_key`: the exact episode behind a key, tombstones excluded.
+    pub fn recall_by_key(&mut self, key: &[u8], actor: Actor) -> AgentResult<Option<Episode>> {
+        self.authorize(actor, "recall_by_key")?;
+        let at_ns = self.memory.tick();
+        let episode = self.memory.recall(key)?;
+        let slice: Vec<Episode> = episode.iter().cloned().collect();
+        self.log_recall(actor, RecallKind::Key, &slice, at_ns)?;
+        Ok(episode)
+    }
+
+    fn log_recall(
+        &mut self,
+        actor: Actor,
+        kind: RecallKind,
+        episodes: &[Episode],
+        at_ns: u64,
+    ) -> AgentResult<()> {
+        let count = u32::try_from(episodes.len()).unwrap_or(u32::MAX);
+        let first = episodes.first().map(Episode::key);
+        self.metacognition.emit(
+            actor,
+            match kind {
+                RecallKind::Key => "recall_by_key",
+                _ => "recall_context",
+            },
+            at_ns,
+            None,
+            first.clone(),
+            format!("{count} episodes"),
+        );
+        // §3.3: teacher/metacognition/tool recalls ARE journaled; the baby's own
+        // internal recalls are not (the episode's `recalled_key` records them).
+        if actor != Actor::Baby {
+            self.memory
+                .journal_mut()
+                .append(JournalEntry::RecallExternal {
+                    kind,
+                    count,
+                    first,
+                    at_ns,
+                    actor,
+                })?;
+        }
+        Ok(())
+    }
+
+    /// `memory_health`: a full, attributable health report (§3, §7, §8).
+    pub fn memory_health(&mut self, actor: Actor) -> AgentResult<HealthReport> {
+        self.authorize(actor, "memory_health")?;
+        let at_ns = self.memory.tick();
+        let stats = self.memory.stats();
+        let semantics = self.memory.build_semantics()?;
+        let layers = self.layers.digest();
+        let report = HealthReport {
+            at_ns,
+            episodes: stats.episodes,
+            journal_entries: stats.journal_entries,
+            tombstones: stats.tombstones,
+            epoch: stats.epoch,
+            next_trial: stats.next_trial,
+            semantic_cells: semantics.semantic_len(),
+            procedural_cells: semantics.procedural_len(),
+            semantic_actions: semantics.cell_len(),
+            layers,
+            config_digest: self.config.digest(),
+            expected_precision: self.affect.expected,
+            inferred_precision: self.affect.inferred,
+            model_bytes: self.model.to_bytes().len(),
+            evidence_mass: self
+                .evidence
+                .as_ref()
+                .map_or(0.0, LearningEvidence::total_mass),
+            evidence_rows: self.evidence.as_ref().map_or(0, LearningEvidence::rows),
+            evidence_nnz: self.evidence.as_ref().map_or(0, LearningEvidence::nnz),
+            exact_open: self.report.exact,
+            clamp_events: self.report.clamp_events,
+            halted: self.metacognition.halted().map(|reason| reason.code()),
+            symbols: self.text.symbol_count(),
+            persistent: stats.persistent,
+        };
+        self.metacognition.emit(
+            actor,
+            "memory_health",
+            at_ns,
+            None,
+            None,
+            format!(
+                "{} episodes, {} journal entries, epoch {}",
+                report.episodes, report.journal_entries, report.epoch
+            ),
+        );
+        Ok(report)
+    }
+
+    /// `checkpoint`: write every artifact (§6.1) and journal the marker.
+    pub fn checkpoint(&mut self, dir: &Path, actor: Actor) -> AgentResult<UnifiedCheckpoint> {
+        self.authorize(actor, "checkpoint")?;
+        let at_ns = self.memory.tick();
+        let emotion = Some(self.affect.snapshot(self.config.eta, self.config.coupling));
+        let snapshot = self.snapshot_now();
+        let checkpoint = UnifiedCheckpoint::capture(
+            self.model.to_bytes(),
+            self.evidence.as_ref(),
+            emotion,
+            snapshot,
+            self.opened_from.clone(),
+            &self.config,
+        )?;
+        checkpoint.write(dir, Some(&mut self.memory))?;
+        // A checkpoint is the **whole mind** (§6.1), so the notebook travels with
+        // it: episodes, journal, manifest, and the optional trace store are
+        // exported into the same directory that `resume` reopens. Without this a
+        // resumed agent would have the model and the affect loop but an empty
+        // notebook, which is not what §6.1 composes.
+        self.memory.commit()?;
+        self.memory.export_to(dir)?;
+        if self.text.symbol_count() > 0 {
+            self.text.save(&dir.join(MODEL_SYMBOLS_FILE), at_ns)?;
+        }
+        self.metacognition.emit(
+            actor,
+            "checkpoint",
+            at_ns,
+            None,
+            None,
+            format!("artifacts under {}", dir.display()),
+        );
+        Ok(checkpoint)
+    }
+
+    /// `resume`: reports what the lazy restore will apply at the first step.
+    pub fn resume_report(&mut self, actor: Actor) -> AgentResult<bool> {
+        self.authorize(actor, "resume")?;
+        let at_ns = self.memory.tick();
+        let pending = self.restore_pending;
+        self.metacognition.emit(
+            actor,
+            "resume",
+            at_ns,
+            None,
+            None,
+            if pending {
+                "engine snapshot pending the first step".to_owned()
+            } else {
+                "no engine snapshot to apply".to_owned()
+            },
+        );
+        Ok(pending)
+    }
+
+    /// `reinforce` (metacognition only): the §5.2 procedure on a recorded episode.
+    pub fn reinforce(&mut self, key: &[u8], comfort: i16, actor: Actor) -> AgentResult<f64> {
+        self.authorize(actor, "reinforce")?;
+        let episode = self
+            .memory
+            .recall(key)?
+            .ok_or_else(|| AgentError::RestoreMismatch {
+                detail: format!(
+                    "no live episode behind key {}",
+                    crate::memory::hex_encode(key)
+                ),
+            })?;
+        let step = StepReport {
+            stage: episode.stage,
+            trial: episode.trial,
+            step: episode.step,
+            at_ns: episode.at_ns,
+            observation: 0,
+            action: episode.action,
+            world_outcome: 0,
+            rewarded: episode.success,
+            teacher: None,
+            reinforcement: None,
+            expected_precision: episode.expected_precision,
+            inferred_precision: episode.inferred_precision,
+            valence: episode.valence,
+            charge: episode.charge,
+            log_evidence: 0.0,
+            episode_key: key.to_vec(),
+        };
+        self.signal_teacher(comfort, &step)
+    }
+
+    /// `forget` (metacognition only): journaled tombstone (§3.3).
+    pub fn forget(&mut self, key: &[u8], actor: Actor) -> AgentResult<bool> {
+        self.authorize(actor, "forget")?;
+        let at_ns = self.memory.tick();
+        let removed = self.memory.forget_as(key, TombstoneReason::User, actor)?;
+        self.metacognition.emit(
+            actor,
+            "forget",
+            at_ns,
+            None,
+            Some(key.to_vec()),
+            if removed { "tombstoned" } else { "absent" },
+        );
+        if removed {
+            let _ = self
+                .layers
+                .forget(memory_systems::ExplicitKind::Episodic, key, at_ns);
+        }
+        self.memory.commit()?;
+        Ok(removed)
+    }
+
+    /// `replay` (metacognition only): re-absorb the live notebook, journaled.
+    ///
+    /// Replay re-learns each live episode in recording order with the current
+    /// model and writes one `Replay`-actor review per episode (§3.3). It invents
+    /// no experience: the episodes are the ones already recorded.
+    pub fn replay(&mut self, actor: Actor) -> AgentResult<usize> {
+        self.authorize(actor, "replay")?;
+        let at_ns = self.memory.tick();
+        let episodes = self.memory.all_episodes();
+        let config = self.config.learning_config();
+        let mut count = 0;
+        for episode in &episodes {
+            let observation = parse_symbol(&episode.observation);
+            let action = usize::from(episode.action);
+            if observation >= self.model.n_observations() || action >= self.model.n_actions() {
+                continue;
+            }
+            {
+                // Replay is a *perceptual* re-absorption: the episode's
+                // observation is filtered against the prior exactly as the
+                // lesson did, and the resulting posterior is the source state
+                // for the transition update. Using the bare initial prior as
+                // the source state would re-learn `A` from a belief that never
+                // saw the observation.
+                let mut learner = Learner::with_config(&mut self.model, config)?;
+                if let Some(evidence) = &self.evidence {
+                    learner.restore_evidence(evidence)?;
+                }
+                let prior = learner.model().initial();
+                learner.update_likelihood(&prior, observation)?;
+                let filtered = perceive::filter_step(learner.model(), &prior, action, observation)?;
+                learner.update_transition(&prior, action, &filtered.posterior)?;
+                let exported = learner.export_evidence();
+                learner.flush()?;
+                self.evidence = Some(exported);
+            }
+            // `review_as` journals the review, so the replay's own credit is
+            // auditable (§3.3).
+            self.memory
+                .review_as(&episode.key(), at_ns, Actor::Replay)?;
+            count += 1;
+        }
+        self.metacognition.emit(
+            actor,
+            "replay",
+            at_ns,
+            None,
+            None,
+            format!("{count} episodes"),
+        );
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
+            at_ns,
+            None,
+            format!("replay {count} episodes"),
+        )?;
+        self.memory.commit()?;
+        Ok(count)
+    }
+
+    /// A teacher's denied attempt: structured error **and** a journaled attempt.
+    pub fn journal_denial(
+        &mut self,
+        actor: Actor,
+        tool: &str,
+        error: &AgentError,
+    ) -> AgentResult<()> {
+        let at_ns = self.memory.now_ns();
+        Metacognition::journal_denied(self.memory.journal_mut(), at_ns, actor, tool, error.code())
+    }
+
+    /// Enforces the §8 table.
+    pub fn authorize(&self, actor: Actor, tool: &str) -> AgentResult<()> {
+        self.metacognition.authorize(actor, tool)
+    }
+
+    // ================================================================ internals
+
+    /// The `ESNP` image of the agent's episode state.
+    ///
+    /// Only what `ESNP` is defined to carry (§6.2): belief, previous action, log
+    /// evidence, step counter, both RNG streams, and the mirrored `eta`.
+    /// `continuous`/`γ̄`/`γ̂` are **not** here — they live in `EMST`.
+    fn snapshot_now(&mut self) -> Option<EpisodeSnapshot> {
+        let eta = self.config.eta;
+        // Preference: the lesson engine's own snapshot (a step has been taken),
+        // then the passive channel's held belief. One file, one running state —
+        // an agent is one of the two at a time in practice, and ESNP records
+        // whichever is live.
+        if let Some(engine) = &self.pending_snapshot {
+            return Some(EpisodeSnapshot {
+                belief: engine.belief.clone(),
+                prev_action: engine.prev_action,
+                log_evidence: engine.log_evidence,
+                steps: engine.steps,
+                engine_rng: engine.rng,
+                env_rng: self.env_rng,
+                eta,
+            });
+        }
+        Some(EpisodeSnapshot {
+            belief: self.passive.belief.clone(),
+            prev_action: None,
+            log_evidence: 0.0,
+            steps: self.passive.observations,
+            engine_rng: 0,
+            env_rng: self.env_rng,
+            eta,
+        })
+    }
+
+    /// The world's observation for one step of one stage (the lesson's
+    /// deterministic curriculum: stage 0 cycles the vowel worlds, stage 1 cycles
+    /// the word worlds onto the same observation space).
+    fn environment_observation(&self, stage: u8, step: u32) -> u16 {
+        let modulus = u32::try_from(self.model.n_observations().max(1)).unwrap_or(1);
+        u16::try_from((u32::from(stage) * 2 + step) % modulus).unwrap_or(0)
+    }
+
+    /// The world's outcome for one action (deterministic under the seed, so a
+    /// lesson is reproducible).
+    fn lesson_world(&self, stage: u8, action: u16, step: u32) -> u16 {
+        let modulus = u32::try_from(self.model.n_actions().max(1)).unwrap_or(1);
+        let target = (u32::from(stage) + step) % modulus;
+        if u32::from(action) == target {
+            correct_outcome(stage)
+        } else {
+            1 - correct_outcome(stage)
+        }
+    }
+}
+
+/// The health report `memory_health` returns (§3, §7, §8).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HealthReport {
+    /// The instant of the report.
+    pub at_ns: u64,
+    /// Live episodes.
+    pub episodes: usize,
+    /// Journal records.
+    pub journal_entries: usize,
+    /// Tombstones.
+    pub tombstones: usize,
+    /// The memory epoch.
+    pub epoch: u64,
+    /// The durable trial cursor.
+    pub next_trial: u64,
+    /// Distinct `(stage, context)` cells in the derived fold.
+    pub semantic_cells: usize,
+    /// Contexts holding a successful action.
+    pub procedural_cells: usize,
+    /// Distinct `(stage, context, action)` cells.
+    pub semantic_actions: usize,
+    /// The layer kinds' counts.
+    pub layers: LayerDigest,
+    /// The active configuration digest.
+    pub config_digest: u64,
+    /// `γ̄` now.
+    pub expected_precision: f64,
+    /// `γ̂` now.
+    pub inferred_precision: f64,
+    /// The model artifact size.
+    pub model_bytes: usize,
+    /// Evidence total mass (`0.0` before evidence exists).
+    pub evidence_mass: f64,
+    /// Evidence rows (`0` before evidence exists).
+    pub evidence_rows: usize,
+    /// Evidence non-zeros (`0` before evidence exists).
+    pub evidence_nnz: usize,
+    /// Whether the session opened exactly.
+    pub exact_open: bool,
+    /// γ̂ clamp-saturation events the supervisor has observed (§7).
+    pub clamp_events: u64,
+    /// The halt code, if halted.
+    pub halted: Option<&'static str>,
+    /// Discovered text symbols.
+    pub symbols: usize,
+    /// Whether the stores are on disk.
+    pub persistent: bool,
+}
+
+/// The lesson's model: 4 states, 3 actions, 4 observations (design §2).
+///
+/// `A` is identity-dominant with a small uniform leak (`LESSON_LIKELIHOOD_NOISE`),
+/// `B` advances the state one step of the cycle for every action, `C`/`D` are
+/// uniform, and `E` starts uniform over the three actions.
+///
+/// Both details are load-bearing, not decoration:
+///
+/// * `B` **cycles**, because the curriculum's observation advances with the step
+///   (`(2·stage + step) mod 4`). An identity `B` would hold the belief on the
+///   first state while the world moved on, and the second step would carry zero
+///   likelihood (`ZeroLikelihoodEvidence`).
+/// * `A` **leaks**, because the belief carried across a resume (or across two
+///   `run_lesson` calls, which restart the step counter at 0) can legitimately be
+///   anywhere when the next observation arrives. A pure identity `A` would make
+///   that a hard zero; the leak keeps surprise finite and learning well-defined
+///   while leaving the diagonally-dominant row the thing that gets learned.
+pub fn lesson_model() -> AgentResult<SparseGenerativeModel> {
+    let n = 4usize;
+    let u = 3usize;
+    let leak = 0.02;
+    let share = leak / (n - 1) as f64;
+    let likelihood = LikelihoodFactor::from_rows(
+        n,
+        n,
+        n,
+        (0..n)
+            .map(|state| {
+                (0..n)
+                    .map(|observation| {
+                        (
+                            observation,
+                            if observation == state {
+                                1.0 - leak
+                            } else {
+                                share
+                            },
+                        )
+                    })
+                    .collect()
+            })
+            .collect(),
+    )?;
+    // One kernel per action, each advancing the state by one step of the cycle.
+    let shift: Vec<Vec<Vec<(usize, f64)>>> = (0..u)
+        .map(|_| (0..n).map(|state| vec![((state + 1) % n, 1.0)]).collect())
+        .collect();
+    let transitions = TransitionFactor::from_action_rows(n, 1, shift)?;
+    let preferences = PreferenceFactor::uniform(n)?;
+    let initial = InitialStateFactor::uniform(n)?;
+    let habits = HabitFactor::uniform(u, u)?;
+    Ok(SparseGenerativeModel::new(
+        likelihood,
+        transitions,
+        preferences,
+        initial,
+        habits,
+    )?)
+}
+
+/// The observation that counts as the world's "correct" outcome for a stage.
+fn correct_outcome(stage: u8) -> u16 {
+    u16::from(stage % 2)
+}
+
+/// The episode context the lesson records: which stage, at a readable fixed
+/// width, so the derived fold's `(stage, context, action)` cells are stable.
+fn context_bytes(stage: u8) -> Vec<u8> {
+    format!("lesson:L/stage{stage:02}").into_bytes()
+}
+
+/// Normalises an action tally into the realised action distribution.
+fn normalise_tally(tally: &[u64]) -> Vec<f64> {
+    let total: u64 = tally.iter().sum();
+    tally
+        .iter()
+        .map(|count| {
+            if total == 0 {
+                0.0
+            } else {
+                *count as f64 / total as f64
+            }
+        })
+        .collect()
+}
+
+/// Folds `more` into a running per-action mean of `blocks` blocks.
+///
+/// `reference` starts empty (or as an existing mean) and becomes the pooled
+/// mean of the blocks it has been given; `blocks` is the number of blocks the
+/// mean currently covers (including the one being added).
+fn combine_probe_profile(reference: &mut Vec<f64>, more: &[f64], blocks: usize) {
+    if more.is_empty() {
+        return;
+    }
+    if reference.is_empty() {
+        reference.extend_from_slice(more);
+        return;
+    }
+    let blocks = blocks.max(1) as f64;
+    for (slot, value) in reference.iter_mut().zip(more.iter()) {
+        *slot = (*slot * (blocks - 1.0) + value) / blocks;
+    }
+}
+
+/// The action a teaching block's judgements comforted, if any (§5.3's gate
+/// target): the last action a `+1` judgement named, in recorded order.
+fn teacher_signal_target(steps: &[StepReport]) -> Option<u16> {
+    steps
+        .iter()
+        .rev()
+        .find(|step| step.teacher.is_some_and(|comfort| comfort > 0))
+        .map(|step| step.action)
+}
+
+/// The symbol a passive episode recorded, when its field is a symbol id.
+fn last_symbol(bytes: &[u8]) -> Option<u16> {
+    let value = parse_symbol(bytes);
+    u16::try_from(value).ok()
+}
+
+/// Parses a decimal symbol id out of an episode field, saturating on garbage.
+fn parse_symbol(bytes: &[u8]) -> usize {
+    bytes.iter().fold(0usize, |acc, byte| {
+        if byte.is_ascii_digit() {
+            acc.saturating_mul(10)
+                .saturating_add(usize::from(byte - b'0'))
+        } else {
+            acc
+        }
+    })
+}
+
+fn validate_config(config: &UnifiedConfig) -> AgentResult<()> {
+    config
+        .validate()
+        .map_err(|detail| AgentError::Model(format!("invalid unified configuration: {detail}")))
+}
+
+/// The engine configuration the lesson uses, built **explicitly** from
+/// `UnifiedConfig` (design §2: never a crate default).
+pub fn lesson_engine_config(config: &UnifiedConfig) -> EngineConfig {
+    config.engine_config()
+}
+
+/// The lesson's learning configuration, explicitly (design §2).
+pub fn lesson_learning_config(config: &UnifiedConfig) -> LearningConfig {
+    config.learning_config()
+}

@@ -9,10 +9,21 @@
 //! ```text
 //! LessonMemory
 //!   ├─ SensoryBuffer   volatile memory-systems façade (+ optional LTR1 mirror)
-//!   ├─ EpisodeStore    required  memory/episodes.lep   LEP1
+//!   ├─ EpisodeStore    required  memory/episodes.lep   LEP1 / EP02 records
+//!   ├─ Journal         required  memory/journal.jrn    JRN1
 //!   ├─ TraceStore      optional  memory/traces.ltr     LTR1
+//!   ├─ LessonSemantics derived fold over episodes (no store)
 //!   └─ MemoryManifest  required  memory/MANIFEST.json  JSON
 //! ```
+//!
+//! ## Provenance (unified design §3, D1)
+//!
+//! Every record carries `actor` and `op`; every mutation is journaled *before*
+//! it is applied — a `Review` so retention survives a restart, a `Tombstone` so
+//! a deletion is auditable, an `OpMarker` for checkpoints/config changes/
+//! reinforcement. Forgetting hides an episode from every read while keeping its
+//! audit record. Semantic and procedural views are a deterministic fold over
+//! the live episodes, never a second store.
 //!
 //! `soul-model.aiwm` (model factors) and `soul-model.alpha` (learning evidence)
 //! live beside the memory directory and are owned by [`crate::SoulModel`].
@@ -55,20 +66,26 @@ mod episodes;
 mod error;
 mod evidence;
 mod format;
+mod journal;
+mod layers;
 mod manifest;
 mod semantic;
 mod sensory;
+mod snapshot;
 mod traces;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub use emotion::{
-    EMOTION_ENCODED_LEN, EMOTION_MAGIC, EMOTION_VERSION, EmotionSnapshot, decode_emotion,
+    EMOTION_ENCODED_LEN, EMOTION_ENCODED_LEN_V1, EMOTION_HEADER_LEN, EMOTION_MAGIC,
+    EMOTION_PAYLOAD_LEN_V1, EMOTION_VERSION, EMOTION_VERSION_V1, EmotionSnapshot, decode_emotion,
     encode_emotion,
 };
 pub use episode::{
-    Episode, FLAG_NO_TEACHER, FLAG_PROBE, MAX_ENCODED_BYTES, MAX_FIELD_BYTES, MAX_KEY_BYTES,
-    MAX_TRACES, SCHEMA_VERSION, hex_decode, hex_encode,
+    Actor, EPISODE_MAGIC, EPISODE_MAGIC_V1, Episode, EpisodeOp, FLAG_NO_TEACHER, FLAG_PASSIVE,
+    FLAG_PROBE, MAX_ENCODED_BYTES, MAX_FIELD_BYTES, MAX_KEY_BYTES, MAX_REF_BYTES, MAX_TRACES,
+    SCHEMA_VERSION, SCHEMA_VERSION_V1, hex_decode, hex_encode,
 };
 pub use episodes::{
     EPISODES_MAGIC, EPISODES_VERSION, EpisodeStore, RecoveryReport, StoreStats, power_retention,
@@ -80,11 +97,18 @@ pub use evidence::{
     write_evidence_at,
 };
 pub use format::{checksum_hex, fnv1a64, write_atomic};
+pub use journal::{
+    JOURNAL_MAGIC, JOURNAL_VERSION, Journal, JournalEntry, MAX_SUMMARY_BYTES, OpMarkerKind,
+    RecallKind, TombstoneReason,
+};
+pub use layers::{LayerDigest, MemoryLayers};
 pub use manifest::{JsonValue, MANIFEST_FILE, MANIFEST_FORMAT, MemoryManifest, StoreEntry};
 pub use semantic::{
-    Contingency, LessonSemantics, Procedure, procedural_key, repeated_action_key, semantic_key,
+    Cell, Contingency, LessonSemantics, Procedure, procedural_key, procedure_strength,
+    repeated_action_key, semantic_key,
 };
 pub use sensory::{Registration, SensoryBuffer, modality_code, modality_from_code};
+pub use snapshot::{EpisodeSnapshot, SNAPSHOT_MAGIC, SNAPSHOT_VERSION};
 pub use traces::{
     DEFAULT_CAPACITY as DEFAULT_TRACE_CAPACITY, MAX_PAYLOAD as MAX_TRACE_PAYLOAD, TRACES_MAGIC,
     TRACES_VERSION, TraceRecord, TraceStore,
@@ -96,6 +120,8 @@ pub const MEMORY_DIR: &str = "memory";
 pub const EPISODES_FILE: &str = "episodes.lep";
 /// Optional raw-trace file name.
 pub const TRACES_FILE: &str = "traces.ltr";
+/// Provenance journal file name (`JRN1`).
+pub const JOURNAL_FILE: &str = "journal.jrn";
 /// Stage-checkpoint directory name.
 pub const CHECKPOINTS_DIR: &str = "checkpoints";
 
@@ -180,6 +206,14 @@ pub struct MemoryStats {
     pub checkpoints: u64,
     /// Editable store state not yet committed.
     pub dirty: bool,
+    /// Live journal entries (audit trail length).
+    pub journal_entries: usize,
+    /// Forgotten (tombstoned) episodes.
+    pub tombstones: usize,
+    /// The open-session counter.
+    pub epoch: u64,
+    /// The next trial number.
+    pub next_trial: u64,
 }
 
 /// What to export after a practice run (memory spec §12.5).
@@ -219,6 +253,7 @@ fn count_checkpoints(memory_dir: &Path) -> u64 {
 pub struct LessonMemory {
     sensory: SensoryBuffer,
     episodes: EpisodeStore,
+    journal: Journal,
     manifest: MemoryManifest,
     root: Option<PathBuf>,
     step_ns: u64,
@@ -226,6 +261,12 @@ pub struct LessonMemory {
     enabled: bool,
     stage_cap: usize,
     checkpoints: u64,
+    /// Keys forgotten at some point; every read path consults it together with
+    /// the store (a tombstoned key must miss even if the record is still there).
+    tombstones: BTreeSet<Vec<u8>>,
+    /// Next trial number to hand out; persists in the manifest so numbering
+    /// never repeats across restarts (design §3.4).
+    next_trial: u64,
 }
 
 impl LessonMemory {
@@ -234,6 +275,7 @@ impl LessonMemory {
         Ok(Self {
             sensory: SensoryBuffer::volatile()?,
             episodes: EpisodeStore::volatile(),
+            journal: Journal::volatile(),
             manifest: MemoryManifest::new(0),
             root: None,
             step_ns: DEFAULT_STEP_NS,
@@ -241,6 +283,8 @@ impl LessonMemory {
             enabled: true,
             stage_cap: 0,
             checkpoints: 0,
+            tombstones: BTreeSet::new(),
+            next_trial: 0,
         })
     }
 
@@ -264,6 +308,10 @@ impl LessonMemory {
         std::fs::create_dir_all(&memory_dir)
             .map_err(|source| MemoryError::io("creating memory directory", source))?;
         let (episodes, episodes_recovery) = EpisodeStore::open(&memory_dir.join(EPISODES_FILE))?;
+        // The journal opens before anything is applied: it is the authority on
+        // reviews and tombstones, and a torn tail is repaired here exactly like
+        // the episode log's.
+        let journal = Journal::open(&memory_dir.join(JOURNAL_FILE))?;
         let (traces, traces_recovery) = if options.enable_trace_store {
             let (store, recovery) =
                 TraceStore::open(&memory_dir.join(TRACES_FILE), options.trace_capacity)?;
@@ -293,6 +341,22 @@ impl LessonMemory {
             manifest
         });
         let clock_ns = manifest.clock_ns.max(episodes.updated_ns());
+        // Trial numbering continues across restarts (§3.4). A legacy manifest has
+        // no cursor, so it is derived from the newest recorded trial.
+        let next_trial = match manifest.next_trial {
+            manifest::NEXT_TRIAL_DERIVE => u64::from(
+                episodes
+                    .max_trial()
+                    .map_or(0, |trial| trial.saturating_add(1)),
+            ),
+            recorded => recorded.max(u64::from(
+                episodes
+                    .max_trial()
+                    .map_or(0, |trial| trial.saturating_add(1)),
+            )),
+        };
+        let tombstones: BTreeSet<Vec<u8>> =
+            journal.tombstones().map(|(key, ..)| key.to_vec()).collect();
         let step_ns = if options.step_ns_explicit {
             options.step_ns.max(1)
         } else if manifest.step_ns != 0 {
@@ -303,6 +367,7 @@ impl LessonMemory {
         let mut memory = Self {
             sensory,
             episodes,
+            journal,
             manifest,
             root: Some(dir.to_path_buf()),
             step_ns,
@@ -310,6 +375,8 @@ impl LessonMemory {
             enabled: true,
             stage_cap: options.max_episodes_per_stage,
             checkpoints: count_checkpoints(&memory_dir),
+            tombstones,
+            next_trial,
         };
         // When a manifest existed on disk, verify it against the just-loaded
         // stores BEFORE syncing. Sync rewrites entries from live stats, so
@@ -326,6 +393,31 @@ impl LessonMemory {
             )?;
         }
         memory.sync_manifest_stores();
+        // Retention is rebuilt from the journal, so review credit survives the
+        // restart (design §3.3). A review entry for a key that no longer exists
+        // (forgotten, or compacted away) is simply skipped.
+        let mut tallies: BTreeMap<Vec<u8>, (u64, u64)> = BTreeMap::new();
+        for (key, at_ns, _) in memory.journal.reviews() {
+            let entry = tallies.entry(key.to_vec()).or_insert((0, at_ns));
+            entry.0 = entry.0.saturating_add(1);
+            entry.1 = at_ns;
+        }
+        for (key, (count, last_review_ns)) in tallies {
+            memory.episodes.restore_review(&key, count, last_review_ns);
+        }
+        // Escape hatch for a crash between a journal append and the store
+        // commit: a tombstoned record still present on disk is dropped now.
+        let tombstoned = memory.tombstones.clone();
+        if memory.episodes.apply_tombstones(&tombstoned) > 0 {
+            memory.episodes.commit(memory.clock_ns)?;
+        }
+        // Every persistent open takes a new epoch (§3.4) and publishes it with
+        // the first commit; the bump is recorded in the manifest immediately so
+        // a crash before the first commit cannot repeat the epoch.
+        memory.manifest.epoch = memory.manifest.epoch.saturating_add(1);
+        memory.manifest.next_trial = memory.next_trial;
+        memory.manifest.legacy = false;
+        memory.manifest.write(&memory_dir.join(MANIFEST_FILE))?;
         // Put the restored register on the lesson clock, so trace decay is
         // evaluated "now" rather than at the newest surviving trace.
         memory.sensory.advance(memory.clock_ns);
@@ -432,6 +524,11 @@ impl LessonMemory {
     }
 
     /// Writes one episode and returns its key.
+    ///
+    /// The record's `actor` and `op` are whatever the caller set (they default to
+    /// `System` / `ObserveStep`, the pre-provenance meaning). A record whose
+    /// `epoch` is 0 is stamped with the memory's own epoch, so no live record is
+    /// ever ambiguous about the session that wrote it (design §3.2/§3.4).
     pub fn record(&mut self, episode: &Episode) -> MemoryResult<Vec<u8>> {
         if !self.enabled {
             return Err(MemoryError::Invalid("memory is off"));
@@ -439,7 +536,11 @@ impl LessonMemory {
         if episode.at_ns > self.clock_ns {
             self.advance_to(episode.at_ns);
         }
-        let key = self.episodes.record(episode, episode.at_ns)?;
+        let mut episode = episode.clone();
+        if episode.epoch == 0 {
+            episode.epoch = self.current_epoch();
+        }
+        let key = self.episodes.record(&episode, episode.at_ns)?;
         self.manifest.stage = episode.stage;
         self.manifest.trial = episode.trial;
         self.manifest.step = episode.step;
@@ -449,9 +550,72 @@ impl LessonMemory {
         Ok(key)
     }
 
-    /// Exact lookup by episode key.
+    /// The open-session counter every record written now carries (§3.4).
+    pub const fn current_epoch(&self) -> u64 {
+        self.manifest.epoch
+    }
+
+    /// The next trial number, and a bump. Trial numbering is monotonic across
+    /// restarts, so two runs never share a trial number (design §3.4).
+    pub fn next_trial(&mut self) -> u64 {
+        let trial = self.next_trial;
+        self.next_trial = self.next_trial.saturating_add(1);
+        self.manifest.next_trial = self.next_trial;
+        trial
+    }
+
+    /// The trial number the next call to [`Self::next_trial`] would return.
+    pub const fn peek_trial(&self) -> u64 {
+        self.next_trial
+    }
+
+    /// Pins the next trial number (never backwards).
+    ///
+    /// This is the one seam the **legacy** `SoulModel::practice_with` uses to keep
+    /// its documented per-run trial numbering (`0..episodes` inside a run) while
+    /// the unified agent consumes the durable cursor through
+    /// [`Self::next_trial`], so numbering still never repeats across restarts on
+    /// the unified path (design §3.4).
+    pub fn align_trial(&mut self, next: u64) {
+        self.next_trial = self.next_trial.max(next);
+        self.manifest.next_trial = self.next_trial;
+    }
+
+    /// The provenance journal (read-only).
+    pub const fn journal(&self) -> &Journal {
+        &self.journal
+    }
+
+    /// The provenance journal (mutable): append audit entries.
+    pub const fn journal_mut(&mut self) -> &mut Journal {
+        &mut self.journal
+    }
+
+    /// Whether `key` was forgotten (a tombstone exists for it).
+    pub fn is_tombstoned(&self, key: &[u8]) -> bool {
+        self.tombstones.contains(key)
+    }
+
+    /// Every tombstoned key, in key order — the audit of what memory no longer
+    /// reads.
+    pub fn tombstones(&self) -> impl Iterator<Item = &[u8]> {
+        self.tombstones.iter().map(Vec::as_slice)
+    }
+
+    /// Keeps only the tombstoned episodes of a slice.
+    fn drop_tombstoned(&self, episodes: Vec<Episode>) -> Vec<Episode> {
+        if self.tombstones.is_empty() {
+            return episodes;
+        }
+        episodes
+            .into_iter()
+            .filter(|episode| !self.tombstones.contains(&episode.key()))
+            .collect()
+    }
+
+    /// Exact lookup by episode key. A tombstoned key always misses.
     pub fn recall(&self, key: &[u8]) -> MemoryResult<Option<Episode>> {
-        if !self.enabled {
+        if !self.enabled || self.tombstones.contains(key) {
             return Ok(None);
         }
         Ok(self.episodes.recall(key).cloned())
@@ -467,12 +631,18 @@ impl LessonMemory {
         if !self.enabled {
             return Ok(Vec::new());
         }
-        Ok(self
+        // Read one extra slot per tombstone so a filtered result still fills the
+        // caller's limit.
+        let wanted = limit.saturating_add(self.tombstones.len());
+        let episodes = self
             .episodes
-            .recall_context(stage, context, limit)
+            .recall_context(stage, context, wanted)
             .into_iter()
             .cloned()
-            .collect())
+            .collect();
+        let mut filtered = self.drop_tombstoned(episodes);
+        filtered.truncate(limit);
+        Ok(filtered)
     }
 
     /// The `limit` newest episodes of one stage, newest first.
@@ -480,12 +650,16 @@ impl LessonMemory {
         if !self.enabled {
             return Ok(Vec::new());
         }
-        Ok(self
+        let wanted = limit.saturating_add(self.tombstones.len());
+        let episodes = self
             .episodes
-            .recall_recent(stage, limit)
+            .recall_recent(stage, wanted)
             .into_iter()
             .cloned()
-            .collect())
+            .collect();
+        let mut filtered = self.drop_tombstoned(episodes);
+        filtered.truncate(limit);
+        Ok(filtered)
     }
 
     /// The most recent episode of one context.
@@ -493,33 +667,98 @@ impl LessonMemory {
         if !self.enabled {
             return Ok(None);
         }
-        Ok(self.episodes.latest_in_context(stage, context).cloned())
+        let mut contexted = self.recall_context(stage, context, usize::MAX)?;
+        // Newest first, then the first live one.
+        contexted.sort_by(|a, b| b.at_ns.cmp(&a.at_ns).then_with(|| b.key().cmp(&a.key())));
+        Ok(contexted.into_iter().next())
     }
 
     /// Marks one episode as reviewed at `at_ns`, strengthening retention.
+    ///
+    /// The journal entry is appended **before** the in-memory index moves, so a
+    /// crash cannot lose the audit of a review that happened. Returns
+    /// [`MemoryError::Key`] for a tombstoned or unknown key.
     pub fn review(&mut self, key: &[u8], at_ns: u64) -> MemoryResult<()> {
+        self.review_as(key, at_ns, Actor::System)
+    }
+
+    /// [`Self::review`] attributed to an actor.
+    pub fn review_as(&mut self, key: &[u8], at_ns: u64, actor: Actor) -> MemoryResult<()> {
         if !self.enabled {
             return Err(MemoryError::Invalid("memory is off"));
         }
+        if self.tombstones.contains(key) {
+            return Err(MemoryError::Key(
+                "episode was forgotten; review refused".to_owned(),
+            ));
+        }
+        if self.episodes.recall(key).is_none() {
+            return Err(MemoryError::Key("unknown episode key".to_owned()));
+        }
+        self.journal.append(JournalEntry::Review {
+            key: key.to_vec(),
+            at_ns,
+            actor,
+        })?;
         self.episodes.review(key, at_ns)
     }
 
     /// Power-law retention of one episode at the current clock, in `(0, 1]`.
+    ///
+    /// A forgotten episode has no retention to report.
     pub fn retention(&self, key: &[u8]) -> MemoryResult<f64> {
+        if self.tombstones.contains(key) {
+            return Err(MemoryError::Key(
+                "episode was forgotten; no retention".to_owned(),
+            ));
+        }
         self.episodes.retention(key, self.clock_ns)
     }
 
     /// Power-law retention of one episode at an explicit instant.
     pub fn retention_at(&self, key: &[u8], at_ns: u64) -> MemoryResult<f64> {
+        if self.tombstones.contains(key) {
+            return Err(MemoryError::Key(
+                "episode was forgotten; no retention".to_owned(),
+            ));
+        }
         self.episodes.retention(key, at_ns)
     }
 
-    /// Removes one episode. Returns whether it existed.
+    /// Removes one episode and journals a tombstone (`reason = User`).
+    ///
+    /// Returns whether the episode existed. The tombstone is written even when
+    /// the record was already gone, so the deletion stays auditable.
     pub fn forget(&mut self, key: &[u8]) -> MemoryResult<bool> {
+        self.forget_as(key, TombstoneReason::User, Actor::System)
+    }
+
+    /// [`Self::forget`] with an explicit reason and actor (the metacognition
+    /// `forget` tool and the cap both route here).
+    pub fn forget_as(
+        &mut self,
+        key: &[u8],
+        reason: TombstoneReason,
+        actor: Actor,
+    ) -> MemoryResult<bool> {
         if !self.enabled {
             return Ok(false);
         }
-        self.episodes.forget(key, self.clock_ns)
+        // Journal first: the tombstone is the authority if the store commit below
+        // never happens (it is re-applied on open).
+        self.journal.append(JournalEntry::Tombstone {
+            key: key.to_vec(),
+            at_ns: self.clock_ns,
+            actor,
+            reason,
+        })?;
+        self.tombstones.insert(key.to_vec());
+        let existed = self.episodes.forget(key, self.clock_ns)?;
+        if !existed {
+            // The record was already absent; rebuild nothing, but keep the audit.
+            return Ok(false);
+        }
+        Ok(true)
     }
 
     /// Replays the newest `limit` episodes of one stage through `apply`, newest first.
@@ -536,6 +775,13 @@ impl LessonMemory {
         for episode in &episodes {
             apply(episode);
             let key = episode.key();
+            // Replay reviews what it replays, and the review is journaled so the
+            // credit survives a restart (design §3.3).
+            self.journal.append(JournalEntry::Review {
+                key: key.clone(),
+                at_ns: at,
+                actor: Actor::Replay,
+            })?;
             let _ = self.episodes.review(&key, at);
         }
         Ok(episodes.len())
@@ -563,11 +809,72 @@ impl LessonMemory {
             .collect();
         let mut forgotten = 0;
         for key in oldest {
+            // One tombstone per evicted episode, reason `Cap` (design §3.3).
+            self.journal.append(JournalEntry::Tombstone {
+                key: key.clone(),
+                at_ns,
+                actor: Actor::Metacognition,
+                reason: TombstoneReason::Cap,
+            })?;
+            self.tombstones.insert(key.clone());
             if self.episodes.forget(&key, at_ns)? {
                 forgotten += 1;
             }
         }
         Ok(forgotten)
+    }
+
+    /// Every live episode, in key (time) order, tombstones excluded.
+    ///
+    /// This is the whole log as one slice: the deterministic fold that derives
+    /// semantic/procedural views (design §3.5) needs exactly this, and so do
+    /// audit queries. It is a full scan by construction and is documented as
+    /// such — the lesson's hot path uses the keyed queries instead.
+    pub fn all_episodes(&self) -> Vec<Episode> {
+        self.drop_tombstoned(self.episodes.iter().cloned().collect())
+    }
+
+    /// Rebuilds the derived semantic/procedural fold from the live log.
+    ///
+    /// Idempotent and order-independent, so a restart reproduces the session's
+    /// views bit-for-bit (design §3.5).
+    pub fn build_semantics(&self) -> MemoryResult<LessonSemantics> {
+        LessonSemantics::rebuild(self.episodes.iter(), &self.tombstones)
+    }
+
+    /// The highest trial number recorded in one stage, tombstones excluded.
+    pub fn max_trial_in(&self, stage: u8) -> Option<u32> {
+        self.episodes
+            .recall_recent(stage, usize::MAX)
+            .into_iter()
+            .filter(|episode| !self.tombstones.contains(&episode.key()))
+            .map(|episode| episode.trial)
+            .max()
+    }
+
+    /// Applies this stage's episode bound now, if one is configured.
+    ///
+    /// `record` already enforces the bound after every write; this entry point
+    /// exists for callers (the unified agent, a teacher tool) that want to cap
+    /// explicitly at a trial boundary.
+    pub fn enforce_stage_cap(&mut self, stage: u8, at_ns: u64) -> MemoryResult<usize> {
+        self.enforce_cap(stage, self.stage_cap, at_ns)
+    }
+
+    /// Whether the journal recovered a torn tail on the last open.
+    pub fn journal_recovered(&self) -> bool {
+        self.journal.truncated_bytes() != 0 || self.journal.header_rebuilt()
+    }
+
+    /// Applies an agent-level growth policy to an already-open notebook.
+    ///
+    /// `open_persistent_with` takes the cap through `MemoryOpenOptions`; a
+    /// volatile notebook (and any notebook whose cap the agent owns) needs the
+    /// same bound applied after the fact. `0` keeps it unbounded.
+    #[must_use]
+    pub fn with_stage_cap(mut self, cap: usize) -> Self {
+        self.stage_cap = cap;
+        self
     }
 
     /// The number of live episodes in one stage.
@@ -592,6 +899,10 @@ impl LessonMemory {
             self.manifest.created_ns = self.clock_ns;
         }
         self.manifest.generation = generation;
+        self.manifest.next_trial = self.next_trial;
+        self.manifest.legacy = false;
+        // Journal entries are already durable (each append syncs), so a commit
+        // only has to record the epoch and the trial cursor.
         self.manifest
             .write(&root.join(MEMORY_DIR).join(MANIFEST_FILE))?;
         Ok(())
@@ -633,6 +944,10 @@ impl LessonMemory {
             trace_store_persistent: self.sensory.traces_are_persistent(),
             checkpoints: self.checkpoints,
             dirty: self.episodes.is_dirty(),
+            journal_entries: self.journal.len(),
+            tombstones: self.tombstones.len(),
+            epoch: self.manifest.epoch,
+            next_trial: self.next_trial,
         }
     }
 
@@ -678,19 +993,39 @@ impl LessonMemory {
         let memory_dir = export_root.join(MEMORY_DIR);
         std::fs::create_dir_all(&memory_dir)
             .map_err(|source| MemoryError::io("creating export memory directory", source))?;
-        let source_dir = self
-            .memory_dir()
-            .ok_or(MemoryError::Invalid("source memory is volatile"))?;
-        for name in [EPISODES_FILE, MANIFEST_FILE, TRACES_FILE] {
-            let from = source_dir.join(name);
-            if !from.is_file() {
-                continue;
+        match self.memory_dir() {
+            // Persisted notebook: each store already has its own file, so the
+            // export is a copy of exactly those bytes.
+            Some(source_dir) => {
+                for name in [EPISODES_FILE, JOURNAL_FILE, MANIFEST_FILE, TRACES_FILE] {
+                    let from = source_dir.join(name);
+                    if !from.is_file() {
+                        continue;
+                    }
+                    let to = memory_dir.join(name);
+                    let bytes = std::fs::read(&from)
+                        .map_err(|source| MemoryError::io("reading store for export", source))?;
+                    write_atomic(&to, &bytes)?;
+                    report.push(&to);
+                }
             }
-            let to = memory_dir.join(name);
-            let bytes = std::fs::read(&from)
-                .map_err(|source| MemoryError::io("reading store for export", source))?;
-            write_atomic(&to, &bytes)?;
-            report.push(&to);
+            // Volatile notebook: there is nothing to copy, but a checkpoint that
+            // silently dropped the episodes would not be the whole mind (§6.1).
+            // The stores are asked for their own full images instead, so the same
+            // readers open the export.
+            None => {
+                let episodes = memory_dir.join(EPISODES_FILE);
+                self.episodes.write_image(&episodes)?;
+                report.push(&episodes);
+                let journal = memory_dir.join(JOURNAL_FILE);
+                self.journal.write_image(&journal)?;
+                report.push(&journal);
+                let manifest = memory_dir.join(MANIFEST_FILE);
+                write_atomic(&manifest, self.manifest.to_json().as_bytes())?;
+                report.push(&manifest);
+                // A volatile notebook has no trace mirror to copy, and the
+                // manifest therefore lists none: the absent store is explicit.
+            }
         }
         Ok(report)
     }
@@ -772,6 +1107,21 @@ impl LessonMemory {
 
     fn sync_manifest_stores(&mut self) {
         self.manifest.step_ns = self.step_ns;
+        // A volatile notebook starts with no store index at all; describe the
+        // required stores before syncing them, so a checkpoint export of a
+        // memory-only session still records what it wrote.
+        if self.manifest.store("episodes").is_none() {
+            self.manifest.stores.insert(
+                0,
+                StoreEntry::required("episodes", EPISODES_FILE, "LEP2", EPISODES_VERSION),
+            );
+        }
+        if self.manifest.store("journal").is_none() {
+            self.manifest.stores.insert(
+                1,
+                StoreEntry::required("journal", JOURNAL_FILE, "JRN1", JOURNAL_VERSION),
+            );
+        }
         let episodes = &self.episodes;
         let stats = episodes.stats();
         let entry = self
@@ -835,12 +1185,12 @@ mod tests {
         let at = memory.tick();
         let mut episode = Episode::new(stage, trial, step, at, context.to_vec());
         episode.action = (step % 2) as u16;
-        episode.world_outcome = if step % 2 == 0 {
+        episode.world_outcome = if step.is_multiple_of(2) {
             b"good".to_vec()
         } else {
             b"bad".to_vec()
         };
-        episode.success = step % 2 == 0;
+        episode.success = step.is_multiple_of(2);
         episode
     }
 

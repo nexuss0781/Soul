@@ -312,8 +312,8 @@ pub use model::{
     Prob, STRICT_SIMPLEX_TOLERANCE, SparseDirichlet, SparseGenerativeModel, SparseMat, SparseVec,
     State, TransitionFactor, VfeReport, crc32_ieee, digamma, epistemic_foraging_world,
     ergodic_chain_world, grid_2d_world, kronecker_sparse_mats, line_world, log_softmax, logsumexp,
-    normalize_weights_in_place, shannon_entropy_masses, softmax, validate_and_normalize_simplex,
-    validate_finite_slice,
+    normalize_weights_in_place, passive_text_model, shannon_entropy_masses, softmax,
+    validate_and_normalize_simplex, validate_finite_slice,
 };
 pub use perceive::{
     FilterStep, OnlineFilter, PerceptionError, PerceptionResult, filter, filter_initial,

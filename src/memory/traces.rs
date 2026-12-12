@@ -400,7 +400,7 @@ mod tests {
             modality: 2,
             kind: 1,
             onset_ns: id * 1_000_000_000,
-            payload: if id % 2 == 0 {
+            payload: if id.is_multiple_of(2) {
                 b"good".to_vec()
             } else {
                 b"bad".to_vec()
