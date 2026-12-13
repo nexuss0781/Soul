@@ -272,7 +272,7 @@ A slew limit is still *permitted* as an optional transient-shaping device (by `C
 
 ### §2.6 C5 — Change Detector
 
-**Discharges:** Thm 6.3 (GLR suffix-minimum reduction), Prop 6.8 + Cor 6.9 (windowed exactness), Prop 6.6 (what to monitor).
+**Discharges:** Thm 6.3 (GLR suffix-minimum reduction), **Thm 6.10 (exact alarm, `O(log² T)`)**, **Thm 6.11 (exact maximum and localiser)**, Prop 6.8 + Cor 6.9 (windowed exactness, memory-constrained mode), Prop 6.6 (what to monitor).
 
 **Owns:** the candidate stack (or window), the threshold `h`, and the monitored stream.
 
@@ -282,10 +282,14 @@ A slew limit is still *permitted* as an optional transient-shaping device (by `C
 
 | Mode | Cost | Memory | Exactness | Use when |
 |---|---|---|---|---|
-| Suffix-minimum stack | `Θ(T²)` work | `Θ(T)` | exact, unbounded window | offline audit; `T ≤ ~10⁴` |
-| Windowed (`W` fixed) | `O(1)`/sample | `O(W)` | exact **inside** the window (Prop 6.8) | production |
+| Segment tree of lines (Thm 6.10) | `O(log² T)`/sample | `O(T log T)` | exact alarm, unbounded | **default** |
+| Segment tree of prefix extremes (Thm 6.11) | `O(log² T)`/sample | `O(T)` | exact maximum **and** localiser, unbounded | **default when the statistic itself is reported** |
+| Windowed (`W` fixed) | `O(1)`/sample | `O(W)` | exact **inside** the window (Prop 6.8) | memory-constrained only |
+| Suffix-minimum stack | `Θ(T²)` work | `Θ(T)` | exact | reference implementation for `T ≤ ~10⁴` |
 
-**Sizing `W` — derived, not guessed.** Cor 6.9 ties `W` to the delay law `δ²·delay ≈ 16`. Measured: `delta=0.5 → delay ≈ 64`, `delta=1.0 → 16`, `delta=2.0 → 4`. The engine therefore sets `W ≥ 2·16/δ²_min`, where `δ_min` is the smallest change it is required to catch: `W = 128` for `δ ≥ 0.5`, `W = 8` for `δ ≥ 2.0`. This is the one place where the "exact `O(log T)` GLR" conjecture (§8.3 item 2 of `Papers.md`) has an engineering consequence — and the consequence is a *sizing rule*, not a blocker.
+Both exact modes are the default; the windowed detector is now a memory optimisation rather than a necessity. Measured per-epoch cost at `T` from `10³` to `1.6·10⁴`: alarm `2.46×`, maximum `1.15×`, against `16×` for a rescan.
+
+**Sizing `W`, if the windowed mode is selected.** Cor 6.9 ties `W` to the delay law `δ²·delay ≈ 16`. Measured: `delta=0.5 → delay ≈ 64`, `delta=1.0 → 16`, `delta=2.0 → 4`. The engine sets `W ≥ 2·16/δ²_min`, where `δ_min` is the smallest change it is required to catch: `W = 128` for `δ ≥ 0.5`, `W = 8` for `δ ≥ 2.0`. With Theorems 6.10/6.11 this rule is needed **only** on a platform that cannot afford `O(T)` memory; the default engine has no window and therefore no missing-parameter question at all.
 
 ---
 
@@ -510,11 +514,11 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 
 ---
 
-## §9. Honest Limits of This Document
+## §9. Limits and Their Discharge
 
 1. ~~**The slew limit on `λ` (§2.2) is engineering, not mathematics.**~~ **RESOLVED — and the gap was in the mathematics, not merely the engineering.** `δ_λ` has been **deleted**. `Thm 2.14` proves the *T*-step modulus is the product `∏(1−λ_t) = (1−λ̄_T)^T`, so `Thm 2.5` holds with the effective (log-mean) tempo for **any** adapted sequence; `Thm 4.3`'s floor holds because each step is a convex combination for every `λ_t ∈ [0,1]`; `Thm 4.2` holds termwise. No invariant contains the slew rate, so no slew limit can be necessary. `Cor 2.16` gives the convergence `λ̄_T = λ* + O(T^{-1/2})`. The engineering requirement that *replaces* the parameter is that the effective tempo be accumulated in **log space** — the naive product form underflows and reports `λ̄ = 1` (total credulity) where the truth is `0.378`. This closes `SPEC_01`; the knob count of Rem 6.7 is confirmed at zero free parameters.
 2. ~~**`τ̂` has no closed form.**~~ **RESOLVED, IN THE POSITIVE DIRECTION — a formula exists.** `Thm 7.12`: `τ* = (2−λ)/λ`, derived from the AR(1) stationarity of the margin, and **independent of `γ`** because the contrast cancels between signal mean and signal variance. This supersedes the earlier impossibility claim entirely: `τ*` is not non-separable-and-formula-less, it is *contrast-free*, which is a different statement and a stronger one. `(1−λ)/(λγ)` remains false, for the now-known reason that it carries a spurious `1/γ`. Drift (`Cor 7.14`) is the sole remaining source of regime dependence, and it acts in one direction only, so `(2−λ)/λ` is a **computable ceiling** against which every refit is checked (E1/E2). The calibrator is still mandatory — but now bounded and falsifiable, rather than a search in the dark. The dependency on the teacher existing is unchanged.
-3. **The exact `O(log T)` GLR does not exist** (§8.3 item 2 of `Papers.md`). The engine uses the windowed detector, which is exact only inside its window; `W` must be sized from the delay law and the choice must be declared.
+3. ~~**The exact `O(log T)` GLR does not exist.**~~ **RESOLVED — `Thm 6.10` + `Thm 6.11`.** An exact GLR does exist and the engine uses it by default. The alarm reduces to `S_t ≥ h ⟺ Q_t ≥ min_τ L_τ(P_t)`, a minimum-of-lines query (branch A) together with a maximum-of-lines query (branch B), maintained by a segment tree of Li Chao trees in `O(log² T)` per epoch with no window. The full maximum and the change-point localiser are exact at the same cost, by a best-bound-first descent of a segment tree of prefix extremes: for a node of `τ`-range ending at `hi`, `S ≤ max((P_t−min P)², (P_t−max P)²)/(2(t−hi))` is a rigorous bound, and pruning on it is exact rather than approximate. Measured over `T` from `10³` to `1.6·10⁴`: alarm `2.46×`, maximum `1.15×` per epoch, against `16×` for a rescan. `W` is therefore a *memory* parameter with a default of "no window", not an exactness parameter.
 4. ~~**The general matrix tempo is conjectural** (Thm 8.6).~~ **RESOLVED — `Thm 8.7` + `Cor 8.8`.** The modulus is `ρ(Λ) = ½·max_{i,j}‖Λ_i − Λ_j‖₁`, exact (verified against a linear program to `4.7e-16`), submultiplicative (verified in exact rational arithmetic), and free of any positivity hypothesis. The previous "positive/diagonal only" restriction was **not necessary** — it followed from using the Birkhoff constant, which bounds the Poincaré metric of the map on the **simplex** rather than the oscillation norm on **log-coordinates**. The restriction is replaced by the `O(K²)` admission rule above, which widens the class to rotations, learned basis changes, and any equal-row-sum gain with `ρ ≤ 1`. Two free parameters were not introduced and one documented constraint was withdrawn.
 5. **The saturation premium is real** (Prop 8.4): clean-evidence accuracy is `0.35 pp` worse than linear influence. The engine is *minimax*, not universally dominant, and should not be sold otherwise.
 6. **Everything here assumes Axiom A or an exact tensor.** If neither holds, Thm 3.3's irreducible error `I*` is incurred and no engineering recovers it.
@@ -525,7 +529,7 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 |---|---|---|---|
 | **G1** λ slew limit | **Theorem** + parameter deleted | `Thm 2.14`, `Cor 2.16` | modulus identity to `6.3e-14`; floor unbroken over 3000 random tempo paths and at `λ=1−1e-15`; conservation termwise to `5.5e-16`; `SPEC_G1_SLEW.py` 10/10 |
 | **G2** τ\* closed form | **Closed form** `τ* = (2−λ)/λ`, `γ`-independent, drift-bounded above | `Lemma 7.11`, `Thm 7.12`, `Rem 7.13`, `Cor 7.14` | predicts `19.46–20.32` across a 15-fold contrast range (worst err `3.1%` = single-seed noise); between-contrast sd `0.68` vs within `0.59`; drift moves it only down (`20.06→3.68`); ceiling rejects `τ̂=27.8` and `τ̂=154.1`; `SPEC_G2_TAU.py` 9/9 |
-| **G3** `O(log T)` GLR | open (`SPEC_03`) | — | — |
+| **G3** `O(log T)` GLR | **Theorem** — alarm, maximum and localiser all exact and online | `Thm 6.10`, `Thm 6.11` | `0` mismatches over `17 280` decisions (9 generators × 4 thresholds); maximum exact to `7.4e-16`; localiser `120/120`; alarm `2.46×` and maximum `1.15×` per epoch over a `16×` range in `T`; `SPEC_G3_GLR.py` 7/7 |
 | **G4** matrix tempo | **Theorem** + restriction withdrawn | `Thm 8.7`, `Cor 8.8` | exact vs LP `4.7e-16`; submultiplicativity in exact rationals; diagonal reduces to `1−λ` to `1e-12`; Birkhoff under-estimates in `1562/2000`; `SPEC_G4_MATRIX.py` 12/12 |
 
 **G1 changed the mathematics, not just the prose.** The gap was recorded as "engineering with no theorem". It turned out the engineering was *wrong*: a slew limit cannot be necessary because no invariant contains the slew rate. The correct response was to delete the parameter and prove the invariants survive arbitrary tempo sequences — which also confirmed Rem 6.7's "no fourth knob" rather than contradicting it. A second defect surfaced while closing it: the effective tempo must be accumulated in log space, or the product underflows and reports total credulity.
