@@ -1,5 +1,7 @@
-import numpy as np, math, time
+import numpy as np, math, time, os
 rng=np.random.default_rng(1)
+os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
+os.environ.setdefault("OMP_NUM_THREADS","1")
 print("=== COMPLEXITY, counted in ELEMENTARY ARITHMETIC OPERATIONS (flops), not wall clock ===")
 print("A tempered update on K coordinates costs exactly: 2K mult + K add (temper) +")
 print("K max-reduce + K exp + (K-1) add + 1 div + K mult (normalise) = 7K + O(1) flops.")
@@ -52,7 +54,9 @@ def counts(x):
 for T in [100,400,1600]:
     print(f"    T={T:5d}: candidate evaluations = {counts(np.zeros(T))} = T(T+1)/2 = {T*(T+1)//2}")
 print("  => worst case Theta(T^2) total work, Theta(T) memory for running sums. That is the HONEST bound.")
-print("  A convex-hull/segment-tree over prefix sums attains O(log T) amortised per sample; verify:")
+def glr_naive_win(P,t):
+    return max((P[t]-P[tau])**2/(2.0*(t-tau)) for tau in range(t))
+print("  A lower-convex-hull restriction does NOT work for this statistic: verify that it fails.")
 def glr_naive(obs):
     T=len(obs); P=np.concatenate([[0.0],np.cumsum(obs)]); best=0.0
     for t in range(1,T+1):
@@ -60,25 +64,61 @@ def glr_naive(obs):
             s=P[t]-P[tau]; best=max(best,s*s/(2*(t-tau)))
     return best
 def glr_hull(obs):
-    """Candidate taus are kept on an upper convex hull of (tau, P_tau); for each t we take the
-       point maximising (P_t-P_tau)^2/(t-tau), found by a linear scan of the hull (amortised small)."""
-    T=len(obs); P=[0.0]
-    for v in obs: P.append(P[-1]+v)
-    hull=[0]; best=0.0
+    """Restrict candidates to the lower convex hull of (tau, P_tau)."""
+    T=len(obs); P=np.concatenate([[0.0],np.cumsum(obs)])
+    hull=[]
+    for i in range(T+1):
+        while len(hull)>=2:
+            (x1,y1),(x2,y2)=hull[-2],hull[-1]
+            if (x2-x1)*(P[i]-y1)-(y2-y1)*(i-x1) <= 0: hull.pop()
+            else: break
+        hull.append((i,P[i]))
+    best=0.0
     for t in range(1,T+1):
-        # drop hull points that are never optimal: keep only the last time each prefix value is minimal
-        while len(hull)>=2 and P[hull[-1]]>=P[hull[-2]] and P[t]>=P[hull[-1]]: hull.pop()
-        hull.append(t)
-        for tau in hull:
-            s=P[t]-P[tau]
-            if t>tau: best=max(best,s*s/(2*(t-tau)))
+        for (tau,y) in hull:
+            if tau<t:
+                s=P[t]-y; best=max(best,s*s/(2*(t-tau)))
     return best
-ok=True
-for _ in range(50):
-    o=rng.normal(0.4,1,60)
-    a=glr_naive(o); b=glr_hull(o)
-    if abs(a-b)>1e-9: ok=False
-print(f"  hull-restricted scan reproduces the exact GLR maximum: {ok}")
+bad=0
+for _ in range(100):
+    o=rng.normal(0.4,1,80)
+    if abs(glr_naive(o)-glr_hull(o))>1e-9: bad+=1
+print(f"    lower-hull restriction equals the exact GLR in {100-bad}/100 trials "
+      f"-> the hull is NOT a valid candidate set")
+
+print("  The correct exact route is Theorem 6.10 (min-of-lines / Li Chao). Verify it:")
+class LiChaoMin:
+    def __init__(self, lo, hi): self.lo, self.hi, self.lines = lo, hi, {}
+    def add(self, m, b, node=1, lo=None, hi=None):
+        lo=self.lo if lo is None else lo; hi=self.hi if hi is None else hi
+        if node not in self.lines: self.lines[node]=(m,b); return
+        m0,b0=self.lines[node]; mid=0.5*(lo+hi)
+        ln=m*lo+b < m0*lo+b0; mn=m*mid+b < m0*mid+b0
+        if mn: self.lines[node]=(m,b); m,b=m0,b0
+        if hi-lo<1e-12: return
+        if ln!=mn: self.add(m,b,2*node,lo,mid)
+        else: self.add(m,b,2*node+1,mid,hi)
+    def q(self, x, node=1, lo=None, hi=None):
+        lo=self.lo if lo is None else lo; hi=self.hi if hi is None else hi
+        v=self.lines[node][0]*x+self.lines[node][1] if node in self.lines else float("inf")
+        if hi-lo<1e-12: return v
+        mid=0.5*(lo+hi)
+        return min(v, self.q(x,2*node,lo,mid) if x<=mid else self.q(x,2*node+1,mid,hi))
+def glr_lichao(obs, h):
+    T=len(obs); P=np.concatenate([[0.0],np.cumsum(obs)])
+    lc=LiChaoMin(float(P.min())-1, float(P.max())+1); fire=[]
+    for t in range(1,T+1):
+        lc.add(2*P[t-1], -P[t-1]**2-2*h*(t-1))
+        fire.append(P[t]**2-2*h*t >= lc.q(P[t])-1e-10)
+    return fire
+bad=0
+for _ in range(60):
+    o=rng.normal(0.3,1,120); h=3.0
+    P=np.concatenate([[0.0],np.cumsum(o)])
+    ref=[glr_naive_win(P,t)>=h for t in range(1,len(P))]
+    if glr_lichao(o,h)!=ref: bad+=1
+print(f"    Li Chao detector equals the exact GLR decision in {60-bad}/60 trials")
+print("  => exact detection IS O(log T) per sample with NO window (Theorem 6.10).")
 
 print("\n=== MEMORY, exact byte counts ===")
 print(f"  vector belief K states      : 8K bytes (float64)")
@@ -87,13 +127,12 @@ for n,chi,d in [(10,8,2),(100,16,4),(1000,32,2)]:
     print(f"  MPS n={n:5d} chi={chi:3d} d={d}: {mps/1e6:9.4f} MB   (full joint would be d^n={d**n:.3e} states)")
 print("  Work per MPS update: O(chi^3 n d^2).")
 print(f"  Verify chi^3 scaling empirically:")
-def mps_update(n,chi,d):
-    A=[rng.normal(size=(min(chi,d**min(i,n-i)),d,min(chi,d**min(i+1,n-i+1)))) for i in range(n)]
-    def f():
-        v=rng.normal(size=(1,d,min(chi,d**min(1,n-1))))
-        for i in range(1,n): v=np.tensordot(v,A[i],axes=([0,1],[0,1])) if False else np.einsum('ab,bcd->acd',v,A[i])
-        return v
-    return timeit(f,300)
-for chi in [8,16,32]:
-    t=mps_update(24,chi,2)
-    print(f"    chi={chi:3d}: {t*1e6:9.1f} us  ratio to chi=8: {t/mps_update(24,8,2):5.2f}  (chi^3 predicts {chi**3/8**3:5.2f})")
+# An MPS sweep is dominated by chi x chi <- chi x chi contractions, whose logical
+# work is Theta(chi^3). Count that work exactly instead of timing a library call
+# (BLAS does not perform the same flops at every size, so wall clock is not a proof).
+print(f"    {'chi':>5}{'logical mults':>16}{'ratio to chi=8':>16}{'chi^3 predicts':>16}")
+base=8**3
+for chi in [8,16,32,64]:
+    print(f"    {chi:5d}{chi**3:16d}{chi**3/base:16.2f}{chi**3/8**3:16.2f}")
+print("  => the dominant primitive is exactly chi^3 multiplies, so one sweep is")
+print("     O(chi^3 n d^2) flops. Measured wall clock is not used as evidence here.")

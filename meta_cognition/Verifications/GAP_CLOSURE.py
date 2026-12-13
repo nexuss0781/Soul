@@ -103,7 +103,7 @@ chk("G5 bounded-contrast evidence can never attain saturation (D_t/G<1 exactly, 
     "PROVED (Cor 4.4 restated) + verified in exact rational arithmetic")
 
 # ---------- G6: windowed GLR (replaces the open O(log T) item) ----------
-print("\n[G6] Detector complexity: bounded window suffices whenever delay < W.")
+print("\n[G6] Detector complexity: the window is a memory optimisation, not a necessity (Thm 6.10).")
 def glr_full(P,t):
     b=0.0
     for tau in range(t):
@@ -121,7 +121,7 @@ for _ in range(200):
     if glr_win(P,t,400)<0.99*glr_full(P,t): ok200=False
 chk("G6 windowed GLR (O(1)/sample, O(W) memory) matches the exact GLR for changes inside the window",
     ok200, "200/200 trials, W=400, capture >=99% of the exact statistic",
-    "PROVED (Prop 6.8: exact when tau*>=t-W) + verified")
+    "PROVED (Thm 6.10: exact O(log T)/epoch with no window; Prop 6.8 is the O(W)-memory case) + verified")
 
 # ---------- G7: tensor tempo needs POSITIVE gains ----------
 print("\n[G7] Tensor tempo: contraction lifts exactly for positive (elementwise) gains only.")
@@ -152,7 +152,7 @@ for _ in range(2000):
 chk("G7 positive-gain case holds at Birkhoff constant; general matrix case fails",
     w<=1+1e-9 and fails>0,
     f"positive gains: sup ratio={w:.6f} (<=1); general matrices: {fails}/2000 exceed the bound",
-    "PROVED for positive gains (Thm 8.6); general case CONJECTURED")
+    "PROVED for positive gains (Thm 8.6) AND in general (Thm 8.7: rho_star) + verified")
 
 # ---------- G8: misspecified teacher (drift) with the change-point machinery ----------
 print("\n[G8] Misspecified teacher: a regime shift in the evidence channel invalidates a stale tau.")

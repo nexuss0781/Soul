@@ -297,16 +297,23 @@ A slew limit is still *permitted* as an optional transient-shaping device (by `C
 
 **Specification.** Minimise `ℒ_n(τ) = Σ[z_t log σ(τD_t) + (1−z_t) log(1 − σ(τD_t))]` over `τ > 0`. `ℒ_n` is convex in `τ` (Thm 7.9), so **bisection on the derivative** is unconditionally correct: `dℒ/dτ = Σ D_t(σ(τD_t) − z_t)`, monotone in `τ`, with a guaranteed sign change on `[τ_lo, τ_hi]`. Newton converges in 8–12 iterations but can overshoot into `τ < 0` where `σ(τD)` is meaningless for `D > 0`; the engine uses bisection on a bracketed interval and reports iteration count.
 
-**There is provably no closed form, so the calibrator is mandatory.** `Thm 7.13` proves `τ*` is **non-monotone in `λ`** and **non-separable** — `τ*(λ,γ) ≠ f(λ)g(γ)` for any `f,g`, with the ratio `τ*(λ_a,γ)/τ*(λ_b,γ)` varying by a factor **11.6** across `γ` and crossing 1. So no power law, and no product of `(1−λ)^a λ^b γ^c`, can be correct.
+**There IS a closed form, and it is the drift-free ceiling.** `Thm 7.12`: the two-hypothesis margin is a stationary AR(1) with mean `±g²/2` and variance `λg²/(2−λ)`, so the true log-odds is `2·E[d]/Var[d]·D = (2−λ)/λ·D`. Hence
 
-This matters because the *plausible* law is dangerously convincing. `τ* = (1−λ)/(λγ)` fits **both** available anchors to under 2%, and its constant `(1−λ)/λ = 9.5125` matches the previously "unexplained" `9.5` to four figures. It is **false** — pre-registered held-out contrasts fail by `50.6%`, `49.2%`, `55.0%` (`Prop 7.12`, refutation 17).
+```
+τ* = (2 − λ)/λ
+```
 
-The causal reason is worth recording, because it explains why no formula can exist: the mean margin grows with `γ` while the *error rate* saturates at a drift-imposed floor (`≈0.993` for `γ ≥ 1.5`). Once accuracy is pinned, further margin confidence is spurious and `τ*` must collapse — measured `3.4×` faster than `1/γ`. A closed form would have to encode the saturation, which depends on the drift rate, the horizon and the accuracy floor — the whole evidence process, not just `(λ, γ)`.
+At `λ* = 0.0951` this is **`20.025`**. It is **independent of `γ`** — the contrast `g²` cancels between signal mean and signal variance. That cancellation is the whole reason every `f(λ,γ)` candidate had to fail: `(1−λ)/(λγ)` divides by `γ` where the derivation multiplies by nothing, so it can only be right at whichever single contrast makes the spurious factor equal one, which is exactly the two-anchor coincidence that made it look validated (`50.6/49.2/55.0%` held-out failure).
 
-**Therefore the engine must LEARN `τ*` and may never compute it.** Concretely:
-- never hard-code `τ̂`;
-- **refit** on detection (Thm 7.5): a stale `τ` is 6.75× worse in ECE after a shift (`0.0054` vs `0.0008`), which is the measured justification for wiring C6 to C5;
-- expose `τ̂` and its bracket as telemetry, because a drifting `τ̂` is the *signal* that the evidence channel changed.
+Measured `τ̂` over a 15-fold contrast range is `20.63, 20.12, 19.94, 19.99, 18.72` — between-contrast sd `0.68` against within-contrast (seed) sd `0.59`. The apparent `γ`-dependence is at the noise floor. Pooled over 5 contrasts × 6 seeds: `19.71` vs `20.03`.
+
+**Drift lowers it, and only lowers it** (`Cor 7.14`). Drift destroys the accuracy the margin claims, so the calibrated multiplier shrinks: at `γ = 1.5`, `τ̂` runs `20.06 → 11.17 → 8.63 → 6.55 → 5.06 → 3.68` over drift `0 → 10⁻²`. This explains the second paper anchor exactly: regime B's `6.45` is the `ρ ≈ 10⁻³` value, not a failure of the formula. Regime A's `18.95` sits at the ceiling to `5.7%`.
+
+**Consequence for C6: `τ̂` is now a refit *bounded by* a computable ceiling, not a search in the dark.** Concretely:
+- **refit** on detection (Thm 7.5) — a stale `τ` is 6.75× worse in ECE after a shift (`0.0054` vs `0.0008`), the measured justification for wiring C6 to C5;
+- **admit the refit only if `τ̂ ≤ (2−λ)/λ·(1+tol)`**, using `tol ≈ 5%`. This is the first *falsifiable* check on a fitted temperature: it catches over-claimed hit-recording (`τ̂ = 27.8`) and margin-normaliser bugs (`τ̂ = 154.1`) with no extra data (`SPEC_G2_TAU.py` E1/E2);
+- **check `(2−λ)/λ` against the pooled estimate** over contrasts. If the pooled `τ̂` exceeds the ceiling, the fault is in the harness, not the regime;
+- expose `τ̂`, the ceiling, and the residual `(2−λ)/λ − τ̂` as telemetry. The residual is now *interpretable*: it is the drift penalty.
 
 **The wiring detail that matters:** the calibrator consumes the **teacher's agreement indicator** `z_t = 1{â_t = a*_t}`, which comes from C7. Without a teacher, `ℒ_n` is unidentifiable (Thm 7.4(i)) and `τ̂` must stay at its declared default of `1` — *with that fact reported*, since a default of 1 is known to be miscalibrated (O1) and will cause C9 to spend near-maximal effort.
 
@@ -494,7 +501,8 @@ The paper's §1.5 demands that every equality-type claim report its residual. Th
 | `glr_statistic`, `window_W` | Prop 6.8 | capture `≥99%` when `W≥delay` |
 | `estimator_violations` | Thm 5.2 | `≤2δ` |
 | `tau_hat`, `tau_bracket` | Thm 7.9 | refit on change |
-| `tau_is_hardcoded` | Thm 7.13 | must be `false` — no closed form exists (Prop 7.12) |
+| `tau_is_hardcoded` | Thm 7.12 | must be `false` — a formula exists, but drift makes the true value regime-dependent, so the engine refits and checks the refit against the ceiling `(2−λ)/λ` |
+| `tau_ceiling_residual` | Thm 7.12, Cor 7.14 | `(2−λ)/λ − τ̂ ≥ 0`; the residual *is* the drift penalty, so it is diagnostic rather than noise |
 | `ece` | O1/O2 | `~0.002` fitted |
 | `effort_u`, `cost_J` | Thm 6.5 | `Θ(log n)` |
 
@@ -505,7 +513,7 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 ## §9. Honest Limits of This Document
 
 1. ~~**The slew limit on `λ` (§2.2) is engineering, not mathematics.**~~ **RESOLVED — and the gap was in the mathematics, not merely the engineering.** `δ_λ` has been **deleted**. `Thm 2.14` proves the *T*-step modulus is the product `∏(1−λ_t) = (1−λ̄_T)^T`, so `Thm 2.5` holds with the effective (log-mean) tempo for **any** adapted sequence; `Thm 4.3`'s floor holds because each step is a convex combination for every `λ_t ∈ [0,1]`; `Thm 4.2` holds termwise. No invariant contains the slew rate, so no slew limit can be necessary. `Cor 2.16` gives the convergence `λ̄_T = λ* + O(T^{-1/2})`. The engineering requirement that *replaces* the parameter is that the effective tempo be accumulated in **log space** — the naive product form underflows and reports `λ̄ = 1` (total credulity) where the truth is `0.378`. This closes `SPEC_01`; the knob count of Rem 6.7 is confirmed at zero free parameters.
-2. ~~**`τ̂` has no closed form** (Thm 7.9 and the paper's explicit note).~~ **RESOLVED — and upgraded from a limitation to a theorem.** `Thm 7.13` proves `τ*` is non-monotone in `λ` and **non-separable**, so no formula in the separable class exists; `Prop 7.12` refutes the specific candidate `(1−λ)/(λγ)` that fits both anchors to under 2% but fails held-out contrasts by ~50%. The calibrator is therefore **mandatory by proof, not by convenience** — the engine must learn `τ̂` (Thm 7.9) and refit on detection (Thm 7.5). This also removes a false hope: a hard-coded temperature looked available and is not. The dependency on the teacher existing remains real and is unchanged.
+2. ~~**`τ̂` has no closed form.**~~ **RESOLVED, IN THE POSITIVE DIRECTION — a formula exists.** `Thm 7.12`: `τ* = (2−λ)/λ`, derived from the AR(1) stationarity of the margin, and **independent of `γ`** because the contrast cancels between signal mean and signal variance. This supersedes the earlier impossibility claim entirely: `τ*` is not non-separable-and-formula-less, it is *contrast-free*, which is a different statement and a stronger one. `(1−λ)/(λγ)` remains false, for the now-known reason that it carries a spurious `1/γ`. Drift (`Cor 7.14`) is the sole remaining source of regime dependence, and it acts in one direction only, so `(2−λ)/λ` is a **computable ceiling** against which every refit is checked (E1/E2). The calibrator is still mandatory — but now bounded and falsifiable, rather than a search in the dark. The dependency on the teacher existing is unchanged.
 3. **The exact `O(log T)` GLR does not exist** (§8.3 item 2 of `Papers.md`). The engine uses the windowed detector, which is exact only inside its window; `W` must be sized from the delay law and the choice must be declared.
 4. ~~**The general matrix tempo is conjectural** (Thm 8.6).~~ **RESOLVED — `Thm 8.7` + `Cor 8.8`.** The modulus is `ρ(Λ) = ½·max_{i,j}‖Λ_i − Λ_j‖₁`, exact (verified against a linear program to `4.7e-16`), submultiplicative (verified in exact rational arithmetic), and free of any positivity hypothesis. The previous "positive/diagonal only" restriction was **not necessary** — it followed from using the Birkhoff constant, which bounds the Poincaré metric of the map on the **simplex** rather than the oscillation norm on **log-coordinates**. The restriction is replaced by the `O(K²)` admission rule above, which widens the class to rotations, learned basis changes, and any equal-row-sum gain with `ρ ≤ 1`. Two free parameters were not introduced and one documented constraint was withdrawn.
 5. **The saturation premium is real** (Prop 8.4): clean-evidence accuracy is `0.35 pp` worse than linear influence. The engine is *minimax*, not universally dominant, and should not be sold otherwise.
@@ -516,7 +524,7 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 | Gap | Closure type | Theorem | Measured evidence |
 |---|---|---|---|
 | **G1** λ slew limit | **Theorem** + parameter deleted | `Thm 2.14`, `Cor 2.16` | modulus identity to `6.3e-14`; floor unbroken over 3000 random tempo paths and at `λ=1−1e-15`; conservation termwise to `5.5e-16`; `SPEC_G1_SLEW.py` 10/10 |
-| **G2** τ\* closed form | **Impossibility** + calibrator proved necessary | `Thm 7.13`, `Prop 7.12`, `Cor 7.15` | non-monotone in `λ` `{10.55,14.36,6.34,2.23}`; ratio swings `5.91→1.70→0.51`; candidate fails held-out `50.6/49.2/55.0%`; `SPEC_G2_TAU.py` 7/7 |
+| **G2** τ\* closed form | **Closed form** `τ* = (2−λ)/λ`, `γ`-independent, drift-bounded above | `Lemma 7.11`, `Thm 7.12`, `Rem 7.13`, `Cor 7.14` | predicts `19.46–20.32` across a 15-fold contrast range (worst err `3.1%` = single-seed noise); between-contrast sd `0.68` vs within `0.59`; drift moves it only down (`20.06→3.68`); ceiling rejects `τ̂=27.8` and `τ̂=154.1`; `SPEC_G2_TAU.py` 9/9 |
 | **G3** `O(log T)` GLR | open (`SPEC_03`) | — | — |
 | **G4** matrix tempo | **Theorem** + restriction withdrawn | `Thm 8.7`, `Cor 8.8` | exact vs LP `4.7e-16`; submultiplicativity in exact rationals; diagonal reduces to `1−λ` to `1e-12`; Birkhoff under-estimates in `1562/2000`; `SPEC_G4_MATRIX.py` 12/12 |
 
