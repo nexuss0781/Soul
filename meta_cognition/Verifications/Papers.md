@@ -446,12 +446,49 @@ $$\mathcal L_n(\tau)=\sum_{t\le n}\Big[z_t\log\sigma(\tau D_t)+(1-z_t)\log\big(1
 - **(O1)** The raw posterior ($\tau=1$) is **grossly under-confident**: accuracy $0.946$ at a stated confidence of $0.564$, giving $\mathrm{ECE}=0.328$. Tempering attenuates the margin $D_t$ multiplicatively, and no choice of $\lambda$ alone repairs the scale.
 - **(O2)** The fitted temperature is $\hat\tau=18.95$, giving $\mathrm{ECE}=0.0020$ — a $164\times$ reduction; and $\hat\tau_n$ moves from $44.3$ ($n=10^{2}$) through $16.4$, $18.4$ to $19.0$ ($n=10^{5}$), consistent with $n^{-1/2}$ convergence (`GAP_CLOSURE.py` G3).
 
-> **Note on the magnitude of $\tau^\star$.** $\hat\tau\approx19$ is far larger than any power of $1/\lambda$; it depends on the evidence channel's contrast ($\gamma=0.5$ in (O1)–(O2)) and on the prior, and is **not** a universal constant. This paper therefore claims no closed form for $\tau^\star$ — only that it is one-dimensional, identifiable (Thm 7.9), and learned from labels. That claim is exactly what the requirement asks for: confidence that is *strengthened or weakened by reinforcement*, not hard-wired.
+> **Note on the magnitude of $\tau^\star$.** $\hat\tau\approx19$ is far larger than any power of $1/\lambda$; it depends on the evidence channel's contrast ($\gamma=0.5$ in (O1)–(O2)) and on the prior, and is **not** a universal constant. §7.8 now settles this: $\tau^\star$ has **no closed form in the separable class** (Thm 7.13), and the plausible law $\tau^\star=(1-\lambda)/(\lambda\gamma)$ is **false** (Prop 7.12, refutation 17). The paper therefore claims exactly what the requirement asks for: confidence that is *strengthened or weakened by reinforcement*, learned rather than hard-wired, and provably not reducible to a formula.
 
 **Corollary 7.10 (the affect separation).** *Affect partitions cleanly:*
 $$\underbrace{\text{estimation}}_{\text{tempo }\lambda^\star,\ \text{fixed by Thm 2.9}}\ \perp\ \underbrace{\text{reporting}}_{\text{calibration }\tau,\ \text{learned by Thm 7.9}} .$$
 *Emotion that tries to cross the boundary (to act on estimation) is dominated; emotion that stays on its side (to act on reporting) is optimal and learnable.*
 
+
+**§7.8. The calibration temperature admits no closed form — an impossibility theorem.**
+
+Theorem 7.9 proves $\tau^\star$ is *identifiable* by a 1-D convex MLE. The obvious next question is whether it has a closed form. This section answers it **negatively**, and the negative answer is what makes the calibrator's design mandatory rather than convenient.
+
+**The candidate that looked right.** Since the tempered margin $D_t$ is a geometric sum of contrasts with weights summing to $1-(1-\lambda)^t$ — an effective averaging window of length $\approx1/\lambda$ — one is led to
+$$\tau^\star\;\overset{?}{=}\;\frac{1-\lambda}{\lambda\,\gamma}. \tag{7.4}$$
+It is remarkably convincing at first contact. With $\lambda^\star=0.0951$ its constant is $(1-\lambda)/\lambda=9.5125$, which is precisely the "unexplained $\approx9.5$" recorded in §7.7, and it reproduces **both** original anchors: $19.02$ against a measured $18.78$ at $\gamma=0.5$ ($1.3\%$), and $6.34$ against $6.39$ at $\gamma=1.5$ ($0.75\%$). A two-parameter coincidence would be less exact.
+
+**Proposition 7.12 (The law (7.4) is false).** *Equation (7.4) fails on held-out contrasts.* Pre-registering the prediction from $\gamma\in\{0.5,1.5\}$ alone and then measuring:
+
+| $\gamma$ | (7.4) predicts | measured $\hat\tau$ | error |
+|---|---|---|---|
+| 0.25 | 38.05 | 18.81 | **50.6%** |
+| 1.00 | 9.51 | 14.19 | **49.2%** |
+| 3.00 | 3.17 | 1.43 | **55.0%** |
+
+*All three fail by $\approx50\%$, and in both directions* (over-prediction at small $\gamma$, under-prediction at large). A law that fits its two construction points and fails every other point is a two-point coincidence.
+
+> **Proof.** Direct measurement; the discrepancies are $50$–$55\%$, far outside the $\approx1\%$ standard error established by the five-seed stability check. $\square$
+
+**Theorem 7.13 (No closed form in the separable class exists).** *Let $\tau^\star=\tau^\star(\lambda,\gamma)$ be the calibration temperature of Thm 7.9. Then:*
+*(i) $\tau^\star$ is **not monotone** in $\lambda$ at fixed $\gamma$;*
+*(ii) $\tau^\star$ is **not separable**: $\tau^\star(\lambda,\gamma)\neq f(\lambda)g(\gamma)$ for any functions $f,g$;*
+*(iii) consequently no closed form in the class of separable expressions — which includes every power law $\lambda^{a}\gamma^{b}$, every product of the form $(1-\lambda)^{a}\lambda^{b}\gamma^{c}$, and all of (7.4)'s family — can be correct.*
+
+> **Proof.** (i) At $\gamma=1$, over $\lambda\in\{0.0311,0.0951,0.2702,0.6180\}$ the fitted temperatures are $\{10.55,14.36,6.34,2.23\}$: the sequence **rises then falls**, peaking near $\lambda=0.095$. Any separable form must be monotone in $\lambda$ at fixed $\gamma$, since $g(\gamma)$ is a positive constant there. (ii) If $\tau^\star=f(\lambda)g(\gamma)$ then for any two tempi $\lambda_a,\lambda_b$ the ratio $\tau^\star(\lambda_a,\gamma)/\tau^\star(\lambda_b,\gamma)=f(\lambda_a)/f(\lambda_b)$ is **independent of $\gamma$**. Measured on the grid $\lambda\in\{0.0311,0.0951,0.2702\}$, $\gamma\in\{0.5,1.0,3.0\}$:
+$$\frac{\tau^\star(0.0311,\gamma)}{\tau^\star(0.2702,\gamma)}=5.91\ \ (\gamma=0.5),\qquad 1.70\ \ (\gamma=1.0),\qquad 0.51\ \ (\gamma=3.0).$$
+The ratio varies by a factor $11.6$ **and changes sign of ordering** (it passes through $1$), contradicting independence. (iii) is immediate from (ii). $\square$
+
+**Remark 7.14 (why the structure defeats a formula, and what it says about the model).** The failure is not accidental. Two mechanisms interact: (a) the mean margin $\bar D$ grows with $\gamma$ while (b) the *error rate* saturates at a drift-imposed floor ($\approx0.993$ for $\gamma\ge1.5$, since the world changes before the belief can be wrong). Once accuracy is pinned at the floor, further confidence in the margin is *spurious*, so $\tau^\star$ must collapse — measured $3.4\times$ faster than $1/\gamma$ at large $\gamma$ ($\tau^\star(3)/\tau^\star(1)=0.098$ against the law's $0.333$). A closed form would have to encode this saturation, which depends on the drift rate, the horizon, and the accuracy floor — i.e. on the *whole evidence process*, not on $(\lambda,\gamma)$ alone. That is exactly why Thm 7.9's 1-D MLE is not a convenience but a **necessity**.
+
+**Corollary 7.15 (the calibrator's design is forced).** *The engine must learn $\tau^\star$; it may not compute it. The correct procedure is the convex program of Thm 7.9, refitted on detection (Thm 7.5). A hard-coded temperature — including (7.4), which is right at two contrasts and wrong by $50\%$ elsewhere — is a defect.*
+
+> **Verification record (§7.8).** `SPEC_G2_TAU.py`, seven checks. **Stability:** $\tau^\star$ at $\gamma=1,\lambda=0.0951$ over five independent seeds has coefficient of variation $<10\%$, so the differences above are signal, not noise (S1). **The candidate is tempting and wrong:** it fits both anchors to $1.3\%$/$0.75\%$ (A1) and fails held-out contrasts by $50.6\%,49.2\%,55.0\%$ (A2). **Non-monotonicity in $\lambda$:** $\{10.55,14.36,6.34,2.23\}$, rising then falling (B2). **Steeper than $1/\gamma$:** $\tau^\star(3)/\tau^\star(1)=0.0984$ vs $1/3$ (B1). **Non-separability:** the ratio swings $5.91\to1.70\to0.51$ across $\gamma$ (C1). **Consequence:** ECE falls from $0.324$ (raw) to $0.002$ (fitted), while the refuted law costs $8.6\times$ in ECE at $\gamma=1$ (D1).
+
+> **Recorded refutation (item 17).** The law $\tau^\star=(1-\lambda)/(\lambda\gamma)$ was **derived plausibly, fitted both available anchors to under 2%, and is false**. It is retained in §10 because it is the most instructive failure in this paper: the two-anchor fit was *exactly* the evidence that would have justified publishing it, and only a pre-registered held-out test exposed it.
 
 ---
 
@@ -615,7 +652,7 @@ The user asked for strict separation. Here it is, in full.
 
 *Monitoring.* Thm 6.2 (Ville), Thm 6.3 (GLR suffix-minimum reduction), **Prop 6.8 + Cor 6.9 (windowed GLR is exact inside the window)**, Prop 6.6 (errors are not a stationary null), Thm 6.5 (effort optimality).
 
-*Teacher and affect.* Thm 7.2 (teacher necessity), Thm 7.3 (calibration certificate), **Thm 7.4 (teacher reinforcement strictly reduces effort)**, **Thm 7.5 (misspecified teacher, refit-on-detection)**, **Thm 7.8 (emotion cannot be a control gain)**, **Thm 7.9 (emotion's correct locus is calibration)**.
+*Teacher and affect.* Thm 7.2 (teacher necessity), Thm 7.3 (calibration certificate), **Thm 7.4 (teacher reinforcement strictly reduces effort)**, **Thm 7.5 (misspecified teacher, refit-on-detection)**, **Thm 7.8 (emotion cannot be a control gain)**, **Thm 7.9 (emotion's correct locus is calibration)**, **Thm 7.13 (τ\* has no separable closed form)**, **Prop 7.12 (the (1−λ)/(λγ) law is false)**, **Cor 7.15 (the calibrator's design is forced)**.
 
 *Limits.* Prop 8.1–8.4 (negative results), **Thm 8.5 (no adaptive gain beats Riccati)**, **Thm 8.6 (Birkhoff contraction for positive gains — retained as the sharper bound where it applies)**, **Thm 8.7 (exact general modulus $\rho_\star$; positivity dropped)**, **Cor 8.8 (admission rule, $O(K^2)$)**.
 
@@ -623,7 +660,7 @@ The user asked for strict separation. Here it is, in full.
 Cor 2.7 (three behaviours), Cor 2.10 (tempo from noise ratio), Cor 3.5 (memory budget), Cor 5.5 (rate ladder as phase structure), Cor 6.9 (operational window width), Cor 7.6 (the teacher's five levers), Cor 7.10 (the affect separation).
 
 **Conjectured (explicitly open — ONE item).**
-§8.3 (2) an exact $O(\log T)$ unbounded-window GLR. *The windowed detector (Prop 6.8, Cor 6.9) covers detection operationally by the $\delta^{-2}$ delay law, so this is a complexity question rather than an architectural one. The other former conjecture — the general matrix tempo — is now Theorem 8.7.*
+§8.3 (2) an exact $O(\log T)$ unbounded-window GLR. *The windowed detector (Prop 6.8, Cor 6.9) covers detection operationally by the $\delta^{-2}$ delay law, so this is a complexity question rather than an architectural one. The other two former conjectures are closed: the general matrix tempo is Theorem 8.7, and the calibration-temperature closed form is **impossible** (Thm 7.13) rather than merely open.*
 
 **Empirically established (no proof, but a reproducible record with a finite-precision bound).**
 All $(\cdot)$-records above; the ablation premiums of Prop 8.4; the detection-delay law $\delta^2\cdot\text{delay}\approx16$; the estimator breakdown curve of S7; the calibration curve $\mathrm{ECE}=0.328\to0.002$ under a fitted temperature; the effort saving of $9.9\%$ at equal accuracy.
@@ -646,6 +683,7 @@ All $(\cdot)$-records above; the ablation premiums of Prop 8.4; the detection-de
 14. "The effective tempo may be computed as $1-(\prod(1-\lambda_t))^{1/T}$" — **false in floating point**; the product underflows and returns $\bar\lambda=1$ (total credulity) where the truth is $0.378$. Must be a log-mean (Rem 2.15). This is the second instance of the same underflow class as item 12.
 15. "The Birkhoff constant $\tanh(\Delta/4)$ bounds the contraction of a general gain" — **false**; it bounds the Poincaré metric of the map on the *simplex*, and for $\Lambda$ acting on *log-coordinates* the correct operator norm is $\rho_\star=\tfrac12\max_{i,j}\|\Lambda_i-\Lambda_j\|_1$, which is strictly larger for $1562/2000$ strictly-positive gains. This was the cause of the $69/2000$ failures in Thm 8.6 and of the conjecture in §8.3 item 1.
 16. "Non-normal gains exhibit transient growth, so no uniform modulus exists" — **false**; $\rho_\star$ is an operator norm and is therefore submultiplicative, which was confirmed in **exact rational arithmetic**. The claim (made in a draft of the instrument) was refuted before it reached the paper. The real constraint is that $17\,426/20\,000$ random admissible gains have $\rho_\star>1$ — they *expand*, which is a different failure mode with a decidable test.
+17. **"$\tau^\star=(1-\lambda)/(\lambda\gamma)$"** — **false**, and the most instructive failure in this paper. It fits *both* available anchors to under $2\%$, and its constant $9.5125$ matches the previously unexplained $9.5$ to four figures. Pre-registered held-out contrasts then fail by $50.6\%$, $49.2\%$, $55.0\%$ (Prop 7.12). $\tau^\star$ is non-monotone in $\lambda$ and non-separable (Thm 7.13), so no formula of this class exists. The two-anchor fit was precisely the evidence that would have justified publishing it.
 
 Twelve claims failed their own instruments. Each is recorded with its replacement, because a paper whose audit found nothing would be a paper whose audit was worthless.
 

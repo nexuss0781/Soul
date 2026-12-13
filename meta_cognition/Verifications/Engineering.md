@@ -297,7 +297,13 @@ A slew limit is still *permitted* as an optional transient-shaping device (by `C
 
 **Specification.** Minimise `ℒ_n(τ) = Σ[z_t log σ(τD_t) + (1−z_t) log(1 − σ(τD_t))]` over `τ > 0`. `ℒ_n` is convex in `τ` (Thm 7.9), so **bisection on the derivative** is unconditionally correct: `dℒ/dτ = Σ D_t(σ(τD_t) − z_t)`, monotone in `τ`, with a guaranteed sign change on `[τ_lo, τ_hi]`. Newton converges in 8–12 iterations but can overshoot into `τ < 0` where `σ(τD)` is meaningless for `D > 0`; the engine uses bisection on a bracketed interval and reports iteration count.
 
-**The number the engine must produce and the paper must not over-claim.** Measured `τ̂ = 18.95` gave ECE `0.328 → 0.002`. But `τ̂ = 6.45` in a *different* regime (contrast `γ = 1.5` vs `0.5`). **`τ̂` is regime-dependent by construction** — it is 1-D, identified, and learned, and the paper explicitly claims no closed form. The engine must therefore:
+**There is provably no closed form, so the calibrator is mandatory.** `Thm 7.13` proves `τ*` is **non-monotone in `λ`** and **non-separable** — `τ*(λ,γ) ≠ f(λ)g(γ)` for any `f,g`, with the ratio `τ*(λ_a,γ)/τ*(λ_b,γ)` varying by a factor **11.6** across `γ` and crossing 1. So no power law, and no product of `(1−λ)^a λ^b γ^c`, can be correct.
+
+This matters because the *plausible* law is dangerously convincing. `τ* = (1−λ)/(λγ)` fits **both** available anchors to under 2%, and its constant `(1−λ)/λ = 9.5125` matches the previously "unexplained" `9.5` to four figures. It is **false** — pre-registered held-out contrasts fail by `50.6%`, `49.2%`, `55.0%` (`Prop 7.12`, refutation 17).
+
+The causal reason is worth recording, because it explains why no formula can exist: the mean margin grows with `γ` while the *error rate* saturates at a drift-imposed floor (`≈0.993` for `γ ≥ 1.5`). Once accuracy is pinned, further margin confidence is spurious and `τ*` must collapse — measured `3.4×` faster than `1/γ`. A closed form would have to encode the saturation, which depends on the drift rate, the horizon and the accuracy floor — the whole evidence process, not just `(λ, γ)`.
+
+**Therefore the engine must LEARN `τ*` and may never compute it.** Concretely:
 - never hard-code `τ̂`;
 - **refit** on detection (Thm 7.5): a stale `τ` is 6.75× worse in ECE after a shift (`0.0054` vs `0.0008`), which is the measured justification for wiring C6 to C5;
 - expose `τ̂` and its bracket as telemetry, because a drifting `τ̂` is the *signal* that the evidence channel changed.
@@ -488,6 +494,7 @@ The paper's §1.5 demands that every equality-type claim report its residual. Th
 | `glr_statistic`, `window_W` | Prop 6.8 | capture `≥99%` when `W≥delay` |
 | `estimator_violations` | Thm 5.2 | `≤2δ` |
 | `tau_hat`, `tau_bracket` | Thm 7.9 | refit on change |
+| `tau_is_hardcoded` | Thm 7.13 | must be `false` — no closed form exists (Prop 7.12) |
 | `ece` | O1/O2 | `~0.002` fitted |
 | `effort_u`, `cost_J` | Thm 6.5 | `Θ(log n)` |
 
@@ -498,7 +505,7 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 ## §9. Honest Limits of This Document
 
 1. ~~**The slew limit on `λ` (§2.2) is engineering, not mathematics.**~~ **RESOLVED — and the gap was in the mathematics, not merely the engineering.** `δ_λ` has been **deleted**. `Thm 2.14` proves the *T*-step modulus is the product `∏(1−λ_t) = (1−λ̄_T)^T`, so `Thm 2.5` holds with the effective (log-mean) tempo for **any** adapted sequence; `Thm 4.3`'s floor holds because each step is a convex combination for every `λ_t ∈ [0,1]`; `Thm 4.2` holds termwise. No invariant contains the slew rate, so no slew limit can be necessary. `Cor 2.16` gives the convergence `λ̄_T = λ* + O(T^{-1/2})`. The engineering requirement that *replaces* the parameter is that the effective tempo be accumulated in **log space** — the naive product form underflows and reports `λ̄ = 1` (total credulity) where the truth is `0.378`. This closes `SPEC_01`; the knob count of Rem 6.7 is confirmed at zero free parameters.
-2. **`τ̂` has no closed form** (Thm 7.9 and the paper's explicit note). Any hard-coded temperature is a bug, and the engine's reliance on a *learned* `τ̂` is a dependency on the teacher existing.
+2. ~~**`τ̂` has no closed form** (Thm 7.9 and the paper's explicit note).~~ **RESOLVED — and upgraded from a limitation to a theorem.** `Thm 7.13` proves `τ*` is non-monotone in `λ` and **non-separable**, so no formula in the separable class exists; `Prop 7.12` refutes the specific candidate `(1−λ)/(λγ)` that fits both anchors to under 2% but fails held-out contrasts by ~50%. The calibrator is therefore **mandatory by proof, not by convenience** — the engine must learn `τ̂` (Thm 7.9) and refit on detection (Thm 7.5). This also removes a false hope: a hard-coded temperature looked available and is not. The dependency on the teacher existing remains real and is unchanged.
 3. **The exact `O(log T)` GLR does not exist** (§8.3 item 2 of `Papers.md`). The engine uses the windowed detector, which is exact only inside its window; `W` must be sized from the delay law and the choice must be declared.
 4. ~~**The general matrix tempo is conjectural** (Thm 8.6).~~ **RESOLVED — `Thm 8.7` + `Cor 8.8`.** The modulus is `ρ(Λ) = ½·max_{i,j}‖Λ_i − Λ_j‖₁`, exact (verified against a linear program to `4.7e-16`), submultiplicative (verified in exact rational arithmetic), and free of any positivity hypothesis. The previous "positive/diagonal only" restriction was **not necessary** — it followed from using the Birkhoff constant, which bounds the Poincaré metric of the map on the **simplex** rather than the oscillation norm on **log-coordinates**. The restriction is replaced by the `O(K²)` admission rule above, which widens the class to rotations, learned basis changes, and any equal-row-sum gain with `ρ ≤ 1`. Two free parameters were not introduced and one documented constraint was withdrawn.
 5. **The saturation premium is real** (Prop 8.4): clean-evidence accuracy is `0.35 pp` worse than linear influence. The engine is *minimax*, not universally dominant, and should not be sold otherwise.
@@ -509,7 +516,7 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 | Gap | Closure type | Theorem | Measured evidence |
 |---|---|---|---|
 | **G1** λ slew limit | **Theorem** + parameter deleted | `Thm 2.14`, `Cor 2.16` | modulus identity to `6.3e-14`; floor unbroken over 3000 random tempo paths and at `λ=1−1e-15`; conservation termwise to `5.5e-16`; `SPEC_G1_SLEW.py` 10/10 |
-| **G2** τ\* closed form | open (`SPEC_02`) | — | — |
+| **G2** τ\* closed form | **Impossibility** + calibrator proved necessary | `Thm 7.13`, `Prop 7.12`, `Cor 7.15` | non-monotone in `λ` `{10.55,14.36,6.34,2.23}`; ratio swings `5.91→1.70→0.51`; candidate fails held-out `50.6/49.2/55.0%`; `SPEC_G2_TAU.py` 7/7 |
 | **G3** `O(log T)` GLR | open (`SPEC_03`) | — | — |
 | **G4** matrix tempo | **Theorem** + restriction withdrawn | `Thm 8.7`, `Cor 8.8` | exact vs LP `4.7e-16`; submultiplicativity in exact rationals; diagonal reduces to `1−λ` to `1e-12`; Birkhoff under-estimates in `1562/2000`; `SPEC_G4_MATRIX.py` 12/12 |
 

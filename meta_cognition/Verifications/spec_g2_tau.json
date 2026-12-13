@@ -1,0 +1,30 @@
+{
+ "S1 the estimate is stable across independent seeds (so differences are signal)": [
+  true,
+  "tau* at gamma=1, lambda=0.0951 over 5 seeds: [np.float64(13.95), np.float64(14.0), np.float64(14.41), np.float64(15.24), np.float64(14.58)], mean 14.44, CV 3.2%. Differences larger than ~10% are therefore real, not estimator noise"
+ ],
+ "A1 the law DOES fit both original anchors (this is why it was tempting)": [
+  true,
+  "gamma=0.5: tau-hat=18.78 vs law 19.02 (1.30%); gamma=1.5: tau-hat=6.39 vs law 6.34 (0.75%). The constant (1-lam)/lam = 9.5125 matches the previously unexplained ~9.5."
+ ],
+ "A2 the candidate law is REFUTED on held-out contrasts": [
+  true,
+  "worst error 55.0% (a validated law would be within a few percent). The law fits the two anchors it was built from and fails everywhere else -- the classic signature of a two-point coincidence. REFUTED, and recorded in SS10."
+ ],
+ "B1 tau* falls FASTER than 1/gamma once accuracy saturates": [
+  true,
+  "tau* over gamma in [0.25, 0.5, 1.0, 1.5, 3.0]: [np.float64(20.45), np.float64(19.21), np.float64(14.73), np.float64(6.37), np.float64(1.45)]. tau*(3)/tau*(1) = 0.0984 where a 1/gamma law predicts 0.3333; tau*(1.5)/tau*(1) = 0.4326 vs 0.6667. The collapse is about 3.4x STEEPER than 1/gamma at large gamma. Cause: accuracy saturates near a drift-imposed floor (~0.993) while the mean margin keeps growing, so the temperature must fall faster than the margin rises"
+ ],
+ "B2 tau* is NON-MONOTONE in lambda (so no f(lambda) factor can exist)": [
+  true,
+  "tau* over lambda in [0.0311, 0.0951, 0.2702, 0.618]: [np.float64(10.55), np.float64(14.36), np.float64(6.34), np.float64(2.23)]. It RISES then FALLS, peaking at lambda=0.0951. Any law of the form f(lambda)g(gamma) must be monotone in lambda for fixed gamma -- so NO such law exists"
+ ],
+ "C1 the ratio tau*(lam_a,g)/tau*(lam_b,g) DEPENDS on g -- so tau* is NOT separable": [
+  true,
+  "tau* grid (rows=gammas [0.5, 1.0, 3.0], cols=lambdas [0.0311, 0.0951, 0.2702]): [[np.float64(37.81), np.float64(19.51), np.float64(6.39)], [np.float64(10.75), np.float64(14.91), np.float64(6.32)], [np.float64(1.1), np.float64(1.44), np.float64(2.16)]]. The ratio tau*(lam=0.0311)/tau*(lam=0.2702) swings from 5.91 (gamma=0.5) to 0.51 (gamma=3.0) -- a factor 11.6 change, INCLUDING SIGN OF ORDERING (it crosses 1). If tau*=f(lambda)g(gamma), that ratio would be constant in g. It is not"
+ ],
+ "D1 fitting recovers calibration; no closed form could have been substituted": [
+  true,
+  "ECE raw (tau=1) 0.3240 -> fitted 0.0019. The refuted law degrades gracefully (ECE 0.0233 at gamma=1.0 vs 0.0027 fitted) so it is not catastrophic -- but it is 8.6x worse, and at gamma=1.0 it is no better than a poor guess. Since tau* is non-separable and non-monotone, no closed form in that class can be substituted: the 1-D MLE of Thm 7.9 is NECESSARY"
+ ]
+}

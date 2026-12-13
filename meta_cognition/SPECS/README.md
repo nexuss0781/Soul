@@ -8,7 +8,7 @@ These four specifications define the work required to close the four items that 
 |---|---|---|---|
 | `SPEC_00_MASTER.md` | Standards, numbering, integration map, definition of done, report format | — | — |
 | `SPEC_01_G1_SLEW.md` | **CLOSED** — λ slew limit (`Engineering.md` §2.2, §9.1) | `Thm 2.14`, `Cor 2.16` | `SPEC_G1_SLEW.py` 10/10 |
-| `SPEC_02_G2_TAU.md` | No closed form for `τ*` (§2.7, §9.2) | `Thm 7.11`, `Prop 7.12` | `SPEC_G2_TAU.py` |
+| `SPEC_02_G2_TAU.md` | **CLOSED** — no closed form for `τ*` (`Engineering.md` §2.7, §9.2) | `Thm 7.13`, `Prop 7.12` | `SPEC_G2_TAU.py` 7/7 |
 | `SPEC_03_G3_GLR.md` | No exact `O(log T)` GLR (§2.6, §9.3) | `Thm 6.10` / `Prop 6.11` | `SPEC_G3_GLR.py` |
 | `SPEC_04_G4_MATRIX.md` | **CLOSED** — general matrix tempo (`Engineering.md` §2.4, §9.4) | `Thm 8.7`, `Cor 8.8` | `SPEC_G4_MATRIX.py` 12/12 |
 
