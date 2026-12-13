@@ -73,6 +73,26 @@ Plus exactly one added line in `src/meta_cognition/mod.rs`. Nothing else. Not
 another component's directory, not `Papers.md`, not `Engineering.md`, not
 `Cargo.toml` beyond a dependency you cannot avoid (declare it).
 
+**Exception — purely additive extension of a shared type.** If a shared enum or
+struct in `types.rs` lacks a variant your component's own refusal table requires,
+you may add it, provided **all** of the following hold:
+
+1. the change is **additive only** — no existing variant, field, signature, or
+   `Display` arm is removed, renamed, or altered;
+2. the new variant is **your component's** refusal, named in your prompt's refusal
+   table, and unreachable from any other component;
+3. you touch no other line of `types.rs`, and you state the added lines verbatim in
+   the PR body;
+4. the whole crate still compiles and every existing test still passes.
+
+This is a widening, not a breaking change, and it is preferable to the alternative —
+which is that a component either smuggles its refusal into a variant that means
+something else, or returns a variant whose documented meaning is false. The first
+hides the error, the second lies about it.
+
+Adding a **new public parameter**, constant, function, or field is **not** covered
+by this exception. That is Law 7's territory and it needs a theorem.
+
 `Engineering.md` §3 proves the interface graph acyclic, and acyclicity is the
 engineering form of Thm 7.1's `1−λ` composite contraction. An agent editing two
 components can create a cycle no reviewer will see.
