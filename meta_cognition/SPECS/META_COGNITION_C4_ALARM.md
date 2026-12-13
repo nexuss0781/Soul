@@ -1,6 +1,6 @@
 # Prompt — C4 Alarm, the e-process (stage 3, parallel with C5)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -16,7 +16,7 @@ correction term.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§2.5** — your specification
 3. `Papers.md` §6 — Def 6.1, Thm 6.2, Prop 6.6
 4. `instruments/FINAL_AUDIT.py` checks `FA4.1`, `FA4.2`. Run it.

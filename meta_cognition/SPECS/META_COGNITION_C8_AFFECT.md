@@ -1,6 +1,6 @@
 # Prompt — C8 Affect / Reporter (stage 6, parallel with C9)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -18,7 +18,7 @@ which stage 8 re-runs.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md` — especially §1 Law 4 and §2 rung 2
+1. `META_COGNITION_HARNESS.md` — especially §1 Law 4 and §2 rung 2
 2. `Engineering.md` **§2.9** and **§3** (the acyclic graph and the tempo-write rule)
 3. `Papers.md` §7 — Def 7.7, **Thm 7.8**, Thm 7.9, Cor 7.10
 4. `instruments/SPEC_01_REQUIREMENTS.py` R2 and `FINAL_AUDIT.py` FA2.2

@@ -1,6 +1,6 @@
 # Prompt — C3b Tensor Extension (stage 7, before C6)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -18,14 +18,14 @@ which fails if `unsafe` appears anywhere but one file.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§2.4** and **§6** — specification and the `unsafe` rule
 3. `Engineering.md` **§9.4** — the exact modulus
 4. `Papers.md` §3 (Prop 3.1, Thm 3.2, 3.3, 3.4) and §8 (Thm 8.6, 8.7, Cor 8.8)
 5. `instruments/SPEC_05_TENSOR_TEMPO.py`
 
 ```sh
-python3 meta_cognition/Verifications/instruments/SPEC_05_TENSOR_TEMPO.py
+python3 ../Verifications/instruments/SPEC_05_TENSOR_TEMPO.py
 ```
 
 ## 2. Paths

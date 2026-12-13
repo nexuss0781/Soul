@@ -1,6 +1,6 @@
 # Prompt — C7 Teacher Interface (stage 5, parallel with C6)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -17,13 +17,13 @@ capability visible at construction rather than discovered as wasted effort.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§2.8**
 3. `Papers.md` §7 — Thm 7.2, 7.3, 7.4, Cor 7.6
 4. `instruments/FINAL_AUDIT.py` checks `FA9.1`, `FA9.2`, `FA9.3`
 
 ```sh
-python3 meta_cognition/Verifications/instruments/FINAL_AUDIT.py
+python3 ../Verifications/instruments/FINAL_AUDIT.py
 ```
 
 ## 2. Paths

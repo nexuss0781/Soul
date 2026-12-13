@@ -1,6 +1,6 @@
 # Prompt — C1 Belief Carrier (stage 1, gates everything)
 
-Paste this whole file. Read `SPECS/META_COGNITION_HARNESS.md` first — its seven
+Paste this whole file. Read `META_COGNITION_HARNESS.md` first — its seven
 laws bind you and its §2 escalation ladder is how you handle difficulty.
 
 ---
@@ -23,16 +23,16 @@ the PR body.
 
 | # | File | Why |
 |---|---|---|
-| 1 | `SPECS/META_COGNITION_HARNESS.md` | the seven laws, the work loop, the pre-PR checklist |
-| 2 | `meta_cognition/Verifications/Engineering.md` **§2.0, §2.1** | your full specification |
-| 3 | `meta_cognition/Verifications/Engineering.md` **§1.1–§1.3** | D1–D5 and the two verified C++ failures — they explain why your *interface* has this shape |
-| 4 | `meta_cognition/Verifications/Papers.md` **§2, §4** | Prop 2.2, Thm 2.5, 2.6, 4.2, 4.3, Cor 4.4 |
-| 5 | `meta_cognition/Verifications/instruments/FINAL_AUDIT.py` FA1 and FA6 | the executable form of those theorems |
+| 1 | `META_COGNITION_HARNESS.md` | the seven laws, the work loop, the pre-PR checklist |
+| 2 | `../Verifications/Engineering.md` **§2.0, §2.1** | your full specification |
+| 3 | `../Verifications/Engineering.md` **§1.1–§1.3** | D1–D5 and the two verified C++ failures — they explain why your *interface* has this shape |
+| 4 | `../Verifications/Papers.md` **§2, §4** | Prop 2.2, Thm 2.5, 2.6, 4.2, 4.3, Cor 4.4 |
+| 5 | `../Verifications/instruments/FINAL_AUDIT.py` FA1 and FA6 | the executable form of those theorems |
 
 Run the reference first, so you know what passing looks like:
 
 ```sh
-python3 meta_cognition/Verifications/instruments/FINAL_AUDIT.py
+python3 ../Verifications/instruments/FINAL_AUDIT.py
 ```
 
 ---
