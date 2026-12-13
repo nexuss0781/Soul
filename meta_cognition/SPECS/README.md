@@ -1,52 +1,41 @@
-# SPECS — Closing the Four Engineering Gaps
+# Verification Suite
 
-These four specifications define the work required to close the four items that `Engineering.md` §9 currently records as **having no theorem**, and to propagate the closures back into `Papers.md` and `Engineering.md` so that both are complete.
+The mathematical content is stated in `Verifications/Papers.md`; the build specification is `Verifications/Engineering.md`. This directory holds the record of how each claim is checked.
 
-**Execution order:** `SPEC_00_MASTER.md` first (it is self-contained and contains every standard, the numbering map, and the trap that will invalidate the work if missed), then 01 → 04 in any order (they are independent).
+Every instrument is runnable, self-contained, and named after the object it verifies rather than the order in which it was written. Each prints a per-check verdict and writes a JSON transcript that the integrity audit reads back.
 
-| Spec | Gap | Allocated theorem numbers | Instrument |
-|---|---|---|---|
-| `SPEC_00_MASTER.md` | Standards, numbering, integration map, definition of done, report format | — | — |
-| `SPEC_01_G1_SLEW.md` | **CLOSED** — λ slew limit (`Engineering.md` §2.2, §9.1) | `Thm 2.14`, `Cor 2.16` | `SPEC_G1_SLEW.py` 10/10 |
-| `SPEC_02_G2_TAU.md` | **CLOSED** — closed form `τ* = (2−λ)/λ`, `γ`-independent (`Engineering.md` §2.7, §9.2) | `Lemma 7.11`, `Thm 7.12`, `Cor 7.14` | `SPEC_G2_TAU.py` 9/9 |
-| `SPEC_03_G3_GLR.md` | **CLOSED** — exact `O(log² T)` GLR: alarm, maximum and localiser, no window (§2.6, §9.3) | `Thm 6.10`, `Thm 6.11`, `Rem 6.12` | `SPEC_G3_GLR.py` 7/7 |
-| `SPEC_04_G4_MATRIX.md` | **CLOSED** — general matrix tempo (`Engineering.md` §2.4, §9.4) | `Thm 8.7`, `Cor 8.8` | `SPEC_G4_MATRIX.py` 12/12 |
+## The instruments
 
----
+| Instrument | Verifies | Record |
+|---|---|---|
+| `SPEC_01_REQUIREMENTS.py` | The nine contract clauses of `Papers.md` §9.3, checked against the stated requirements rather than against the paper's own theorems | `spec_01_requirements.json` |
+| `SPEC_02_TEMPO.py` | Tempo averaging: the modulus identity `∏(1−λ_t) = (1−λ̄_T)^T`, the floor invariant under arbitrary tempo sequences, and the log-space accumulation rule (`Thm 2.14`, `Cor 2.16`) | `spec_02_tempo.json` |
+| `SPEC_03_CALIBRATION.py` | The calibration temperature `τ* = (2−λ)/λ`, its independence of the evidence contrast, the drift ceiling, and the admission test (`Lemma 7.11`, `Thm 7.12`, `Cor 7.14`) | `spec_03_calibration.json` |
+| `SPEC_04_DETECTION.py` | Exact detection: the alarm, the maximum statistic and the change-point localiser, all in `O(log² T)` per epoch with no window (`Thm 6.10`, `Thm 6.11`) | `spec_04_detection.json` |
+| `SPEC_05_TENSOR_TEMPO.py` | The general matrix modulus `ρ_⋆ = ½·max_{i,j}‖Λ_i − Λ_j‖₁`, its submultiplicativity in exact rational arithmetic, and the `O(K²)` admission rule (`Thm 8.7`, `Cor 8.8`) | `spec_05_tensor_tempo.json` |
+| `SPEC_06_INDEPENDENT.py` | A second implementation of `Thm 6.10`, `Thm 6.11` and `Thm 7.12` that shares no code with `SPEC_03` or `SPEC_04`, so a shared bug cannot pass unnoticed | — |
+| `FINAL_AUDIT.py` | 26 composite claims over the whole system | `audit.json` |
+| `STRESS.py` | 10 adversarial stresses: numerical extremes, underflow, model-aware adversary, ablation, `2·10⁶` epochs, maximally-wrong inputs, estimator breakdown, opportunistic alarms, degenerate inputs, shock epochs | — |
+| `COMPLEXITY2.py` | Complexity counted in elementary operations rather than wall clock | — |
+| `END_TO_END.py` | The nine contract clauses verified jointly in a single closed-loop run | `end_to_end.json` |
+| `verify_paper.py` | Document integrity: numbering, proof presence, and traceability of every quoted number | — |
 
-## The premise these specs are built on
+## Standards these instruments hold to
 
-All four gaps closed with **constructions**, not refutations:
+1. **A number in the paper is traceable to a check.** `verify_paper.py` reads the transcripts back and fails if a quoted value has no record.
+2. **An instrument is self-tested before it is trusted.** Each begins with a case it must *fail*, so a pass is not vacuous.
+3. **Exact arithmetic where the claim is exact.** Submultiplicativity and saturation margins are checked in rationals, not floats, because those claims are statements about exact quantities. Where float and exact disagree, the report names the float as the artefact.
+4. **Independence where the claim is central.** The three theorems that carry the architecture are re-derived by a second implementation.
+5. **Complexity is counted, not timed.** Wall clock is reported only where the claim is about wall clock.
+6. **No claim is left unlabelled.** Every statement in `Papers.md` is proved, derived, or empirically established with a finite-precision bound. `§10` states which is which.
 
-- **G1** — a slew limit is not merely unnecessary but *harmful*; the remedy is an exact modulus identity plus log-space accumulation (`λ̄_T = 1−exp((1/T)Σlog(1−λ_t))`), with the naive product underflowing at `T=4000`.
-- **G2** — `τ*` *does* have a closed form: `(2−λ)/λ`, `γ`-independent by cancellation of the contrast between signal mean and signal variance. Drift lowers it, which makes the formula a computable ceiling.
-- **G3** — an exact `O(log² T)` GLR *does* exist: the alarm is `S_t ≥ h ⟺ Q_t ≥ min_τ L_τ(P_t)`, a minimum-of-lines query; the maximum and the localiser come from a segment tree of prefix extremes with a rigorous, exact-pruning block bound. Window-free.
-- **G4** — a uniform modulus *does* exist: the oscillation seminorm `ρ_⋆(Λ)=½max_{i,j}Σ_k|Λ_ik−Λ_jk|`, exact and submultiplicative with no positivity hypothesis.
+## Running everything
 
-**A gap is closed by a better construction, never by an impossibility.** An impossibility removes the question; a construction answers it. Where a negative result appears (Refutations 1–17), it is recorded because it *was wrong and taught something* — never as a closure.
+```
+cd meta_cognition/Verifications
+for f in SPEC_0*.py FINAL_AUDIT.py STRESS.py COMPLEXITY2.py END_TO_END.py verify_paper.py; do
+    python3 "$f"
+done
+```
 
-`Papers.md` §10 records **seventeen** claims that were refuted during this work. They were found because every instrument was written to break the paper. Note in particular that `τ*` was *first* "closed" by claiming no closed form existed, and that claim was itself wrong: the formula is `(2−λ)/λ`. An impossibility is the easiest thing to believe and the hardest to check.
-
----
-
-## What the executing model must not do
-
-1. Do not fit a formula to a measured constant (especially `τ̂ = 18.95`).
-2. Do not claim a lower bound without naming the computational model.
-3. Do not call a one-step modulus a contraction modulus without checking submultiplicativity.
-4. Do not present timing as a complexity proof.
-5. Do not leave any of the four items listed as "conjectured" — each must become *proved*, *refuted*, or an explicitly labelled *empirical law*, or be reported as **not closed** with the reason.
-5a. **Do not close a gap by proving impossibility.** If a construction is not yet found, the correct report is "not closed", with the obstruction named. Proving that a formula *cannot* exist has twice been the wrong answer here (`τ*` and the `O(log T)` GLR both have explicit solutions).
-6. Do not use programming-process language ("tests pass", "CI green") in the documents.
-
----
-
-## Definition of done
-
-1. Four gaps closed, each labelled: **Theorem** / **Impossibility** / **Empirical law** / **Refuted conjecture**.
-2. `Papers.md` extended: new sections and theorems per the master numbering map, each with proof and verification record.
-3. `Papers.md` §8.3 and §10 updated — nothing remains "conjectured" unless newly and explicitly labelled as such with a reason.
-4. `Engineering.md` §9 rewritten as resolutions, plus a CHANGELOG table (gap → closure type → theorem → evidence).
-5. Four new instruments, each printing a verdict line; all pre-existing instruments still pass.
-6. `verify_paper.py` passes and its theorem inventory includes the new numbers.
-7. Consistency: every cross-reference in both documents resolves; no numbering collisions; no stale claim that a now-proved item is open, or vice versa.
+Each instrument exits non-zero if any check fails, so the sequence can be used directly as an acceptance gate.

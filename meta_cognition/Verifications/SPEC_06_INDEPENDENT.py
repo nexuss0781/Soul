@@ -1,8 +1,8 @@
 """Independent re-derivation of Thm 6.10, Thm 6.11 and Thm 7.12.
 
-Deliberately shares no code with SPEC_G2_TAU.py or SPEC_G3_GLR.py, so a bug in
-either instrument cannot hide here. It restates each theorem as its simplest
-direct form and checks it against brute force on adversarial streams.
+Shares no code with SPEC_03_CALIBRATION.py or SPEC_04_DETECTION.py, so a bug in
+either instrument cannot hide here. Each theorem is restated in its simplest
+direct form and checked against brute force on adversarial streams.
 """
 import numpy as np, math, random
 

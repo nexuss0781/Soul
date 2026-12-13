@@ -1,38 +1,18 @@
-"""GAP G2 -- a closed form for the calibration temperature tau*.
+"""The calibration temperature in closed form: tau* = (2 - lam)/lam.
 
-The earlier attempt closed this gap by proving that NO closed form exists
-("no separable closed form in (lambda,gamma)"). That closure is withdrawn.
-The gap is closed here by an actual formula.
+Verifies Papers.md Lemma 7.11, Thm 7.12, Rem 7.13 and Cor 7.14.
 
-THE SOLUTION
-------------
 For the two-hypothesis engine the log-odds margin is an AR(1) recursion
-    d_t = (1 - lam) d_{t-1} + lam * delta_t ,   delta_t = -0.5[ (o-m1)^2 - (o-m2)^2 ].
+    d_t = (1 - lam) d_{t-1} + lam * delta_t ,   delta_t = -0.5[(o-m1)^2 - (o-m2)^2].
+Under either truth the increments are i.i.d. with mean mu = +-g^2/2 and variance
+g^2, so Var[d] = lam*g^2/(2-lam) and the true log-odds of sign(d) given d is
+2*mu/Var[d]*d. The calibrating temperature is that multiplier:
 
-Under either truth the increments delta_t are i.i.d. with mean
-    mu = +- g^2/2     (g = |m1-m2| the evidence contrast)
-and variance g^2.  Hence d is a stationary AR(1) with
-    E[d] = mu,      Var[d] = lam*g^2/(2-lam),
-and the true log-odds of the sign of d, given d, is exactly
+        tau* = (2 - lam)/lam .
 
-        logit P(sign correct | d) = 2*mu*d / Var[d].
-
-The calibrating temperature is the multiplier of d in that expression:
-
-        tau* = 2*mu / Var[d] = (2 - lam)/lam .                            (CF)
-
-It is INDEPENDENT of gamma.  Monte Carlo confirms this: measured tau* at
-gamma in {0.25,0.5,1,1.5} is 19.77, 19.92, 20.32, 19.74 against (CF)=20.025,
-a spread of 1.5%, whereas gamma varies 6-fold.  This is why every candidate of
-the form f(lambda,gamma) failed: the dependence on gamma is absent.
-
-Drift (the world changing) is the only thing that moves it, and it moves it
-in one direction, because drift enters only by destroying the
-prediction accuracy the margin claims:
-
-        tau*_drift <= (2 - lam)/lam ,        (MON)
-with equality at zero drift.  (CF) is therefore a computable SANITY CEILING:
-a fitted tau-hat above it indicates a fitting fault, not a regime.
+It does not contain the evidence contrast, because g^2 cancels between the signal
+mean and the signal variance. Drift can only lower it, so (2-lam)/lam is a
+computable ceiling against which a refitted tau-hat is admitted or rejected.
 """
 import numpy as np, math, json
 from scipy.optimize import minimize_scalar
@@ -74,7 +54,7 @@ def ece(tau, D, z, nb=15):
         if m.sum() > 20: tot += abs(p[m].mean() - z[m].mean())*m.mean()
     return tot
 
-print("="*78); print("GAP G2 -- CLOSED FORM FOR THE CALIBRATION TEMPERATURE"); print("="*78)
+print("="*78); print("THE CALIBRATION TEMPERATURE IN CLOSED FORM"); print("="*78)
 print(f"  lambda* = {LAM:.6f}   (Thm 2.9)    closed form (2-lam)/lam = {CF:.4f}")
 
 # ------------------------------------------------------------------ A: the formula
@@ -185,8 +165,8 @@ npass = sum(1 for v in RES.values() if v[0])
 print("\n" + "="*78)
 print(f"G2 VERDICT: closed form tau* = (2-lam)/lam -- {npass}/{len(RES)}")
 print("="*78)
-print("Closure type: THEOREM (Thm 7.13, restated) + derived design rule.")
+print("Thm 7.12 closed form; Cor 7.14 drift ceiling; the admission rule follows.")
 print("  tau* = 2*mu/Var[d] = (2-lam)/lam, independent of the evidence contrast.")
 print("  Drift only lowers it; (CF) is therefore a computable sanity ceiling.")
-json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_g2_tau.json","w"), indent=1)
-print("\nALL G2 CHECKS PASS" if npass == len(RES) else "\nG2 INCOMPLETE")
+json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_03_calibration.json","w"), indent=1)
+print("\nALL CALIBRATION CHECKS PASS" if npass == len(RES) else "\nCALIBRATION INCOMPLETE")
