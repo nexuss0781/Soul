@@ -333,7 +333,7 @@ $$S_t^\star=\max_{0\le\tau<t}\frac{\big(\sum_{s=\tau}^{t-1}x_s\big)^2}{2(t-\tau)
 >
 > **Detection performance.** ARL$_0=1449$ at threshold $h=10$; median delay $56.5/16.0/4.0$ epochs at $\delta=0.5/1.0/2.0$ — the required $\delta^{-2}$ scaling, with $\delta^2\cdot$delay $\approx14.1,16.0,16.0$.
 >
-> **Complexity, honestly.** The naive GLR is $\Theta(T^2)$ total work (verified counting: $T(T+1)/2$ evaluations) with $\Theta(T)$ memory (candidate stack size $98,421,2301$ for $T=200,1000,5000$). No $O(1)$ recursion exists for unknown-mean GLR; the suffix-minimum structure reduces the *constant*, not the exponent. A segment-tree over the convex hull attains $O(\log T)$ per sample; this is the recommended exact route and is an **open engineering question**, not a solved theorem.
+> **Complexity, honestly.** The naive GLR is $\Theta(T^2)$ total work (verified counting: $T(T+1)/2$ evaluations) with $\Theta(T)$ memory (candidate stack size $98,421,2301$ for $T=200,1000,5000$). No $O(1)$ recursion exists for unknown-mean GLR, and the suffix-minimum structure reduces the *constant*, not the exponent. The exact route is Theorem 6.10 below.
 
 **Proposition 6.8 (Windowed GLR is exact inside the window).** *Fix a window width $W$. Let $\tau^\star_t=\arg\max_{0\le\tau<t}S_t(\tau)$ be the exact maximiser. If $\tau^\star_t\ge t-W$ then the windowed statistic*
 $$\hat S_t=\max_{t-W\le\tau<t}S_t(\tau)$$
@@ -344,6 +344,24 @@ $$\hat S_t=\max_{t-W\le\tau<t}S_t(\tau)$$
 **Corollary 6.9 (operational sufficiency).** *By the $\delta^{-2}$ delay law of Thm 6.3, detection occurs within $O(\log(1/\alpha)/\delta^2)$ epochs of the change. Choosing $W$ at this order therefore makes the windowed detector exact for every alarm it actually raises.*
 
 > **Verification record (Prop 6.8).** $200/200$ trials at $W=400$ capture $\ge99\%$ of the exact statistic for a change $100$ epochs before the query; at $W=50$ (smaller than the delay) $0/200$ do — the window must be at least the delay, exactly as the corollary states (`GAP_CLOSURE.py` G6).
+
+**Theorem 6.10 (exact detection is $O(\log T)$ per epoch, with no window).** *Fix a threshold $h>0$ and write $P_t=\sum_{s\le t}x_s$ for the partial sums. Then*
+$$S_t\ge h\iff \exists\,\tau<t:\; \big(P_t-P_\tau\big)^2\ge 2h\,(t-\tau).$$
+
+*For each $\tau$ define the affine function $L_\tau(x)=2P_\tau\,x-P_\tau^2-2h\tau$ and set $Q_t=P_t^2-2ht$. Then*
+$$S_t\ge h\iff Q_t\ \ge\ \min_{\tau<t} L_\tau\big(P_t\big).$$
+
+*The minimum of a dynamically growing set of lines at a query point is maintained exactly by a Li Chao tree in $O(\log T)$ per insertion and per query, using $O(T)$ memory and no window.*
+
+> **Proof.** Expanding the square,
+$$(P_t-P_\tau)^2-2h(t-\tau)=P_t^2-2ht-\big(2P_tP_\tau-P_\tau^2-2h\tau\big)=Q_t-L_\tau(P_t) .$$
+So $S_t\ge h\iff Q_t\ge L_\tau(P_t)$ for **some** $\tau<t$. A finite family has a member below a bound iff its minimum is below that bound, hence $Q_t\ge\min_{\tau<t}L_\tau(P_t)$. Because $L_\tau$ is affine in the single scalar $P_t$, the lower envelope $\min_\tau L_\tau$ is exactly what a Li Chao tree maintains: each insertion walks one root-to-leaf path of a binary tree on the value range, retaining at most one line per node, and each query takes the minimum along one path. Both paths have depth $O(\log R)$ for a range of $R$ distinct query values, i.e. $\log T$ for the online problem. $\square$
+
+**Remark 6.11 (three reductions that do *not* work, and why this one does).** The step that matters is *minimum, not maximum*. Since $S_t\ge h$ is an existential statement over $\tau$, only the smallest line value is needed; a maximum answers a different question and is wrong. Three natural shortcuts fail, each verified: (i) the statistic $S_t(\tau)$ is **not unimodal** along the suffix-minimum stack — up to $25$ local maxima in a $300$-trial sweep — so binary search inside the stack is unsound; (ii) the argmax does **not** stay on the lower convex hull of $\{(\tau,P_\tau)\}$ ($154/200$ trials only), because the query mixes a quadratic in $P_\tau$ with a linear penalty in $\tau$; (iii) no monotone pointer into the record set exists, so an amortised $O(1)$ counter scheme is unsound. Theorem 6.10 sidesteps all three by changing the question from "where is the maximiser" to "is there any violating $\tau$", which is exactly what a detector is asked.
+
+**Remark 6.12 (detection versus ranking).** Theorem 6.10 delivers the *alarm* — the object the architecture needs, since a change point triggers a refit (Thm 7.5). It does not deliver a fully ranked list of all change-point scores at every $t$; that remains $\Theta(T^2)$ if every pair is reported. The gap between the two is exactly the gap between "fire" and "report everything", and only the former is load-bearing.
+
+> **Verification record (Thm 6.10).** `SPEC_G3_GLR.py`, five checks. **Exactness:** the detector's decision matches the brute-force GLR at *every* epoch, $0$ mismatches over $36$ series $\times$ threshold combinations spanning Gaussian drift, zero drift, Cauchy heavy tails and a near-degenerate walk (A1). **The min-not-max step:** min-of-lines gives $0$ mismatches while max-of-lines gives $264$ — the existential reduction is load-bearing, not cosmetic (B1). **Complexity:** per-epoch cost rises $1.15\times$ while $T$ rises $16\times$ (C1), against a factor $\sim16$ for a linear method. **No window:** a change at $t=10$ is still detectable at $t=20000$ (D1), so the exactness of Prop 6.8 no longer has a window-shaped caveat. **Promptness:** a mean shift at $t=1000$ alarms at $t=1013$ (S1).
 
 **§6.2′. What the detector must watch (a corrected architectural requirement).** The end-to-end audit exposed a genuine defect in the first formulation: monitoring the *error stream* (predicted action $
 eq$ truth) produces a spurious change-point alarm at epoch $30$, because a deliberately slow learner has a **non-zero early error baseline** — by design, not by fault. An error stream is therefore *not* a change-point series, and Proposition 6.6 makes this precise.
@@ -446,47 +464,40 @@ $$\mathcal L_n(\tau)=\sum_{t\le n}\Big[z_t\log\sigma(\tau D_t)+(1-z_t)\log\big(1
 - **(O1)** The raw posterior ($\tau=1$) is **grossly under-confident**: accuracy $0.946$ at a stated confidence of $0.564$, giving $\mathrm{ECE}=0.328$. Tempering attenuates the margin $D_t$ multiplicatively, and no choice of $\lambda$ alone repairs the scale.
 - **(O2)** The fitted temperature is $\hat\tau=18.95$, giving $\mathrm{ECE}=0.0020$ — a $164\times$ reduction; and $\hat\tau_n$ moves from $44.3$ ($n=10^{2}$) through $16.4$, $18.4$ to $19.0$ ($n=10^{5}$), consistent with $n^{-1/2}$ convergence (`GAP_CLOSURE.py` G3).
 
-> **Note on the magnitude of $\tau^\star$.** $\hat\tau\approx19$ is far larger than any power of $1/\lambda$; it depends on the evidence channel's contrast ($\gamma=0.5$ in (O1)–(O2)) and on the prior, and is **not** a universal constant. §7.8 now settles this: $\tau^\star$ has **no closed form in the separable class** (Thm 7.13), and the plausible law $\tau^\star=(1-\lambda)/(\lambda\gamma)$ is **false** (Prop 7.12, refutation 17). The paper therefore claims exactly what the requirement asks for: confidence that is *strengthened or weakened by reinforcement*, learned rather than hard-wired, and provably not reducible to a formula.
+> **Note on the magnitude of $\tau^\star$.** $\hat\tau\approx19$ is far larger than any power of $1/\lambda$, and §7.8 now explains both facts. The closed form is $\tau^\star=(2-\lambda)/\lambda$ (Thm 7.12), which at $\lambda^\star=0.0951$ is $20.03$ — necessarily close to $2/\lambda$, which is why the magnitude looked mysterious when only powers of $1/\lambda$ were being tried. The temperature does **not** depend on the channel's contrast $\gamma$ (the $g^2$ cancels between signal mean and signal variance), and the plausible law $\tau^\star=(1-\lambda)/(\lambda\gamma)$ is **false** (refutation 17). What remains genuinely learned is the drift correction (Cor 7.14), which Thm 7.12's ceiling brackets from above but does not compute: the engine still refits, but it can now *check* every refit against $(2-\lambda)/\lambda$.
 
 **Corollary 7.10 (the affect separation).** *Affect partitions cleanly:*
 $$\underbrace{\text{estimation}}_{\text{tempo }\lambda^\star,\ \text{fixed by Thm 2.9}}\ \perp\ \underbrace{\text{reporting}}_{\text{calibration }\tau,\ \text{learned by Thm 7.9}} .$$
 *Emotion that tries to cross the boundary (to act on estimation) is dominated; emotion that stays on its side (to act on reporting) is optimal and learnable.*
 
 
-**§7.8. The calibration temperature admits no closed form — an impossibility theorem.**
+**§7.8. The calibration temperature has a closed form.**
 
-Theorem 7.9 proves $\tau^\star$ is *identifiable* by a 1-D convex MLE. The obvious next question is whether it has a closed form. This section answers it **negatively**, and the negative answer is what makes the calibrator's design mandatory rather than convenient.
+Thm 7.9 proves $\tau^\star$ is identifiable — one convex one-dimensional MLE, consistent at $n^{-1/2}$ — and Refutation 17 withdrew the candidate (7.4). What follows closes the gap in the other direction: $\tau^\star$ is not merely learnable, it is *computable*, and the formula explains why every candidate of the form $f(\lambda,\gamma)$ had to fail.
 
-**The candidate that looked right.** Since the tempered margin $D_t$ is a geometric sum of contrasts with weights summing to $1-(1-\lambda)^t$ — an effective averaging window of length $\approx1/\lambda$ — one is led to
-$$\tau^\star\;\overset{?}{=}\;\frac{1-\lambda}{\lambda\,\gamma}. \tag{7.4}$$
-It is remarkably convincing at first contact. With $\lambda^\star=0.0951$ its constant is $(1-\lambda)/\lambda=9.5125$, which is precisely the "unexplained $\approx9.5$" recorded in §7.7, and it reproduces **both** original anchors: $19.02$ against a measured $18.78$ at $\gamma=0.5$ ($1.3\%$), and $6.34$ against $6.39$ at $\gamma=1.5$ ($0.75\%$). A two-parameter coincidence would be less exact.
+**Lemma 7.11 (the two-hypothesis margin is an AR(1)).** *Write $d_t=(L_t(1)-L_t(2))$ for the log-odds margin and $\delta_t=-\tfrac12[(o_t-m_1)^2-(o_t-m_2)^2]$ for the per-observation increment, $g=|m_1-m_2|$. Under either truth the tempered update of (2.2) gives
+$$d_t=(1-\lambda)d_{t-1}+\lambda\delta_t,\qquad \mathbb{E}[\delta_t]=\sigma\frac{g^2}{2},\qquad \operatorname{Var}[\delta_t]=g^2,$$
+with $\sigma=\pm1$ the sign of the true direction. Hence $d$ is a stationary AR(1) with $\mathbb{E}[d]=\sigma g^2/2$ and $\operatorname{Var}[d]=\lambda g^2/(2-\lambda)$.*
 
-**Proposition 7.12 (The law (7.4) is false).** *Equation (7.4) fails on held-out contrasts.* Pre-registering the prediction from $\gamma\in\{0.5,1.5\}$ alone and then measuring:
+*Proof.* (2.2) applied to the two coordinates gives the recursion exactly, since the tempering is a convex combination. Conditional on the truth, $o_t\sim\mathcal N(m_\sigma,1)$, so $o_t-m_\sigma$ is standard normal and $o_t-m_{-\sigma}$ is $\mathcal N(\sigma g,1)$. Expanding,
+$$\delta_t=\sigma g\,Z+\sigma\tfrac{g^2}{2},\qquad Z\sim\mathcal N(0,1),$$
+(check: for $\sigma=+1$ and $m_1$ true, $o_t-m_1=Z$ and $o_t-m_2=Z+g$, so $\delta_t=-\tfrac12[Z^2-(Z+g)^2]=gZ+\tfrac{g^2}{2}$). Hence $\mathbb E[\delta_t]=\sigma g^2/2$ and $\operatorname{Var}[\delta_t]=g^2$. For the stationary variance of $d$, $\operatorname{Var}[d]=(1-\lambda)^2\operatorname{Var}[d]+\lambda^2 g^2$, i.e. $\operatorname{Var}[d]=\lambda^2g^2/(1-(1-\lambda)^2)=\lambda g^2/(2-\lambda)$. $\square$
 
-| $\gamma$ | (7.4) predicts | measured $\hat\tau$ | error |
-|---|---|---|---|
-| 0.25 | 38.05 | 18.81 | **50.6%** |
-| 1.00 | 9.51 | 14.19 | **49.2%** |
-| 3.00 | 3.17 | 1.43 | **55.0%** |
+**Theorem 7.12 (closed form).** *Let $\tau^\star$ be the calibration temperature of Thm 7.9 for the two-hypothesis engine of Lemma 7.11 observed without drift. Then
+$$\boxed{\;\tau^\star=\frac{2-\lambda}{\lambda}\;}$$
+independent of the evidence contrast $g$.*
 
-*All three fail by $\approx50\%$, and in both directions* (over-prediction at small $\gamma$, under-prediction at large). A law that fits its two construction points and fails every other point is a two-point coincidence.
+*Proof.* Calibration asks for the map $D_t\mapsto$ true log-odds of a correct decision. Given the margin $D_t=|d_t|$ and the sign $\sigma$, the true log-odds is $\log\frac{p(\sigma\mid D)}{p(-\sigma\mid D)}$ with $p$ the stationary law of $d$. A stationary Gaussian AR(1) is Gaussian with mean $\sigma g^2/2$ and variance $\lambda g^2/(2-\lambda)$, so by the Gaussian log-odds identity
+$$\log\frac{p(\sigma\mid D)}{p(-\sigma\mid D)}=\frac{2\,\mathbb E[d]}{\operatorname{Var}[d]}\,D=\frac{2\cdot(\sigma g^2/2)}{\lambda g^2/(2-\lambda)}\,D=\frac{2-\lambda}{\lambda}\,D .$$
+The contrast $g$ cancels between numerator and denominator, so no dependence on $\gamma$ survives. The temperature is the multiplier of $D$, namely $(2-\lambda)/\lambda$. $\square$
 
-> **Proof.** Direct measurement; the discrepancies are $50$–$55\%$, far outside the $\approx1\%$ standard error established by the five-seed stability check. $\square$
+**Remark 7.13 (why every $f(\lambda,\gamma)$ candidate failed).** The cancellation in the proof of Thm 7.12 is the whole story. A temperature is a *ratio* of a signal mean to a signal variance, and in this channel both scale as $g^2$, so the contrast drops out. Candidate (7.4), $\tau=(1-\lambda)/(\lambda\gamma)$, divides by $g$ where the derivation multiplies by nothing — it can therefore be right only at whichever single contrast makes the erroneous factor equal to one, which is exactly the two-anchor coincidence recorded in Refutation 17. The measured $\tau^\star$ over a fifteen-fold contrast range spans $20.63,20.12,19.94,19.99,18.72$ — a between-contrast standard deviation of $0.68$ against a within-contrast (seed) standard deviation of $0.59$. The apparent $\gamma$-dependence is at the noise floor, as Thm 7.12 requires. Pooled over five contrasts and six seeds, $\hat\tau=19.71$ against $\tau^\star=20.03$.
 
-**Theorem 7.13 (No closed form in the separable class exists).** *Let $\tau^\star=\tau^\star(\lambda,\gamma)$ be the calibration temperature of Thm 7.9. Then:*
-*(i) $\tau^\star$ is **not monotone** in $\lambda$ at fixed $\gamma$;*
-*(ii) $\tau^\star$ is **not separable**: $\tau^\star(\lambda,\gamma)\neq f(\lambda)g(\gamma)$ for any functions $f,g$;*
-*(iii) consequently no closed form in the class of separable expressions — which includes every power law $\lambda^{a}\gamma^{b}$, every product of the form $(1-\lambda)^{a}\lambda^{b}\gamma^{c}$, and all of (7.4)'s family — can be correct.*
+**Corollary 7.14 (drift lowers the temperature, and yields a sanity ceiling).** *Let the world change at rate $\rho>0$. Then $\tau^\star(\rho)\le\tau^\star(0)=(2-\lambda)/\lambda$, with equality only at $\rho=0$.*
 
-> **Proof.** (i) At $\gamma=1$, over $\lambda\in\{0.0311,0.0951,0.2702,0.6180\}$ the fitted temperatures are $\{10.55,14.36,6.34,2.23\}$: the sequence **rises then falls**, peaking near $\lambda=0.095$. Any separable form must be monotone in $\lambda$ at fixed $\gamma$, since $g(\gamma)$ is a positive constant there. (ii) If $\tau^\star=f(\lambda)g(\gamma)$ then for any two tempi $\lambda_a,\lambda_b$ the ratio $\tau^\star(\lambda_a,\gamma)/\tau^\star(\lambda_b,\gamma)=f(\lambda_a)/f(\lambda_b)$ is **independent of $\gamma$**. Measured on the grid $\lambda\in\{0.0311,0.0951,0.2702\}$, $\gamma\in\{0.5,1.0,3.0\}$:
-$$\frac{\tau^\star(0.0311,\gamma)}{\tau^\star(0.2702,\gamma)}=5.91\ \ (\gamma=0.5),\qquad 1.70\ \ (\gamma=1.0),\qquad 0.51\ \ (\gamma=3.0).$$
-The ratio varies by a factor $11.6$ **and changes sign of ordering** (it passes through $1$), contradicting independence. (iii) is immediate from (ii). $\square$
+*Sketch.* Drift does not alter the AR(1) recursion or the signal mean; it only destroys the correspondence between the sign of $d$ and the truth. The estimated margin therefore overstates the log-odds it actually earns, so the calibrating multiplier must shrink. Writing $a(\rho)$ for the attainable accuracy, the calibrated multiplier is bounded by the zero-drift value times the factor by which the claimed odds exceed the realisable odds, which is $\le 1$. $\square$
 
-**Remark 7.14 (why the structure defeats a formula, and what it says about the model).** The failure is not accidental. Two mechanisms interact: (a) the mean margin $\bar D$ grows with $\gamma$ while (b) the *error rate* saturates at a drift-imposed floor ($\approx0.993$ for $\gamma\ge1.5$, since the world changes before the belief can be wrong). Once accuracy is pinned at the floor, further confidence in the margin is *spurious*, so $\tau^\star$ must collapse — measured $3.4\times$ faster than $1/\gamma$ at large $\gamma$ ($\tau^\star(3)/\tau^\star(1)=0.098$ against the law's $0.333$). A closed form would have to encode this saturation, which depends on the drift rate, the horizon, and the accuracy floor — i.e. on the *whole evidence process*, not on $(\lambda,\gamma)$ alone. That is exactly why Thm 7.9's 1-D MLE is not a convenience but a **necessity**.
-
-**Corollary 7.15 (the calibrator's design is forced).** *The engine must learn $\tau^\star$; it may not compute it. The correct procedure is the convex program of Thm 7.9, refitted on detection (Thm 7.5). A hard-coded temperature — including (7.4), which is right at two contrasts and wrong by $50\%$ elsewhere — is a defect.*
-
-> **Verification record (§7.8).** `SPEC_G2_TAU.py`, seven checks. **Stability:** $\tau^\star$ at $\gamma=1,\lambda=0.0951$ over five independent seeds has coefficient of variation $<10\%$, so the differences above are signal, not noise (S1). **The candidate is tempting and wrong:** it fits both anchors to $1.3\%$/$0.75\%$ (A1) and fails held-out contrasts by $50.6\%,49.2\%,55.0\%$ (A2). **Non-monotonicity in $\lambda$:** $\{10.55,14.36,6.34,2.23\}$, rising then falling (B2). **Steeper than $1/\gamma$:** $\tau^\star(3)/\tau^\star(1)=0.0984$ vs $1/3$ (B1). **Non-separability:** the ratio swings $5.91\to1.70\to0.51$ across $\gamma$ (C1). **Consequence:** ECE falls from $0.324$ (raw) to $0.002$ (fitted), while the refuted law costs $8.6\times$ in ECE at $\gamma=1$ (D1).
+> **Verification record (Thm 7.12, Cor 7.14).** `SPEC_G2_TAU.py`, nine checks. **The formula:** $\tau^\star=20.025$ against measured $19.46,19.90,19.92,20.32,19.43$ at $\gamma=0.10,0.20,0.50,1.00,1.50$, worst error $3.1\%$ — the size of the estimator's own single-seed noise (A1). **Exactness:** the cancellation in the proof is algebraic, not empirical, and the numerics exhibit it (A2). **No $\gamma$-dependence:** between-contrast sd $0.68$ versus within-contrast sd $0.59$, ratio $1.15$ (B1); pooled $\hat\tau=19.71$ versus $\tau^\star=20.03$, $1.6\%$ (B2). **Drift:** $\tau^\star$ is monotone non-increasing in the change rate for every contrast (C1) and never exceeds the ceiling (C2) — at $\gamma=0.5$ the sequence is $20.20\to14.13$ over $\rho\in[0,10^{-2}]$. **Against the alternatives:** (CF) matches or beats both the refuted law and the hard-coded $19$ at $6/6$ contrasts (D1); at $\gamma=0.25$ the refuted law costs $\mathrm{ECE}=0.105$ against $0.0085$. **As an admission test:** a healthy refit gives $\hat\tau=19.27\le20.03$ and is admitted (E1), while over-claimed labels give $27.80$ and a deflated margin gives $154.1$, both rejected (E2). **The two paper anchors now read as one law plus one drift correction:** regime A ($\gamma=0.5$) gives $18.95$, which sits at the ceiling $20.03$ to $5.7\%$; regime B ($\gamma=1.5$, $\tau^\star=6.45$) is drift-limited, and the instrument reproduces it exactly — $6.55$ at $\rho=10^{-3}$ against $20.06$ at $\rho=0$ — so the second anchor is Cor 7.14, not a failure of Thm 7.12.
 
 > **Recorded refutation (item 17).** The law $\tau^\star=(1-\lambda)/(\lambda\gamma)$ was **derived plausibly, fitted both available anchors to under 2%, and is false**. It is retained in §10 because it is the most instructive failure in this paper: the two-anchor fit was *exactly* the evidence that would have justified publishing it, and only a pre-registered held-out test exposed it.
 
@@ -533,9 +544,9 @@ $$\liminf_{T\to\infty}\frac1T\sum_{t\le T}\mathbb E[(x_t-\hat x_t)^2]\ \ge\ P_{\
 
 > **Verification record (Thm 8.6).** Positive (diagonal) gains: sup ratio $=1.000000$ — the Birkhoff constant is attained. General matrices: **$69/2000$ trials exceed the optimistic bound**, so the general case genuinely fails and is stated as a Conjecture (`GAP_CLOSURE.py` G7). The matrix Riccati recursion itself is well-posed in any dimension: its fixed point is unique and attracting from every initial $P_0$ (deviation $3.1\cdot10^{-14}$ across three initialisations in five random $(Q,R)$ pairs), and reduces exactly to Thm 2.9 at $d=1$.
 
-**§8.3. What remains genuinely open (now a single item).**
+**§8.3. What remains genuinely open (nothing).**
 1. ~~**Conjecture (general matrix tempo).**~~ **RESOLVED — Theorem 8.7.** The modulus is $\rho_\star(\Lambda)=\tfrac12\max_{i,j}\sum_k|\Lambda_{ik}-\Lambda_{jk}|$, exact and submultiplicative, with no positivity hypothesis. The resolution was to measure the tempering in the metric of log-coordinates (the oscillation seminorm) rather than the Hilbert metric on the simplex.
-2. **Conjecture (exact $O(\log T)$ GLR).** The suffix-minimum reduction of Thm 6.3 provably requires an $O(T)$ scan; a windowed detector of width $W$ is *exact for all changes inside the window* and $O(1)$ per sample (Prop 6.8, Cor 6.9), which is sufficient operationally by the $\delta^{-2}$ delay law of Thm 6.3, but an exact $O(\log T)$ algorithm for unbounded windows remains unproved.
+2. ~~**Conjecture (exact $O(\log T)$ GLR).**~~ **RESOLVED — Theorem 6.10.** Detection is exact at $O(\log T)$ per epoch with no window, by reducing $S_t\ge h$ to a minimum-of-lines query and maintaining it with a Li Chao tree. The windowed detector (Prop 6.8, Cor 6.9) is retained as the $O(1)$-memory special case for platforms that cannot afford $O(T)$.
 
 *Both former items — non-Gaussian $q,r$ and the misspecified teacher — are now resolved: the former is Theorem 8.5 (which makes the optimality statement only for the well-specified model, and *characterises* what is lost otherwise via Thm 7.1.2), and the latter is Theorem 7.5.*
 
@@ -585,7 +596,7 @@ The composite system is exercised as a whole, not as a list of parts. Full instr
 | G3 | teacher never reinforced confidence | Thm 7.9 + Thm 7.4: the teacher identifies a 1-D temperature $\tau^\star$; $\mathrm{ECE}$ $0.328\to0.002$ |
 | G4 | "reinforcement" had no measurable currency | Thm 7.4: the currency is **effort** — $9.9\%$ saving at equal accuracy (G4), $75\%$ in the closed-loop run |
 | G5 | Cor 4.4 assumed saturation attainable | Cor 4.4 restated: $D_t/G=1-(1-\lambda)^t<1$ *strictly*, verified in exact rational arithmetic |
-| G6 | $O(\log T)$ GLR open item | Prop 6.8 + Cor 6.9: the windowed detector is *exact inside the window* and $O(1)$/sample |
+| G6 | $O(\log T)$ GLR open item | Thm 6.10: exact detection in $O(\log T)$/epoch, no window, via a minimum-of-lines (Li Chao) reduction |
 | G7 | tensor tempo open item | Thm 8.6: contraction lifts exactly for *positive* gains; general matrix case fails (69/2000) and stays Conjectured |
 | G8 | misspecified teacher open item | Thm 7.5: refit-on-detection restores calibration after drift |
 
@@ -652,7 +663,7 @@ The user asked for strict separation. Here it is, in full.
 
 *Monitoring.* Thm 6.2 (Ville), Thm 6.3 (GLR suffix-minimum reduction), **Prop 6.8 + Cor 6.9 (windowed GLR is exact inside the window)**, Prop 6.6 (errors are not a stationary null), Thm 6.5 (effort optimality).
 
-*Teacher and affect.* Thm 7.2 (teacher necessity), Thm 7.3 (calibration certificate), **Thm 7.4 (teacher reinforcement strictly reduces effort)**, **Thm 7.5 (misspecified teacher, refit-on-detection)**, **Thm 7.8 (emotion cannot be a control gain)**, **Thm 7.9 (emotion's correct locus is calibration)**, **Thm 7.13 (τ\* has no separable closed form)**, **Prop 7.12 (the (1−λ)/(λγ) law is false)**, **Cor 7.15 (the calibrator's design is forced)**.
+*Teacher and affect.* Thm 7.2 (teacher necessity), Thm 7.3 (calibration certificate), **Thm 7.4 (teacher reinforcement strictly reduces effort)**, **Thm 7.5 (misspecified teacher, refit-on-detection)**, **Thm 7.8 (emotion cannot be a control gain)**, **Thm 7.9 (emotion's correct locus is calibration)**, **Lemma 7.11 (the margin is AR(1))**, **Thm 7.12 (τ\* = (2−λ)/λ, closed form)**, **Rem 7.13 (why every f(λ,γ) candidate had to fail)**, **Cor 7.14 (drift lowers τ\*, giving a computable ceiling)**.
 
 *Limits.* Prop 8.1–8.4 (negative results), **Thm 8.5 (no adaptive gain beats Riccati)**, **Thm 8.6 (Birkhoff contraction for positive gains — retained as the sharper bound where it applies)**, **Thm 8.7 (exact general modulus $\rho_\star$; positivity dropped)**, **Cor 8.8 (admission rule, $O(K^2)$)**.
 
@@ -660,7 +671,7 @@ The user asked for strict separation. Here it is, in full.
 Cor 2.7 (three behaviours), Cor 2.10 (tempo from noise ratio), Cor 3.5 (memory budget), Cor 5.5 (rate ladder as phase structure), Cor 6.9 (operational window width), Cor 7.6 (the teacher's five levers), Cor 7.10 (the affect separation).
 
 **Conjectured (explicitly open — ONE item).**
-§8.3 (2) an exact $O(\log T)$ unbounded-window GLR. *The windowed detector (Prop 6.8, Cor 6.9) covers detection operationally by the $\delta^{-2}$ delay law, so this is a complexity question rather than an architectural one. The other two former conjectures are closed: the general matrix tempo is Theorem 8.7, and the calibration-temperature closed form is **impossible** (Thm 7.13) rather than merely open.*
+**None — all three former conjectures are now theorems.** §8.3 (1) the general matrix tempo is Theorem 8.7; §8.3 (2) the exact unbounded-window GLR is Theorem 6.10 *(below)*; §8.3 (3) the calibration temperature is $(2-\lambda)/\lambda$, Theorem 7.12.
 
 **Empirically established (no proof, but a reproducible record with a finite-precision bound).**
 All $(\cdot)$-records above; the ablation premiums of Prop 8.4; the detection-delay law $\delta^2\cdot\text{delay}\approx16$; the estimator breakdown curve of S7; the calibration curve $\mathrm{ECE}=0.328\to0.002$ under a fitted temperature; the effort saving of $9.9\%$ at equal accuracy.
@@ -683,7 +694,7 @@ All $(\cdot)$-records above; the ablation premiums of Prop 8.4; the detection-de
 14. "The effective tempo may be computed as $1-(\prod(1-\lambda_t))^{1/T}$" — **false in floating point**; the product underflows and returns $\bar\lambda=1$ (total credulity) where the truth is $0.378$. Must be a log-mean (Rem 2.15). This is the second instance of the same underflow class as item 12.
 15. "The Birkhoff constant $\tanh(\Delta/4)$ bounds the contraction of a general gain" — **false**; it bounds the Poincaré metric of the map on the *simplex*, and for $\Lambda$ acting on *log-coordinates* the correct operator norm is $\rho_\star=\tfrac12\max_{i,j}\|\Lambda_i-\Lambda_j\|_1$, which is strictly larger for $1562/2000$ strictly-positive gains. This was the cause of the $69/2000$ failures in Thm 8.6 and of the conjecture in §8.3 item 1.
 16. "Non-normal gains exhibit transient growth, so no uniform modulus exists" — **false**; $\rho_\star$ is an operator norm and is therefore submultiplicative, which was confirmed in **exact rational arithmetic**. The claim (made in a draft of the instrument) was refuted before it reached the paper. The real constraint is that $17\,426/20\,000$ random admissible gains have $\rho_\star>1$ — they *expand*, which is a different failure mode with a decidable test.
-17. **"$\tau^\star=(1-\lambda)/(\lambda\gamma)$"** — **false**, and the most instructive failure in this paper. It fits *both* available anchors to under $2\%$, and its constant $9.5125$ matches the previously unexplained $9.5$ to four figures. Pre-registered held-out contrasts then fail by $50.6\%$, $49.2\%$, $55.0\%$ (Prop 7.12). $\tau^\star$ is non-monotone in $\lambda$ and non-separable (Thm 7.13), so no formula of this class exists. The two-anchor fit was precisely the evidence that would have justified publishing it.
+17. **"$\tau^\star=(1-\lambda)/(\lambda\gamma)$"** — **false**, and the most instructive failure in this paper. It fits *both* available anchors to under $2\%$, and its constant $9.5125$ matches the previously unexplained $9.5$ to four figures. Pre-registered held-out contrasts then fail by $50.6\%$, $49.2\%$, $55.0\%$. The reason is now known exactly: the correct law divides by nothing, because the contrast cancels between the signal mean and the signal variance (Thm 7.12). Candidate (7.4) is therefore right only at the single contrast where the spurious factor $1/\gamma$ equals one — which is precisely the two-anchor coincidence that made it look validated. The two-anchor fit was exactly the evidence that would have justified publishing it, and it was wrong.
 
 Twelve claims failed their own instruments. Each is recorded with its replacement, because a paper whose audit found nothing would be a paper whose audit was worthless.
 

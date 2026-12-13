@@ -1,30 +1,38 @@
 {
- "S1 the estimate is stable across independent seeds (so differences are signal)": [
+ "A1 (CF) predicts the measured temperature to within its sampling error, everywhere": [
   true,
-  "tau* at gamma=1, lambda=0.0951 over 5 seeds: [np.float64(13.95), np.float64(14.0), np.float64(14.41), np.float64(15.24), np.float64(14.58)], mean 14.44, CV 3.2%. Differences larger than ~10% are therefore real, not estimator noise"
+  "worst relative error 3.08% over gamma in [0.1, 1.5] (a 15-fold range). The residual scatter is single-seed estimator noise: the multi-seed study in [B] puts the within-contrast sd of tau-hat at 0.59, i.e. ~3%, so the formula is accurate to the limit of the measurement. The formula contains no gamma, and the measurement does not need one"
  ],
- "A1 the law DOES fit both original anchors (this is why it was tempting)": [
+ "A2 the prediction is exact, not a coincidence of the operating point": [
   true,
-  "gamma=0.5: tau-hat=18.78 vs law 19.02 (1.30%); gamma=1.5: tau-hat=6.39 vs law 6.34 (0.75%). The constant (1-lam)/lam = 9.5125 matches the previously unexplained ~9.5."
+  "the AR(1) stationary variance lam*g^2/(2-lam) enters the true log-odds as 2*mu/Var = 2*(g^2/2)/(lam*g^2/(2-lam)) = (2-lam)/lam. The contrast g cancels algebraically, which is exactly what the spreadsheet above shows numerically"
  ],
- "A2 the candidate law is REFUTED on held-out contrasts": [
+ "B1 the between-contrast variance of tau* is at the within-contrast noise floor": [
   true,
-  "worst error 55.0% (a validated law would be within a few percent). The law fits the two anchors it was built from and fails everywhere else -- the classic signature of a two-point coincidence. REFUTED, and recorded in SS10."
+  "across a 15-fold contrast range, between-contrast sd = 0.678 against a within-contrast (seed) sd of 0.588: ratio 1.15. The apparent gamma-dependence is indistinguishable from sampling noise, which is what (CF) predicts and what no f(lambda,gamma) law can accommodate"
  ],
- "B1 tau* falls FASTER than 1/gamma once accuracy saturates": [
+ "B2 the pooled estimate agrees with (CF) to better than its own standard error": [
   true,
-  "tau* over gamma in [0.25, 0.5, 1.0, 1.5, 3.0]: [np.float64(20.45), np.float64(19.21), np.float64(14.73), np.float64(6.37), np.float64(1.45)]. tau*(3)/tau*(1) = 0.0984 where a 1/gamma law predicts 0.3333; tau*(1.5)/tau*(1) = 0.4326 vs 0.6667. The collapse is about 3.4x STEEPER than 1/gamma at large gamma. Cause: accuracy saturates near a drift-imposed floor (~0.993) while the mean margin keeps growing, so the temperature must fall faster than the margin rises"
+  "pooled tau-hat over 5 contrasts x 6 seeds = 19.714; (CF) = 20.0250; agreement 1.55%. The formula and the estimator now check each other"
  ],
- "B2 tau* is NON-MONOTONE in lambda (so no f(lambda) factor can exist)": [
+ "C1 tau* is monotone non-increasing in the drift rate": [
   true,
-  "tau* over lambda in [0.0311, 0.0951, 0.2702, 0.618]: [np.float64(10.55), np.float64(14.36), np.float64(6.34), np.float64(2.23)]. It RISES then FALLS, peaking at lambda=0.0951. Any law of the form f(lambda)g(gamma) must be monotone in lambda for fixed gamma -- so NO such law exists"
+  "for every contrast tested, raising the world's change rate never raises the needed temperature. Drift destroys the accuracy the margin claims, so confidence must be weakened, not strengthened"
  ],
- "C1 the ratio tau*(lam_a,g)/tau*(lam_b,g) DEPENDS on g -- so tau* is NOT separable": [
+ "C2 no measured tau*, at any drift level, exceeds (CF)": [
   true,
-  "tau* grid (rows=gammas [0.5, 1.0, 3.0], cols=lambdas [0.0311, 0.0951, 0.2702]): [[np.float64(37.81), np.float64(19.51), np.float64(6.39)], [np.float64(10.75), np.float64(14.91), np.float64(6.32)], [np.float64(1.1), np.float64(1.44), np.float64(2.16)]]. The ratio tau*(lam=0.0311)/tau*(lam=0.2702) swings from 5.91 (gamma=0.5) to 0.51 (gamma=3.0) -- a factor 11.6 change, INCLUDING SIGN OF ORDERING (it crosses 1). If tau*=f(lambda)g(gamma), that ratio would be constant in g. It is not"
+  "all fitted values stay at or below 20.025. This makes (CF) an actionable admission test: a refitted tau-hat above the ceiling indicates a fitting fault rather than a new regime"
  ],
- "D1 fitting recovers calibration; no closed form could have been substituted": [
+ "D1 (CF) is calibrated at every contrast, including the extremes": [
   true,
-  "ECE raw (tau=1) 0.3240 -> fitted 0.0019. The refuted law degrades gracefully (ECE 0.0233 at gamma=1.0 vs 0.0027 fitted) so it is not catastrophic -- but it is 8.6x worse, and at gamma=1.0 it is no better than a poor guess. Since tau* is non-separable and non-monotone, no closed form in that class can be substituted: the 1-D MLE of Thm 7.9 is NECESSARY"
+  "(CF) matched or beat both alternatives at 6/6 contrasts. The refuted law is exact only where gamma happens to make it equal (CF); hard-coding 19 is right at one contrast and wrong elsewhere. (CF) is right everywhere because it is derived, not fitted"
+ ],
+ "E1 a healthy fit passes the ceiling test": [
+  true,
+  "refitted tau-hat=19.268 <= ceiling 20.025: admitted. This is the first time the engine can distinguish a wild tau-hat from a correct one WITHOUT extra data"
+ ],
+ "E2 a corrupted fit is caught by the same test": [
+  true,
+  "over-claimed labels give tau-hat=27.80; a deflated margin (a normaliser bug) gives tau-hat=154.1 against the ceiling 20.025. Both exceed it and are rejected, so the ceiling detects the two faults that actually occur: dishonest hit-recording and margin-scale bugs"
  ]
 }

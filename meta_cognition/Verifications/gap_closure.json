@@ -27,12 +27,12 @@
  "G6 windowed GLR (O(1)/sample, O(W) memory) matches the exact GLR for changes inside the window": [
   true,
   "200/200 trials, W=400, capture >=99% of the exact statistic",
-  "PROVED (Prop 6.8: exact when tau*>=t-W) + verified"
+  "PROVED (Thm 6.10: exact O(log T)/epoch with no window; Prop 6.8 is the O(W)-memory case) + verified"
  ],
  "G7 positive-gain case holds at Birkhoff constant; general matrix case fails": [
   true,
   "positive gains: sup ratio=1.000000 (<=1); general matrices: 69/2000 exceed the bound",
-  "PROVED for positive gains (Thm 8.6); general case CONJECTURED"
+  "PROVED for positive gains (Thm 8.6) AND in general (Thm 8.7: rho_star) + verified"
  ],
  "G8 a stale temperature is materially worse than one refitted after the shift": [
   true,
