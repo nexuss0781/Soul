@@ -95,6 +95,13 @@ impl TempoEstimator {
 
 ## 6. Refusals
 
+`BadDesignPoint` and `InsufficientResiduals` are **not** in C1's `MetaError`.
+Add them yourself under `HARNESS.md` §1 Law 1's **purely additive extension**
+exception: append the variants, touch no other line of `types.rs`, and quote the
+added lines verbatim in the PR body. Do not reuse `BadTempo` for a bad design point
+and do not reuse `BadEvidence` for a short residual buffer — both would return an
+error whose documented meaning is false.
+
 | Variant | Condition |
 |---|---|
 | `BadDesignPoint` | `q < 0`, `r ≤ 0`, or either non-finite |
@@ -110,12 +117,34 @@ impl TempoEstimator {
 | **G2.2** | Riccati iteration attracts from 100 random `P₀` | `≤ 1e-12` |
 | **G2.3** | `K* ~ √(q/r)` as `q/r → 0` | `\|K*/√(q/r) − 1\| ≤ 5e-2` for `q/r ≤ 1e-2` |
 | **G2.4** | whiteness criterion recovers `K*` | `±0.002` across six regimes |
-| **G2.5** | modulus identity `∏(1−λ_t) = (1−λ̄_T)^T`, 5000 adapted sequences | `≤ 1e-14` relative |
+| **G2.5** | modulus identity, tested **in log space**: `n·ln_1p(−λ̄_T) = Σ_t ln_1p(−λ_t)`, 5000 adapted sequences | `≤ 1e-14` relative on the log modulus |
 | **G2.6** | floor invariant unbroken over 3000 arbitrary tempo paths | never breached |
-| **G2.7** | at `T = 4000, λ ≈ 0.4`: log-space gives `0.378`, product gives `1.0` | both asserted; product form not exposed |
+| **G2.7** | (a) at `T = 4000, λ ≈ 0.4`: log-space gives `0.378484`, product form gives `1.0`; (b) exponentiated criterion `(1−λ̄_T)^T` vs `exp(Σ ln_1p(−λ_t))` | (a) both asserted, product form not exposed; (b) `≤ 1e-13` relative over ≥200 000 epochs |
 | **G2.8** | `λ* = 0.095125` at the reference `(q, r)` | `≤ 1e-6` |
 | **G2.9** | `effective_tempo ∈ [min λ_t, max λ_t]` | always |
-| **G2.10** | all four `Err` variants reachable | each triggered |
+| **G2.10** | all four `Err` variants reachable | each triggered, including the two you add to shared `MetaError` |
+
+**G2.5 must be tested in log space, and the reason is a theorem, not a
+convenience.** The identity `∏(1−λ_t) = (1−λ̄_T)^T` is exact in `ℝ`, but its two
+sides cannot both be evaluated to `1e-14` in `f64` for every adapted sequence,
+because `λ̄_T` is a *rounded* carrier of the exact value. Measured on the valid
+adapted path `[0.1, 0.9] × 100`: the exact effective tempo is
+`0.7000000000000000342…`, and its two bracketing `f64` values reproduce
+`(1−λ̄)^200` to `2.16e-14` and `5.23e-14`. Since `(1−λ)^n` is strictly decreasing,
+**every** other `f64` return is worse — the bound is unattainable through the
+interface, by a factor of about 2, and no amount of compensated arithmetic closes
+it.
+
+The log form has no such obstruction: `n·ln_1p(−λ̄_T) = Σ ln_1p(−λ_t)` holds to
+`0.0` on that same path, because `ln_1p` is the correctly-rounded primitive for
+exactly this quantity. So G2.5 tests the identity where it is representable and
+G2.7 tests the exponentiation criterion (`(1−λ̄_T)^T`, `≤ 1e-13`, 200k+ epochs
+where the direct power degrades) where the product form is representable.
+
+`Engineering.md` §9.6 records `6.3e-14` as the achieved modulus figure; a `1e-14`
+requirement on the exponentiated form would have been stricter than the
+specification's own measurement, which is how you can tell it was a defect in this
+prompt rather than a standard you were failing.
 
 **G2.6 is not testing your code.** It tests that the *absence* of a slew limit is
 safe — the entire content of §9.1. If it fails, that is a genuine finding about the
