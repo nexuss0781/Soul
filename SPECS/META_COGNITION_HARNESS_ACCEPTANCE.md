@@ -19,9 +19,9 @@ Base: `main`, with all nine components merged. PR title
 2. `meta_cognition/Verifications/Engineering.md` **§3** (acyclicity), **§4**
    (execution trace), **§5** (refusal points), **§7** (build order), **§8**
    (telemetry), **§9.6** (theorem→instrument map).
-3. `meta_cognition/Verifications/END_TO_END.py` — the nine-clause end-to-end audit
+3. `meta_cognition/Verifications/instruments/END_TO_END.py` — the nine-clause end-to-end audit
    in its reference form. Your Rust assembly must reproduce it.
-4. `meta_cognition/Verifications/verify_paper.py` — the paper's own integrity
+4. `meta_cognition/Verifications/instruments/verify_paper.py` — the paper's own integrity
    instrument, for the standard your tests are held to.
 
 ## What you own
@@ -94,7 +94,7 @@ test should be too.
 
 ## §3. The nine-clause end-to-end audit
 
-Reproduce `END_TO_END.py`'s nine clauses in Rust. Each clause is one `#[test]`,
+Reproduce `instruments/END_TO_END.py`'s nine clauses in Rust. Each clause is one `#[test]`,
 each asserts to the same tolerance as the reference, and each reports its measured
 residual.
 

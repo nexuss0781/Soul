@@ -1,4 +1,8 @@
 """ADVERSARIAL STRESS SUITE. Goal: try hard to BREAK the model. Every break that survives is evidence."""
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math
 rng=np.random.default_rng(777)
 def lse(a):

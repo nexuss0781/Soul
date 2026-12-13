@@ -14,6 +14,10 @@ It does not contain the evidence contrast, because g^2 cancels between the signa
 mean and the signal variance. Drift can only lower it, so (2-lam)/lam is a
 computable ceiling against which a refitted tau-hat is admitted or rejected.
 """
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math, json
 from scipy.optimize import minimize_scalar
 
@@ -168,5 +172,5 @@ print("="*78)
 print("Thm 7.12 closed form; Cor 7.14 drift ceiling; the admission rule follows.")
 print("  tau* = 2*mu/Var[d] = (2-lam)/lam, independent of the evidence contrast.")
 print("  Drift only lowers it; (CF) is therefore a computable sanity ceiling.")
-json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_03_calibration.json","w"), indent=1)
+json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open(os.path.join(RESULTS,'spec_03_calibration.json'),'w'), indent=1)
 print("\nALL CALIBRATION CHECKS PASS" if npass == len(RES) else "\nCALIBRATION INCOMPLETE")

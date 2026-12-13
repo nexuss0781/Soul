@@ -1,9 +1,9 @@
 """Integrity audit of Papers.md: every numeric claim must be traceable to an instrument record."""
 import re, json, math
 import os
-os.chdir(os.path.dirname(os.path.abspath(__file__)))
+os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 s=open('Papers.md').read()
-audit=json.load(open('audit.json')) if __import__('os').path.exists('audit.json') else None
+audit=json.load(open('results/audit.json')) if __import__('os').path.exists('results/audit.json') else None
 fails=[]; notes=[]
 
 # 1. structure: every theorem/definition/proposition must have a number and appears once

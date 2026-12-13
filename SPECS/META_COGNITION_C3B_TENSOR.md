@@ -21,7 +21,7 @@ Base: `main`. PR title `feat(meta-cognition): C3b tensor extension`.
    specification and the `unsafe`-region conformance rule.
 3. `meta_cognition/Verifications/Engineering.md` **§9.4** — the exact modulus.
 4. `Papers.md` §3 (Prop 3.1, Thm 3.2, 3.3, 3.4) and §8 (Thm 8.6, Thm 8.7, Cor 8.8).
-5. `meta_cognition/Verifications/SPEC_05_TENSOR_TEMPO.py` — the executable form.
+5. `meta_cognition/Verifications/instruments/SPEC_05_TENSOR_TEMPO.py` — the executable form.
 
 ## What you own
 

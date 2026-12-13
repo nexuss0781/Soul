@@ -4,6 +4,10 @@ Shares no code with SPEC_03_CALIBRATION.py or SPEC_04_DETECTION.py, so a bug in
 either instrument cannot hide here. Each theorem is restated in its simplest
 direct form and checked against brute force on adversarial streams.
 """
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math, random
 
 print("="*70)

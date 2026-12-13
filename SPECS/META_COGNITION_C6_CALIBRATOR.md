@@ -19,7 +19,7 @@ Base: `main`. PR title `feat(meta-cognition): C6 calibrator`.
 2. `meta_cognition/Verifications/Engineering.md` **§2.7** and **§9.2**.
 3. `Papers.md` §7 — Lemma 7.11, **Thm 7.12**, Rem 7.13, **Cor 7.14**, Thm 7.9,
    Thm 7.5, Thm 7.4.
-4. `meta_cognition/Verifications/SPEC_03_CALIBRATION.py` — the executable form,
+4. `meta_cognition/Verifications/instruments/SPEC_03_CALIBRATION.py` — the executable form,
    including the `γ`-independence experiment.
 
 ## What you own

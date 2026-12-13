@@ -1,6 +1,10 @@
 """END-TO-END RECONSTRUCTION. Implements ONLY what Papers.md specifies, then checks the
 seven-clause contract of §9.3 in a single non-stationary, adversarial, contaminated world
 with a drifting teacher. If the paper is sufficient, this file runs."""
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math, json
 rng=np.random.default_rng(99)
 
@@ -201,4 +205,4 @@ ok=all(clauses.values())
 for k,v in clauses.items(): print(f"  [{'HOLDS' if v else 'FAILS'}] {k}")
 print("\nVERDICT:", "ALL CLAUSES SATISFIED END-TO-END" if ok else "CLAUSE FAILURE")
 print("="*72)
-json.dump({k:bool(v) for k,v in clauses.items()},open('end_to_end.json','w'),indent=1)
+json.dump({k:bool(v) for k,v in clauses.items()},open(os.path.join(RESULTS,'end_to_end.json'),'w'),indent=1)
