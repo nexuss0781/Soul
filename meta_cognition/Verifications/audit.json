@@ -1,0 +1,106 @@
+{
+ "G1.1 retention: d_H(B_lam^n pi, B_lam^n sigma) = (1-lam)^n d_H(pi,sigma)": [
+  true,
+  "max err 2.04e-14"
+ ],
+ "G1.2 bounded influence: d_H(Phi(pi),Phi(sigma)) <= lam*d_H(pi,sigma), SHARP": [
+  true,
+  "sup ratio 1.000000000"
+ ],
+ "G1.3 revision bound: TV(pi,Phi(pi)) <= 1-exp(-lam*osc(g-log pi))  [sharp]": [
+  true,
+  "sup ratio 0.999250261"
+ ],
+ "G1.4 variational: B' = argmin (1-lam)KL(.||B)+lam KL(.||Q)": [
+  true,
+  "max violation 0.00e+00"
+ ],
+ "G1.5 conservation: sum_t TV_t = (T-(R_T-R_0))/2": [
+  true,
+  "max err 2.01e-13"
+ ],
+ "G2.1 Riccati: K* = s/(s+r), s = (q+sqrt(q^2+4qr))/2 is the unique attracting fixed point": [
+  true,
+  "max err 4.68e-17"
+ ],
+ "G2.2 K* is MMSE-optimal in the linear-Gaussian model and attracts from any P0": [
+  true,
+  ""
+ ],
+ "G2.3 asymptotic gain law: K* ~ sqrt(q/r) as q/r->0": [
+  true,
+  "max |K*/sqrt(q/r)-1| = 4.88e-02"
+ ],
+ "G3.1 Catoni deviation control under 2% contamination at n=800 (delta=0.05)": [
+  true,
+  "violation rate 0.0027 <= 0.10"
+ ],
+ "G3.2 influence saturation: one 10^6-scale outlier moves the estimate by a bounded amount": [
+  true,
+  "max move 0.2666"
+ ],
+ "G4.1 Ville: P(sup_t e_t >= 1/alpha) <= alpha under H0": [
+  true,
+  "empirical 0.0440 <= 0.05"
+ ],
+ "G4.2 GLR: ARL0 large and detection delay ~ C/delta^2": [
+  true,
+  "ARL0=1449, delays {0.5: 56.5, 1.0: 16.0, 2.0: 4.0}"
+ ],
+ "G5.1 effort optimality: argmin_u [a exp(-cu)+b u/n] = (1/c)log(acn/b) = Theta(log n)": [
+  true,
+  "max err 9.57e-05"
+ ],
+ "G6.1 exact overturn/repair symmetry: n* = k ln((G+D)/(G-D)), k=1/|ln(1-lam)|": [
+  true,
+  "max asymmetry 0.00e+00"
+ ],
+ "G6.2 no-collapse invariant: D_t >= -G for every adversarial sequence (induction floor)": [
+  true,
+  "min(D+G) 3.879e-03"
+ ],
+ "G7.0 harness self-test: regret >= 0, =0 on ties and single arm": [
+  true,
+  ""
+ ],
+ "G7.1 Regime I: adversarial, per-epoch regret -> 0 as 1/sqrt(T)": [
+  true,
+  "R/T at T=2e3:0.0149, 2e5:0.0016"
+ ],
+ "G7.2 Regime I': stochastic, margin -> per-epoch regret ~ T^{-1/2}": [
+  true,
+  "ratio 0.315"
+ ],
+ "G7.3 Regime III: well-specified posterior error ~ exp(-2 gamma^2 T)": [
+  true,
+  "perr 1.59e-37 vs 3.35e-04"
+ ],
+ "G8.1 tensor necessity: KL(joint || product) = I(X1;X2|S) > 0 when channels are conditionally dependent": [
+  true,
+  ""
+ ],
+ "G8.2 MPS exactness: reduced-density-matrix rank <= chi at every cut, chi in {1,2,3}": [
+  true,
+  ""
+ ],
+ "G9.1 teacher necessity: H(action*|observation) > 0 => body evidence alone does not identify the label": [
+  true,
+  "H(S|O)=0.4688 bits"
+ ],
+ "G9.2 teacher calibration: Beta(a0,b0) posterior mean is consistent for the teacher error rate": [
+  true,
+  "|posterior mean - true| = 0.0002"
+ ],
+ "G9.3 calibration certificate width shrinks as n^{-1/2}": [
+  true,
+  "widths ['0.1224', '0.0387', '0.0122']"
+ ],
+ "G10.1 closed loop tracks regime switches with no tuning (Riccati gain)": [
+  true,
+  "error rates [0.0115, 0.0043, 0.006, 0.0097, 0.0132]"
+ ],
+ "G10.2 gain adapts: larger process noise q -> faster tracking, error stays bounded": [
+  true,
+  "error vs q: [0.0387, 0.0168, 0.1135]"
+ ]
+}

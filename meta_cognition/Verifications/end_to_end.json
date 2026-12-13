@@ -1,0 +1,11 @@
+{
+ "(i) conservation": true,
+ "(ii) bounded revisions": true,
+ "(iii) no-collapse floor": true,
+ "(vi) effort = log n": true,
+ "(vii) teacher needed": true,
+ "(iv) Ville alpha=0.05": true,
+ "(v) Catoni 2% contam": true,
+ "(viii) GLR silent on residual": true,
+ "(ix) teacher calibrates; effort drops at equal accuracy": true
+}
