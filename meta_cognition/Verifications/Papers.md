@@ -147,6 +147,31 @@ $$V(K)\;=\;rac{(1-K)^2q+K^2r}{1-(1-K)^2}$$
 
 **Consequence (and the architectural requirement it forces).** The tempo is *learnable but not free*: it is pinned by a criterion the system can compute about itself, so the architecture does **not** need an external oracle for $q/r$ — but it does need its own prediction errors, which is why the residual is the fundamental meta-cognitive observable (§6.2′, Prop 6.6). Openness to the present therefore remains a *policy* choice (it must be, since $q$ is the world's, not the model's), while its *value* is determined by a self-evaluable optimality condition.
 
+**§2.6′. The tempo need not be constant — and no slew limit is required.**
+
+Theorems 2.5, 4.2 and 4.3 are stated for a **fixed** $\lambda$. An implementation cannot honour that: it must *estimate* $(q,r)$ online (Thm 2.13), so the applied tempo is an adapted sequence $\lambda_t$, not the constant $\lambda^\star$. An earlier version of the engineering specification responded by imposing a **slew limit** $\lambda\leftarrow\lambda+\mathrm{clip}(\lambda^\star-\lambda,\pm\delta_\lambda)$, introducing a parameter $\delta_\lambda$ that the mathematics did not authorise. This section shows the slew limit is **unnecessary** and removes it.
+
+**Theorem 2.14 (Tempo averaging; the slew limit is unnecessary).** *Let $(\lambda_t)_{t<T}\subset(0,1]$ be any adapted tempo sequence, and define the* effective tempo *$\bar\lambda_T$ by*
+$$\prod_{t<T}(1-\lambda_t)\;=\;(1-\bar\lambda_T)^{\,T}.$$
+*Then:*
+*(i) $\bar\lambda_T$ exists, is unique, and equals the* log-mean *$\ \bar\lambda_T=1-\exp\!\big(\tfrac1T\sum_{t<T}\log(1-\lambda_t)\big)$;*
+*(ii) $\min_t\lambda_t\le\bar\lambda_T\le\max_t\lambda_t$;*
+*(iii) the $T$-step contraction modulus of Thm 2.5 holds exactly with $\bar\lambda_T$ in place of $\lambda$:*
+$$d_H\big(\Phi^{T}(\pi),\Phi^{T}(\sigma)\big)\;=\;\prod_{t<T}(1-\lambda_t)\,d_H(\pi,\sigma)\;=\;(1-\bar\lambda_T)^{T}d_H(\pi,\sigma);$$
+*(iv) consequently the invariants of §§2,4 hold for every adapted tempo sequence, and the slew rate $|\lambda_{t+1}-\lambda_t|$ enters none of them.*
+
+> **Proof.** (i) The product is positive and the map $\lambda\mapsto(1-\lambda)^T$ is a strictly decreasing bijection from $(0,1]$ onto $[0,1)$; taking logarithms gives $\sum\log(1-\lambda_t)=T\log(1-\bar\lambda_T)$, which is the displayed log-mean. Uniqueness follows from strict monotonicity. (ii) Since $t\mapsto\log(1-t)$ is concave and increasing in the sense of preserving order, the arithmetic mean of the $\log(1-\lambda_t)$ lies between their extremes, and exponentiating preserves the ordering. (iii) By (2.1), one application scales the log-ratio range exactly by $(1-\lambda_t)$; composing $T$ applications multiplies the scalings, giving $\prod_t(1-\lambda_t)$, which by (i) is $(1-\bar\lambda_T)^T$. **No step uses the difference $\lambda_{t+1}-\lambda_t$.** (iv) Thm 4.3's floor follows because $D_{t+1}=(1-\lambda_t)D_t+\lambda_tc_t$ is a convex combination for *each* $t$ separately whenever $\lambda_t\in[0,1]$; Thm 4.2's conservation is termwise, $\mathrm{TV}_t=\lambda_t|c_t-D_t|/2$; and (iii) supplies the contraction. Every argument quantifies over $t$ independently, so no rate appears. $\square$
+
+> **Verification record (Thm 2.14).** `SPEC_G1_SLEW.py`, ten checks. **(i)** The identity $\prod(1-\lambda_t)=(1-\bar\lambda_T)^T$ holds to $6.3\cdot10^{-14}$ relative over 400 random tempo paths with $\lambda_t\in[0.01,0.99]$ and $T\le300$ — deliberately non-monotone and violent. **(ii)** Over 2000 random paths, $\bar\lambda_T$ never left $[\min_t\lambda_t,\max_t\lambda_t]$. **(iii–iv)** The floor $D_t\ge-G$ was **not** violated by: alternation of $\lambda$ between $0.999$ and $0.001$ against a constant maximal adversary; $\lambda=1-10^{-15}$ for 1500 epochs; or 3000 random (tempo-path, evidence-sign) pairs with $\lambda$ unrestricted on $[0,1]$. The floor is also *attained* at exactly $-G$, confirming its sharpness (B3). Conservation holds termwise to $5.5\cdot10^{-16}$ over 2000 random paths (C1). **The instrument was self-tested first** (S1: it detects a deliberately wrong modulus, which differs by 98.2%), so the passes are not vacuous.
+
+**Remark 2.15 (what the paper's own audit found, and why it matters).** The naive form $\bar\lambda_T=1-\big(\prod(1-\lambda_t)\big)^{1/T}$ **is wrong in floating point**: over $T=4000$ epochs with $\lambda_t\approx0.4$ the product underflows to $0$ and the naive formula returns $\bar\lambda_T=1$ — total credulity — when the correct value is $0.378$. This is the *same* underflow that Cor 4.4 records for $(1-\lambda)^t$, and it is recorded here for the same reason: a plausible implementation of a proved identity can produce a confidently wrong answer. The effective tempo is a **log-mean and must be accumulated in log space**; the naive product form is an engineering defect with a measurable consequence (an error of $0.62$ in the tempo, a factor $e^{0.62T}$ in the implied modulus).
+
+**Corollary 2.16 (convergence of the effective tempo).** *If the tempo estimates satisfy $\lambda_t=\lambda^\star+O(t^{-1/2})$, then $\bar\lambda_T=\lambda^\star+O(T^{-1/2})$ and the modulus of Thm 2.14(iii) is $(1-\lambda^\star)^T\big(1+O(T^{-1/2})\big)$.*
+
+> **Proof.** Expand $\log(1-\lambda_t)$ about $\lambda^\star$: $\log(1-\lambda_t)=\log(1-\lambda^\star)-\frac{\lambda_t-\lambda^\star}{1-\lambda^\star}+O\big((\lambda_t-\lambda^\star)^2\big)$. Averaging, the first-order term is $O(T^{-1/2})$ by the assumed rate, giving $\bar\lambda_T=\lambda^\star+O(T^{-1/2})$; substituting into $(1-\bar\lambda_T)^T$ and expanding gives the stated modulus. $\square$
+
+**Consequence for the architecture (a parameter deleted).** The engineering specification's $\delta_\lambda$ is **removed**. What replaces it is a requirement, not a parameter: the engine must accumulate the effective tempo as a log-mean (Remark 2.15). The model's knob count is therefore unchanged from Remark 6.7 — there is still no fourth knob, and the previous document's admission of one was itself the error.
+
 ---
 
 ## §3. The Tensor Belief: Why the State Cannot Be a Vector
@@ -343,7 +368,7 @@ $$u^\star=\frac1c\log\frac{acn}{b},\qquad J(u^\star)=\frac{b}{cn}\Big(1+\log\fra
 
 > **Verification record (Thm 6.5).** G5.1: numeric argmin over $u\in[0,80]$ at $n\in\{10^2,10^4,10^7,10^{10}\}$ matches $\log n$ to $9.6\cdot10^{-5}$.
 
-**Remark 6.7 (the three knobs, and why there are only three).** The effort economy closes the loop: tempo is set by Riccati (§2.5), alarms by Ville (§6.1), and evidence budget by Thm 6.5. Together they determine **all** of the model's behaviour from *two environmental quantities* $(q,r)$ and *two policy quantities* $(\alpha,\text{cost})$. There is no fourth knob.
+**Remark 6.7 (the three knobs, and why there are only three).** The effort economy closes the loop: tempo is set by Riccati (§2.5), alarms by Ville (§6.1), and evidence budget by Thm 6.5. Together they determine **all** of the model's behaviour from *two environmental quantities* $(q,r)$ and *two policy quantities* $(\alpha,\text{cost})$. There is no fourth knob. **This is now a proved statement rather than an assertion about the design**: Thm 2.14 shows that a time-varying tempo requires no additional parameter, so the count survives the transition from constant $\lambda$ to an estimated, adapted $\lambda_t$ — the one place where a fourth parameter had appeared to be forced.
 
 ---
 
@@ -549,7 +574,7 @@ The user asked for strict separation. Here it is, in full.
 
 **Proved (theorem + proof + verification record).**
 
-*Core geometry.* Prop 2.2 (log-affinity), Lem 2.4 (variational), Thm 2.5 (retention), Thm 2.6 (bounded influence, sharp revision), Prop 2.8 (Hölder evidence bound), Thm 2.9 (tempo = Riccati gain), Prop 2.12 (residual non-identifiability), **Thm 2.13 (tempo is identifiable)**.
+*Core geometry.* Prop 2.2 (log-affinity), Lem 2.4 (variational), Thm 2.5 (retention), Thm 2.6 (bounded influence, sharp revision), Prop 2.8 (Hölder evidence bound), Thm 2.9 (tempo = Riccati gain), Prop 2.12 (residual non-identifiability), **Thm 2.13 (tempo is identifiable)**, **Thm 2.14 (tempo averaging: no slew limit required)**, **Cor 2.16 (effective-tempo convergence)**.
 
 *Tensor state.* Prop 3.1 (additivity ⇔ A), Thm 3.2 (synergy = KL), Thm 3.3 (tensor necessity), Thm 3.4 (MPS exactness).
 
@@ -586,6 +611,8 @@ All $(\cdot)$-records above; the ablation premiums of Prop 8.4; the detection-de
 10. "$q/r$ is not identifiable" (Prop 2.12 as originally stated) — **half false**: it is *not* identifiable from frozen-gain residuals, but *is* identifiable from the prediction-error variance. Corrected into Prop 2.12 + Thm 2.13.
 11. "Affect modulates the tempo" (three separate designs) — **false**; every such gain is dominated (Thm 7.8). Affect's correct locus is reporting (Thm 7.9).
 12. "Saturation is attainable" — **false in exact arithmetic**; $D_t/G=1-(1-\lambda)^t<1$ strictly. The float value $1.0$ at $t\ge1000$ is underflow, not attainment. Corrected into Cor 4.4.
+13. "A tempo slew limit $\delta_\lambda$ is required to preserve the invariants" — **false**; no invariant depends on the slew *rate* (Thm 2.14). The engineering parameter $\delta_\lambda$ was an invention, and it contradicted Rem 6.7's "no fourth knob". Removed.
+14. "The effective tempo may be computed as $1-(\prod(1-\lambda_t))^{1/T}$" — **false in floating point**; the product underflows and returns $\bar\lambda=1$ (total credulity) where the truth is $0.378$. Must be a log-mean (Rem 2.15). This is the second instance of the same underflow class as item 12.
 
 Twelve claims failed their own instruments. Each is recorded with its replacement, because a paper whose audit found nothing would be a paper whose audit was worthless.
 

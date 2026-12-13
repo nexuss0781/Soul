@@ -181,9 +181,28 @@ trait BeliefCarrier<K> {
 
 1. **Estimate `r̂` from the residual variance** at the current gain — this is legitimate, since the residual variance depends on `r` and `K`.
 2. **Estimate `q̂` from the residual's *whiteness* defect**, not its variance. Measured: `argmin_K |AC₁(residuals)|` recovers `K*` to ±0.002 across six regimes (§`GAP_CLOSURE.py` G1, second criterion), while inverting `ρ₁ = −r/(q+2r)` directly is badly conditioned and mislabels the ratio.
-3. **Recompute `λ*`** from `(q̂, r̂)` and apply with a **slew limit** (below).
+3. **Recompute `λ*`** from `(q̂, r̂)` and apply it directly. **No slew limit** — see below.
 
-**The slew limit is not in the paper and must be justified.** `λ*` is a function of estimates; a bad `(q̂, r̂)` epoch would make `λ` jump, and a jump in `λ` is a jump in the eigenvalue of Thm 2.5. The engine therefore applies `λ ← λ + clip(λ* − λ, ±δ_λ)` with `δ_λ` set so that a single epoch can change the tempo by at most one decade of horizon. This is a *stability requirement of the estimator*, not a change to the theorem — the theorem describes the fixed point, the slew limit describes the approach. It must be reported separately in any conformance claim, because it is engineering, not mathematics.
+**The slew limit has been removed, and its removal is a theorem.** An earlier revision of this document imposed `λ ← λ + clip(λ* − λ, ±δ_λ)`, introducing a parameter `δ_λ` that the mathematics did not authorise — and thereby contradicting Rem 6.7's "no fourth knob". That parameter was **wrong**, and `Thm 2.14` shows why.
+
+The contraction modulus is **multiplicative**, not additive. By `Thm 2.14`, for any adapted tempo sequence the *T*-step modulus is exactly
+
+```
+∏_{t<T} (1 − λ_t)  =  (1 − λ̄_T)^T ,     λ̄_T = 1 − exp( (1/T) Σ_t log(1 − λ_t) )
+```
+
+so `Thm 2.5` holds verbatim with the **effective tempo** `λ̄_T` in place of `λ`. The floor invariant (`Thm 4.3`) survives because each update is a convex combination for *every* `λ_t ∈ [0,1]` independently. Conservation (`Thm 4.2`) is termwise. **No invariant refers to the slew rate `|λ_{t+1} − λ_t|`**, so there is nothing for a slew limit to protect.
+
+Therefore: **apply `λ*` directly; do not clip it.** What the engine *must* do instead is accumulate the effective tempo as a **log-mean**:
+
+```
+log_modulus += log1p(-λ_t)          // NOT modulus *= (1-λ_t)
+λ̄_T = 1 - exp(log_modulus / T)
+```
+
+**This is a refusal-grade requirement, with a measured consequence.** The naive product form `1-(∏(1-λ_t))^{1/T}` **underflows**: over `T = 4000` epochs at `λ ≈ 0.4` the product hits `0` in `f64` and the formula reports `λ̄ = 1` — *total credulity* — where the correct value is `0.378` (measured, `SPEC_G1_SLEW.py` A3). An error of `0.62` in the tempo is a factor `e^{0.62T}` in the implied modulus. This is the **second instance of the same underflow class** as Cor 4.4 (`(1−λ)^t` at large `t`); both are recorded in `Papers.md` §10 as refuted implementations.
+
+A slew limit is still *permitted* as an optional transient-shaping device (by `Cor 2.16` it only slows the approach of `λ̄_T` to `λ*` by `O(λ*/δ_λ)` epochs), but it is **not required for conformance** and it is not a knob the model needs. Default: absent.
 
 **Failure mode prevented:** a `λ` computed from a degenerate `(q̂, r̂)` (e.g. `r̂ = 0` on constant input) yields `λ = 1` — total credulity, and Thm 4.3's floor becomes vacuous. The estimator therefore **clamps `q̂, r̂` to a floor** (the paper's instruments use `1e-4`, and that floor is explicitly *not* tuning — it is a guard against the degenerate estimator) and returns `Result`.
 
@@ -390,6 +409,7 @@ The engine must **refuse** rather than degrade. Each refusal is derived from a t
 | GLR (windowed) | `O(W)`, `W ≥ 2·16/δ²` | Prop 6.8, Cor 6.9 | refuse to claim exactness if `W < 16/δ²` |
 | e-process | `O(1)`, in log space | Thm 6.2 | refuse if `log E_t` not finite |
 | Calibration buffer | `O(n_τ)` | Thm 7.9 | refit requires `n_τ ≥ 100` for a usable bracket |
+| Effective tempo | `O(1)` (one accumulator) | Thm 2.14 | **refuse** if the log accumulator is non-finite, and refuse the product form outright (it underflows: measured `λ̄=1` vs true `0.378`) |
 
 **The one budget that is a theorem and not a resource:** conservation (Thm 4.2). `Σ TV = (T − (R_T − R_0))/2`, so at `T = 10⁶` the total lifetime revision is `≤ 5×10⁵`. This is a *hard cap on total change*, and a component that requests more revision than the budget allows is requesting something the mathematics forbids. The engine must expose this as a monotone counter (§2.1, `revision_total`) and treat its approach to the cap as a first-class telemetry signal.
 
@@ -440,6 +460,8 @@ The paper's §1.5 demands that every equality-type claim report its residual. Th
 | `saturation_deficit` | Cor 4.4 | `>0` always, `=G(1−λ)^t` |
 | `tempo_lambda` | Thm 2.9 | equals `K*(q̂,r̂)` |
 | `tempo_argmin_err` | Thm 2.13 | `≤1e-7` |
+| `effective_tempo_lambda_bar` | Thm 2.14 | log-mean; in `[min λ_t, max λ_t]` |
+| `log_modulus_accumulator` | Thm 2.14 | `Σ log1p(−λ_t)`, finite |
 | `alarm_rate` | Thm 6.2 | `≤α` |
 | `glr_statistic`, `window_W` | Prop 6.8 | capture `≥99%` when `W≥delay` |
 | `estimator_violations` | Thm 5.2 | `≤2δ` |
@@ -453,12 +475,23 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 
 ## §9. Honest Limits of This Document
 
-1. **The slew limit on `λ` (§2.2) is engineering, not mathematics.** It has no theorem and must be reported as such in any conformance claim.
+1. ~~**The slew limit on `λ` (§2.2) is engineering, not mathematics.**~~ **RESOLVED — and the gap was in the mathematics, not merely the engineering.** `δ_λ` has been **deleted**. `Thm 2.14` proves the *T*-step modulus is the product `∏(1−λ_t) = (1−λ̄_T)^T`, so `Thm 2.5` holds with the effective (log-mean) tempo for **any** adapted sequence; `Thm 4.3`'s floor holds because each step is a convex combination for every `λ_t ∈ [0,1]`; `Thm 4.2` holds termwise. No invariant contains the slew rate, so no slew limit can be necessary. `Cor 2.16` gives the convergence `λ̄_T = λ* + O(T^{-1/2})`. The engineering requirement that *replaces* the parameter is that the effective tempo be accumulated in **log space** — the naive product form underflows and reports `λ̄ = 1` (total credulity) where the truth is `0.378`. This closes `SPEC_01`; the knob count of Rem 6.7 is confirmed at zero free parameters.
 2. **`τ̂` has no closed form** (Thm 7.9 and the paper's explicit note). Any hard-coded temperature is a bug, and the engine's reliance on a *learned* `τ̂` is a dependency on the teacher existing.
 3. **The exact `O(log T)` GLR does not exist** (§8.3 item 2 of `Papers.md`). The engine uses the windowed detector, which is exact only inside its window; `W` must be sized from the delay law and the choice must be declared.
 4. **The general matrix tempo is conjectural** (Thm 8.6). The engine restricts to positive/diagonal gains and refuses others; a user wanting general matrix gains is asking for something unproved.
 5. **The saturation premium is real** (Prop 8.4): clean-evidence accuracy is `0.35 pp` worse than linear influence. The engine is *minimax*, not universally dominant, and should not be sold otherwise.
 6. **Everything here assumes Axiom A or an exact tensor.** If neither holds, Thm 3.3's irreducible error `I*` is incurred and no engineering recovers it.
+
+### §9.5 CHANGELOG — gap closures
+
+| Gap | Closure type | Theorem | Measured evidence |
+|---|---|---|---|
+| **G1** λ slew limit | **Theorem** + parameter deleted | `Thm 2.14`, `Cor 2.16` | modulus identity to `6.3e-14`; floor unbroken over 3000 random tempo paths and at `λ=1−1e-15`; conservation termwise to `5.5e-16`; `SPEC_G1_SLEW.py` 10/10 |
+| **G2** τ\* closed form | open (`SPEC_02`) | — | — |
+| **G3** `O(log T)` GLR | open (`SPEC_03`) | — | — |
+| **G4** matrix tempo | open (`SPEC_04`) | — | — |
+
+**G1 changed the mathematics, not just the prose.** The gap was recorded as "engineering with no theorem". It turned out the engineering was *wrong*: a slew limit cannot be necessary because no invariant contains the slew rate. The correct response was to delete the parameter and prove the invariants survive arbitrary tempo sequences — which also confirmed Rem 6.7's "no fourth knob" rather than contradicting it. A second defect surfaced while closing it: the effective tempo must be accumulated in log space, or the product underflows and reports total credulity.
 
 ---
 
