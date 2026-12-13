@@ -1,6 +1,6 @@
 # Prompt — C2 Tempo Estimator (stage 2)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you; its §2 ladder
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you; its §2 ladder
 is how you handle difficulty.
 
 ---
@@ -18,14 +18,14 @@ all.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§2.2** — your specification
 3. `Engineering.md` **§9.1** — why there is no slew limit
 4. `Papers.md` §2 — Thm 2.9, Thm 2.13, Cor 2.10, Prop 2.12, Thm 2.14, Rem 2.15, Cor 2.16
 5. `instruments/SPEC_02_TEMPO.py` — the executable form. Run it:
 
 ```sh
-python3 meta_cognition/Verifications/instruments/SPEC_02_TEMPO.py
+python3 ../Verifications/instruments/SPEC_02_TEMPO.py
 ```
 
 ## 2. Paths

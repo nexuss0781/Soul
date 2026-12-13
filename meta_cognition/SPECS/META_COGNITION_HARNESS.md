@@ -1,8 +1,8 @@
 # Meta-Cognition Harness — Build Contract
 
 **Status:** Execution-ready. Every component agent reads this file before its own.
-**Normative sources:** `meta_cognition/Verifications/Papers.md` (what is true) and
-`meta_cognition/Verifications/Engineering.md` (how to build it). Where this
+**Normative sources:** `../Verifications/Papers.md` (what is true) and
+`../Verifications/Engineering.md` (how to build it). Where this
 document and those disagree, those win.
 **Target:** `src/meta_cognition/`, plus `tests/meta_cognition_*.rs`.
 
@@ -278,7 +278,7 @@ A missing tool is **never** a rung-4 blocker and never a reason to report a gate
 item as unpassed. Install it.
 
 The Python instruments under
-`meta_cognition/Verifications/instruments/` run without a Rust toolchain and are
+`../Verifications/instruments/` run without a Rust toolchain and are
 the reference for what "passing" looks like. Read the one matching your component
 before writing Rust:
 
@@ -295,7 +295,7 @@ before writing Rust:
 | C8 | `SPEC_01_REQUIREMENTS.py` R2; `FINAL_AUDIT.py` FA2.2 |
 | C9 | `FINAL_AUDIT.py` FA5 |
 
-Run one with `python3 meta_cognition/Verifications/instruments/<name>.py` from
+Run one with `python3 ../Verifications/instruments/<name>.py` from
 anywhere; they write into `results/`.
 
 ---

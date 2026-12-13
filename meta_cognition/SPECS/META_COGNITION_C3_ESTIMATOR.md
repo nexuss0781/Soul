@@ -1,6 +1,6 @@
 # Prompt — C3 Saturating Estimator (stage 4)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -16,13 +16,13 @@ tails.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§2.3** — your specification
 3. `Papers.md` §5 — Def 5.1, Thm 5.2, 5.3, 5.4; §8 Prop 8.4
 4. `instruments/FINAL_AUDIT.py` checks `FA3.1`, `FA3.2`
 
 ```sh
-python3 meta_cognition/Verifications/instruments/FINAL_AUDIT.py
+python3 ../Verifications/instruments/FINAL_AUDIT.py
 ```
 
 ## 2. Paths

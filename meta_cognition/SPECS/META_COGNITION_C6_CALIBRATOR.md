@@ -1,6 +1,6 @@
 # Prompt — C6 Calibrator (stage 5, depends on C5)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -17,14 +17,14 @@ replaced.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§2.7** and **§9.2**
 3. `Papers.md` §7 — Lemma 7.11, **Thm 7.12**, Rem 7.13, **Cor 7.14**, Thm 7.9,
    Thm 7.5, Thm 7.4
 4. `instruments/SPEC_03_CALIBRATION.py` — run it:
 
 ```sh
-python3 meta_cognition/Verifications/instruments/SPEC_03_CALIBRATION.py
+python3 ../Verifications/instruments/SPEC_03_CALIBRATION.py
 ```
 
 ## 2. Paths

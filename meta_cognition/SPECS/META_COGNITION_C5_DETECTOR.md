@@ -1,6 +1,6 @@
 # Prompt — C5 Change Detector (stage 3, parallel with C4)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -16,7 +16,7 @@ passes.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§2.6** — your specification and the four-mode table
 3. `Engineering.md` **§9.3** — why no window is needed
 4. `Papers.md` §6 — Thm 6.3, Prop 6.6, 6.8, Cor 6.9, **Thm 6.10**, **Thm 6.11**,
@@ -24,8 +24,8 @@ passes.
 5. `instruments/SPEC_04_DETECTION.py` and `instruments/SPEC_06_INDEPENDENT.py`
 
 ```sh
-python3 meta_cognition/Verifications/instruments/SPEC_04_DETECTION.py
-python3 meta_cognition/Verifications/instruments/SPEC_06_INDEPENDENT.py
+python3 ../Verifications/instruments/SPEC_04_DETECTION.py
+python3 ../Verifications/instruments/SPEC_06_INDEPENDENT.py
 ```
 
 ## 2. Paths

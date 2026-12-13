@@ -1,6 +1,6 @@
 # Prompt — C9 Effort Controller (stage 6, parallel with C8)
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -16,7 +16,7 @@ over-engineer, so its requirement is mostly a **prohibition**: no threshold.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§2.10**
 3. `Papers.md` §6 — Def 6.4, Thm 6.5, Rem 6.7 (no fourth knob)
 4. `instruments/FINAL_AUDIT.py` check `FA5.1`

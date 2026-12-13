@@ -1,6 +1,6 @@
 # Prompt — Stage 8, Assembly and Acceptance
 
-Paste this whole file. `SPECS/META_COGNITION_HARNESS.md` binds you.
+Paste this whole file. `META_COGNITION_HARNESS.md` binds you.
 
 ---
 
@@ -17,15 +17,15 @@ negative tests firing in the correct direction.
 
 ## 1. Read before you write
 
-1. `SPECS/META_COGNITION_HARNESS.md`
+1. `META_COGNITION_HARNESS.md`
 2. `Engineering.md` **§3** (acyclicity), **§4** (execution trace), **§5** (refusal
    points), **§7** (build order), **§8** (telemetry), **§9.6** (theorem→instrument)
 3. `instruments/END_TO_END.py` — the nine-clause audit in reference form
 4. `instruments/verify_paper.py` — the standard your tests are held to
 
 ```sh
-python3 meta_cognition/Verifications/instruments/END_TO_END.py
-python3 meta_cognition/Verifications/instruments/verify_paper.py
+python3 ../Verifications/instruments/END_TO_END.py
+python3 ../Verifications/instruments/verify_paper.py
 ```
 
 ## 2. Paths
@@ -35,7 +35,7 @@ src/meta_cognition/engine.rs                       (create — the assembly)
 src/meta_cognition/telemetry.rs                    (create — §8's report)
 tests/meta_cognition_stage8_acceptance.rs          (create)
 tests/meta_cognition_negative_affect.rs            (create)
-meta_cognition/Verifications/rust_conformance.md   (create — your report)
+../Verifications/rust_conformance.md   (create — your report)
 src/meta_cognition/mod.rs                          (add two lines)
 ```
 
@@ -152,7 +152,7 @@ forbids timing as evidence, and the reference instruments count nodes and flops.
 
 ## 8. Your report
 
-Write `meta_cognition/Verifications/rust_conformance.md`:
+Write `../Verifications/rust_conformance.md`:
 
 - the twelve items, each with required, measured, pass;
 - the three negative-test outcomes;
