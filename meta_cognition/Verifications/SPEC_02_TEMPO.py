@@ -1,14 +1,12 @@
-"""GAP G1 -- the lambda slew limit.
+"""Tempo averaging: the modulus identity, the floor invariant, and log-space accumulation.
 
-Engineering.md SS2.2 introduced a slew limit d_lambda on the tempo and SS9.1
-confessed it had no theorem. Three candidate closures were posed in SPEC_01:
-  A) no slew limit is needed (the modulus is multiplicative)
-  B) a LEVEL bound lambda <= lambda_max is what the floor needs, not a rate bound
-  C) no slew limit suffices
+Verifies Papers.md Thm 2.14, Cor 2.16 and Rem 2.15:
+  (i)   the T-step modulus of an adapted tempo sequence is prod(1-lam_t) = (1-lam_bar_T)^T
+  (ii)  the floor invariant D_t >= -G holds for EVERY adapted sequence, so no
+        slew limit is admissible
+  (iii) the effective tempo is a log-mean and must be accumulated in log space
 
-This instrument decides between them. It is written to BREAK the candidates,
-not to confirm them: every block states the claim and then searches for the
-worst case.
+Every block states the claim and then searches for the worst case.
 """
 import numpy as np, math, json
 from fractions import Fraction
@@ -22,7 +20,7 @@ def ricc(q, r):
     s = 0.5*(q + math.sqrt(q*q + 4*q*r))
     return s/(s + r)
 
-print("="*78); print("GAP G1 -- TEMPO SLEW LIMIT"); print("="*78)
+print("="*78); print("TEMPO AVERAGING AND THE FLOOR INVARIANT"); print("="*78)
 
 # ---------------------------------------------------------------- self-test
 print("\n[S] Instrument self-test: does it detect a DELIBERATELY WRONG modulus?")
@@ -180,10 +178,10 @@ chk("D1 none of the three invariants depends on the slew RATE",
 
 npass = sum(1 for v in RES.values() if v[0])
 print("\n" + "="*78)
-print(f"G1 VERDICT: NO SLEW LIMIT IS REQUIRED -- {npass}/{len(RES)} checks")
+print(f"TEMPO VERDICT: the floor holds for every adapted sequence -- {npass}/{len(RES)} checks")
 print("="*78)
-print("Closure type: THEOREM (Thm 2.14) + one parameter DELETED from Engineering.md.")
+print("Thm 2.14, Cor 2.16, Rem 2.15. The engine has no slew parameter.")
 print("d_lambda is removed. The invariants depend on the tempo SEQUENCE through")
 print("its product, never on its slew rate.")
-json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_g1_slew.json", "w"), indent=1)
-print("\nALL G1 CHECKS PASS" if npass == len(RES) else "\nG1 INCOMPLETE")
+json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_02_tempo.json", "w"), indent=1)
+print("\nALL TEMPO CHECKS PASS" if npass == len(RES) else "\nTEMPO INCOMPLETE")

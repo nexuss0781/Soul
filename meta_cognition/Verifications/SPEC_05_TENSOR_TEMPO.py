@@ -1,17 +1,17 @@
-"""GAP G4 -- the general matrix tempo.
+"""The general matrix tempo: an exact contraction modulus for arbitrary gains.
 
-Papers.md Thm 8.6 proves contraction at the Birkhoff constant for POSITIVE gains
-and records that general matrices can fail it (69/2000). SS8.3 item 1 left the
-general modulus open.
+Verifies Papers.md Thm 8.6, Thm 8.7 and Cor 8.8.
 
-SPEC_04 posed three closures. The resolution: the paper used the wrong metric.
-In log-coordinates the natural object is the OSCILLATION seminorm
+Thm 8.6 gives the Birkhoff constant for POSITIVE gains. The general modulus is
+measured in log-coordinates, where the natural object is the oscillation seminorm
 osc(z) = max z - min z, whose operator norm is elementary and exact:
 
     rho(L) = 1/2 * max over row pairs (i,j) of sum_k |L_ik - L_jk|
 
-This instrument tries to BREAK that claim. Three separate claims were broken
-during development and are recorded as such.
+This is exact, submultiplicative, and free of any positivity hypothesis. The
+Birkhoff constant is retained as the sharper bound where positivity does hold.
+Every claim is tested adversarially, and the submultiplicativity check is made in
+exact rational arithmetic because that inequality is exact.
 """
 import numpy as np, math, json
 from scipy.optimize import linprog
@@ -58,7 +58,7 @@ def equal_rows(K, scale=1.0):
     M = rng.normal(size=(K, K))*scale
     return M - M.mean(axis=1, keepdims=True) + 1.0/K
 
-print("="*78); print("GAP G4 -- GENERAL MATRIX TEMPO"); print("="*78)
+print("="*78); print("GENERAL MATRIX TEMPO: EXACT CONTRACTION MODULUS"); print("="*78)
 
 # ------------------------------------------------------------- self-test
 print("\n[S] Instrument self-test: does it detect a DELIBERATELY WRONG modulus?")
@@ -254,12 +254,12 @@ chk("G1 unequal row sums BREAK shift-equivariance; equal row sums preserve it",
 
 npass = sum(1 for v in RES.values() if v[0])
 print("\n" + "="*78)
-print(f"G4 VERDICT: the general matrix tempo is CLOSED -- {npass}/{len(RES)} checks")
+print(f"TENSOR TEMPO VERDICT: exact modulus, no positivity needed -- {npass}/{len(RES)} checks")
 print("="*78)
-print("Closure type: THEOREM (Thm 8.7) + Corollary 8.8.")
+print("Thm 8.7 and Cor 8.8.")
 print("rho(L) = 1/2 max over row pairs of ||L_i - L_j||_1 is exact (verified vs LP),")
 print("sharp, submultiplicative, needs no positivity, and contains Thm 2.5 at d=1.")
 print("Cor 8.8: a gain is contractive iff rho(L) <= 1, an O(K^2) admission test;")
 print("and equal row sums are required for the map to be well defined at all.")
-json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_g4_matrix.json","w"), indent=1)
-print("\nALL G4 CHECKS PASS" if npass == len(RES) else "\nG4 INCOMPLETE")
+json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_05_tensor_tempo.json","w"), indent=1)
+print("\nALL TENSOR TEMPO CHECKS PASS" if npass == len(RES) else "\nTENSOR TEMPO INCOMPLETE")

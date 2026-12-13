@@ -1,45 +1,26 @@
-"""GAP G3 -- the exact GLR statistic and its maximiser, in O(log^2 T) per epoch.
+"""Exact detection: the alarm, the maximum statistic and the change-point localiser.
 
-The previous closure of this gap gave the ALARM only: at a fixed threshold h,
+Verifies Papers.md Thm 6.10 and Thm 6.11.
 
-    S_t >= h  <=>  Q_t >= min_{tau<t} L_tau(P_t),      L_tau(x)=2P_tau x - P_tau^2 - 2 h tau,
+THE ALARM (Thm 6.10)
+At a fixed threshold h,
+    S_t >= h  <=>  Q_t >= min_{tau<t} L_tau(P_t),   L_tau(x)=2P_tau x - P_tau^2 - 2h tau.
+The condition is an existential over tau, so only the MINIMUM of the lines matters.
+It splits on the sign of d = P_t - P_tau into two prefix-of-lines queries:
+    branch P_tau <= P_t : Q_A >= min_tau L_A   (min-prefix-of-lines)
+    branch P_tau >  P_t : max_tau L_B >= Q_B   (max-prefix-of-lines)
+Both restrictions are prefixes in slope order, which a segment tree over slope
+rank serves in O(log^2 T) per epoch.
 
-a minimum-of-lines query maintained by a Li Chao tree. That left the reported
-maximum and the change-point location (the argmax over tau) at Theta(T) per epoch.
-Both are now closed, and the alarm is a special case of the new structure.
+THE MAXIMUM (Thm 6.11(i))
+For a node of the tau-tree whose range ends at hi,
+    S_t(tau) <= max((P_t - min P)^2, (P_t - max P)^2) / (2(t - hi)),
+a rigorous bound from the two prefix extremes. Best-bound-first descent with
+pruning therefore returns the exact maximum, not an approximation.
 
-WHY A SINGLE Li Chao CANNOT DO IT
----------------------------------
-L_tau depends on the threshold h through the term -2 h tau. A tree built for one h
-is therefore useless for another, so bisecting on h to recover the maximum would
-cost O(T log T) per epoch. The fix is to remove h from the lines.
-
-THE EXACT STRUCTURE
--------------------
-Write d = P_t - P_tau and u = t - tau, so S = d^2/(2u). Split on the sign of d.
-Branch A (P_tau <= P_t, i.e. d >= 0):  S >= h  <=>  Q_A >= L_A_tau(P_t)  with
-    Q_A = P_t^2 - 2 h t,     L_A_tau(x) = 2 P_tau x - P_tau^2 - 2 h tau.
-The condition is an EXISTENTIAL over tau, so it is equivalent to  Q_A >= min L_A.
-L_A_tau has slope 2 P_tau, and the branch restriction is 2 P_tau <= 2 P_t, a
-PREFIX in slope order. So branch A is a MIN-prefix-of-lines query.
-
-Branch B (P_tau > P_t, i.e. d < 0):  S >= h  <=>  L_B_tau(P_t) >= Q_B  with
-    Q_B = 2 h t - P_t^2,     L_B_tau(x) = -2 P_tau x + P_tau^2 + 2 h tau.
-Again existential, so equivalent to  max L_B >= Q_B.  L_B_tau has slope -2 P_tau,
-and the branch restriction P_tau > P_t is  -2 P_tau < -2 P_t, again a PREFIX.
-So branch B is a MAX-prefix-of-lines query.
-
-Both are served by one segment tree over slope rank whose nodes hold Li Chao
-trees: insert into the O(log T) nodes on the slope path, and a prefix query
-combines the O(log T) canonical nodes, each in O(log T). Per epoch this is
-O(log^2 T) for the insertion and O(log^2 T) for the two queries -- with the
-threshold h entering only the QUERY CONSTANTS Q_A, Q_B, never the stored lines.
-One structure therefore answers every threshold, and the maximum is recovered by
-bisecting h, each test being O(log^2 T).
-
-The three failed reductions of Rem 6.11 (not unimodal, not on the convex hull,
-no monotone pointer) are all consequences of asking for the argmax directly;
-the branch decomposition replaces that question with two prefix-of-lines queries.
+THE LOCALISER (Thm 6.11(ii))
+When an alarm fires, the most recent change point is always in the violating set
+{tau : S_t(tau) >= h}.
 """
 import numpy as np, math, bisect, json, time
 
@@ -141,7 +122,7 @@ def detector(P,h):
         st.push(P,t-1,h); out.append(st.fires(P,t,h))
     return out
 
-print("="*78); print("GAP G3 -- EXACT GLR, MAXIMUM, AND LOCALISER"); print("="*78)
+print("="*78); print("EXACT DETECTION, MAXIMUM AND LOCALISER"); print("="*78)
 
 # ---------------------------------------------------------------- S: self-test
 print("\n[S] Instrument self-test: a real change must be detected promptly.")
@@ -288,13 +269,13 @@ chk("D3 an arbitrarily old change point remains detectable -- no window",
 
 npass=sum(1 for v in RES.values() if v[0])
 print("\n"+"="*78)
-print(f"G3 VERDICT: exact statistic, maximum and localiser -- {npass}/{len(RES)}")
+print(f"DETECTION VERDICT: exact statistic, maximum and localiser -- {npass}/{len(RES)}")
 print("="*78)
-print("Closure type: THEOREM (Thm 6.10 alarm, Thm 6.11 maximum and localiser).")
+print("Thm 6.10 alarm; Thm 6.11 maximum and localiser.")
 print("  Alarm  : branch A -> min-prefix-of-lines, branch B -> max-prefix-of-lines;")
 print("           O(log^2 T) per epoch.")
 print("  Maximum: segment tree of (min P, max P) with a rigorous block bound;")
 print("           O(log^2 T) per epoch, exact.")
 print("  Localiser: the true change point always lies in the violating set.")
-json.dump({k:[v[0],v[1]] for k,v in RES.items()},open("spec_g3_glr.json","w"),indent=1)
-print("\nALL G3 CHECKS PASS" if npass==len(RES) else "\nG3 INCOMPLETE")
+json.dump({k:[v[0],v[1]] for k,v in RES.items()},open("spec_04_detection.json","w"),indent=1)
+print("\nALL DETECTION CHECKS PASS" if npass==len(RES) else "\nDETECTION INCOMPLETE")

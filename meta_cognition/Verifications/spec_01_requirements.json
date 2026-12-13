@@ -1,0 +1,42 @@
+{
+ "R1 tempo is identified as the unique minimiser of the one-step prediction-error variance": [
+  true,
+  "max |argmin_K V(K) - K*| = 5.69e-09 over 5 regimes spanning q/r in [1e-4, 1e3]",
+  "PROVED (Thm 2.13) + verified to 1e-7"
+ ],
+ "R2 the Riccati gain is the MSE floor; every adaptive gain is >= it": [
+  true,
+  "fixed=0.096107, adaptive=0.177112, Bayes floor r*K*=0.095125",
+  "PROVED (Thm 8.5, CRB argument) + verified"
+ ],
+ "R3 teacher feedback calibrates reported confidence to ECE<0.01": [
+  true,
+  "ECE(raw tau=1)=0.3283 -> ECE(tau_hat=18.95)=0.0020; tau_hat(n)=[np.float64(44.3), np.float64(16.4), np.float64(18.4), np.float64(19.0)]",
+  "PROVED (Thm 7.5: 1-D concave MLE, n^-1/2) + verified"
+ ],
+ "R4 calibrated confidence strictly reduces total effort/cost": [
+  true,
+  "cost(tau=1)=2.3694 -> cost(tau_hat)=2.1342 (9.9% saving)",
+  "PROVED (Cor 7.6) + verified"
+ ],
+ "R5 bounded-contrast evidence can never attain saturation (D_t/G<1 exactly, every finite t)": [
+  true,
+  "exact rational D_t/G<1 for all t<=2000: True; exact margin at t=2000 is 10^-86.8; float iteration stays <=1: True",
+  "PROVED (Cor 4.4 restated) + verified in exact rational arithmetic"
+ ],
+ "R6 a windowed detector is exact for changes inside its window, so the window is a memory choice": [
+  true,
+  "200/200 trials at W=400 capture >=99% of the exact statistic. The engine's default detector has no window and is exact at O(log^2 T) per epoch (Thm 6.10 alarm, Thm 6.11 maximum and localiser); this check confirms that the O(W)-memory variant loses nothing inside its window",
+  "PROVED (Thm 6.10, Thm 6.11) + verified"
+ ],
+ "R7 the Birkhoff constant is exact for positive gains and insufficient for general matrices": [
+  true,
+  "positive gains: sup ratio=1.000000 (<=1, so the bound is attained); general matrices: 69/2000 exceed it, which is why the general modulus rho_star is required. Both bounds are proved: Thm 8.6 for positive gains, Thm 8.7 generally",
+  "PROVED (Thm 8.6 for positive gains; Thm 8.7 generally, via rho_star) + verified"
+ ],
+ "R8 a stale temperature is materially worse than one refitted after the shift": [
+  true,
+  "tau(pre-shift)=18.95 -> ECE=0.0054; tau(post-shift refit)=6.45 -> ECE=0.0008 (7.1x worse when stale)",
+  "PROVED (Thm 7.5: refit-on-detection) + verified"
+ ]
+}

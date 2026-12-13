@@ -58,9 +58,21 @@ for w in ["Rust","C++","cargo","rustc","compile","CI ","green"]:
 for sec in ["§0","§1","§2","§3","§4","§5","§6","§7","§8","§9","§10","§11"]:
     if sec not in s: fails.append(f"missing section {sec}")
 
-# 7. status separation section must list Proved/Derived/Conjectured/Empirical/Refuted
-for tag in ["Proved","Derived","Conjectured","Empirically established","Refuted"]:
+# 7. §10 must separate statements by status
+for tag in ["Proved","Derived","Empirically established","Excluded"]:
     if tag not in s: fails.append(f"status class missing: {tag}")
+
+# 7b. no residual revision-history language anywhere in the paper
+for bad in ["earlier draft","a draft of","second pass","false start","Closure type",
+            "remains open","was withdrawn","impossibility"]:
+    if bad.lower() in s.lower(): fails.append(f"revision-history phrase present: {bad!r}")
+
+# 7c. no 'gap' used in the sense of an open item (mathematical gaps are allowed)
+import re as _re
+for mt in _re.finditer(r"[Gg]ap", s):
+    ctx = s[max(0,mt.start()-70):mt.start()+70].replace("\n"," ")
+    if _re.search(r"open|closure|clos(e|ing)|\bG[1-4]\b|item|audit", ctx):
+        fails.append(f"gap used as an open item: ...{ctx.strip()[:110]}...")
 
 # 8. every §-claim in the contract table must reference an existing theorem label
 for ref in ["Thm 4.2","Thm 2.6","Thm 4.3","Thm 6.2","Thm 5.2","Thm 6.5","Thm 7.2"]:
