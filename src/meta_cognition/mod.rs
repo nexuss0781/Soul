@@ -63,6 +63,7 @@
 //! updates — and those must compile and run.
 
 pub mod belief;
+pub mod tempo;
 pub mod types;
 
 pub use belief::LogBelief;
