@@ -32,6 +32,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod memory;
+pub mod meta_cognition;
 pub mod unified;
 
 use memory::{
