@@ -63,7 +63,7 @@ Rust makes integer overflow *defined* (panic in debug, explicit wrap in release)
 
 ### §1.3 Where C++ would actually win, and why those wins do not decide it
 
-Honesty requires stating the counter-case. C++ wins on three axes:
+The counter-case is stated for completeness. C++ wins on three axes:
 
 1. **Ecosystem maturity for numerical work** — Eigen, BLAS/LAPACK bindings, MKL. For the **MPS tensor contraction** (Thm 3.4, `O(χ³nd²)`), a tuned C++ kernel would outperform a naive Rust one.
 2. **Compile-time and template expressiveness** — expression templates allow fusion of the log-sum-exp chain without allocation.
@@ -478,7 +478,7 @@ Each stage is independently acceptable — it has its own instrument and its own
 | **7** | C3b | Thm 3.2, 3.3, 3.4, 8.6, 8.7, Cor 8.8 | Schmidt ranks; `KL = I`; exact modulus `ρ_⋆` and the `O(K²)` admission rule |
 | **8** | all | Thm 7.1 + §9 contract | the nine-clause end-to-end audit |
 
-**Stage 6 contains a negative test, and it is mandatory.** The acceptance instrument for C8 asserts that arousal-modulated gains do **worse** than the fixed Riccati gain. A build that "passes" by making affect help has *failed* — it means the modulation is secretly changing something else, and Thm 7.8 has been violated somewhere upstream. Negative tests are the only way to keep a negative theorem honest.
+**Stage 6 contains a negative test, and it is mandatory.** The acceptance instrument for C8 asserts that arousal-modulated gains do **worse** than the fixed Riccati gain. A build that "passes" by making affect help has *failed* — it means the modulation is secretly changing something else, and Thm 7.8 has been violated somewhere upstream. A negative theorem is only as strong as the negative test that guards it.
 
 ---
 

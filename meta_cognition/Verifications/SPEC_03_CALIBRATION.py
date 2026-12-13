@@ -159,7 +159,7 @@ caught = (th_infl > CF*1.05) or (th_defl > CF*1.05)
 chk("E2 a corrupted fit is caught by the same test", caught,
     f"over-claimed labels give tau-hat={th_infl:.2f}; a deflated margin (a normaliser bug) gives "
     f"tau-hat={th_defl:.1f} against the ceiling {CF:.3f}. Both exceed it and are rejected, so the "
-    f"ceiling detects the two faults that actually occur: dishonest hit-recording and margin-scale bugs")
+    f"ceiling detects the two fault classes that occur in practice: over-claimed hit-recording and margin-scale errors")
 
 npass = sum(1 for v in RES.values() if v[0])
 print("\n" + "="*78)
