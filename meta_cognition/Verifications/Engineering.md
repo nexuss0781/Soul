@@ -232,7 +232,25 @@ A slew limit is still *permitted* as an optional transient-shaping device (by `C
 **Two hard constraints from the mathematics:**
 
 - **The bond dimension must be `χ ≥ rank_k` at every cut** (Thm 3.4, Prop 8.2). Measured TV truncation error at `n = 8`: `0.386, 0.234, 0.071, 0.0056` for `χ = 1,2,4,8` — **algebraic, not exponential** decay, so under-provisioning is not benign. The engine must therefore *measure the Schmidt ranks* and refuse to run with `χ` below the observed maximum, rather than silently truncating.
-- **The gain must be a positive operator** (Thm 8.6). A general matrix gain can fail the Birkhoff contraction — measured, 69/2000 random matrices exceed the optimistic bound. The engine therefore restricts the tensor tempo to **diagonal (elementwise) gains**, which is the proved case, and must `panic`/`Result` rather than accept a general matrix.
+- **The gain must satisfy the admission rule** (`Cor 8.8`). An earlier revision restricted the tempo to diagonal/positive gains because `Thm 8.6`'s Birkhoff constant was the only bound available. That restriction was **not necessary** — it was an artefact of using the Hilbert metric. `Thm 8.7` supplies the correct modulus, exact and submultiplicative, with no positivity hypothesis:
+
+  ```
+  ρ(L) = ½ · max over row pairs (i,j) of ‖L_i − L_j‖₁
+  ```
+
+  The engine therefore admits any `K×K` gain passing a **two-part `O(K²)` check**:
+
+  | Check | Condition | Why |
+  |---|---|---|
+  | **(a) well-definedness** | all row sums equal | else `Λ1` is not constant, `𝒩(·)` cannot cancel it, and the update is not a map on the projective class at all — measured: a c=1 input shift moves the projective image by **0.700** for a violated gain vs **3.3e-16** for a valid one |
+  | **(b) non-expansiveness** | `ρ(Λ) ≤ 1` | by `Thm 8.7(i)`, `osc(Λz) ≤ ρ(Λ)·osc(z)` for **all** z, so this is necessary *and* sufficient — not a heuristic |
+
+  This **widens** the admissible class from "diagonal only" to "any equal-row-sum gain with `ρ ≤ 1`", which includes rotations, learned basis changes, and stochastic matrices. Two guards remain, both refusal-grade:
+
+  - `ρ(Λ) > 1` is **legal but expanding** — the belief's log-range grows. That is a legitimate design choice (e.g. a deliberate re-sharpening) but it must be **declared**, not accidental. Measured: `17 426/20 000` random admissible gains expand, so this is the common case and silence about it is not acceptable.
+  - `Thm 8.6`'s Birkhoff constant is **retained** as a tighter bound where the gain is strictly positive; the engine uses `min(ρ_⋆, ρ_Birkhoff)` and reports which bound was active.
+
+  **A recorded false start.** A draft of this rule claimed non-normal gains show *transient growth*, hence no uniform modulus exists. That is impossible: `ρ_⋆` is an operator norm, so submultiplicativity is automatic — verified in **exact rational arithmetic** (worst ratio exactly ≤ 1 over 60 rational gains to `n=8`). The apparent `1e-5`/`1e-9` violations in float and LP-based tests were accumulated rounding and solver tolerance respectively. The instruments now compare in exact rationals where the inequality is exact.
 
 **Memory budget.** `O(χ²nd)`: 16.38 MB at `n=1000, χ=32`; 163.84 MB at `n=10000, χ=32`; 65.54 MB at `n=1000, χ=64`. At `n = 10⁴, χ = 64` the budget is 655 MB — the point at which the engine must refuse and report, not swap.
 
@@ -462,6 +480,10 @@ The paper's §1.5 demands that every equality-type claim report its residual. Th
 | `tempo_argmin_err` | Thm 2.13 | `≤1e-7` |
 | `effective_tempo_lambda_bar` | Thm 2.14 | log-mean; in `[min λ_t, max λ_t]` |
 | `log_modulus_accumulator` | Thm 2.14 | `Σ log1p(−λ_t)`, finite |
+| `gain_rho` | Thm 8.7 | `½ max_{i,j} ‖Λ_i − Λ_j‖₁`, computed `O(K²)` |
+| `gain_active_bound` | Thm 8.6 / 8.7 | `min(ρ_⋆, ρ_Birkhoff)`, and which was active |
+| `gain_expanding` | Cor 8.8 | `true` iff `ρ > 1` — must be declared, not accidental |
+| `gain_rowsum_spread` | Cor 8.8(a) | `≤1e-12` or the gain is rejected |
 | `alarm_rate` | Thm 6.2 | `≤α` |
 | `glr_statistic`, `window_W` | Prop 6.8 | capture `≥99%` when `W≥delay` |
 | `estimator_violations` | Thm 5.2 | `≤2δ` |
@@ -478,7 +500,7 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 1. ~~**The slew limit on `λ` (§2.2) is engineering, not mathematics.**~~ **RESOLVED — and the gap was in the mathematics, not merely the engineering.** `δ_λ` has been **deleted**. `Thm 2.14` proves the *T*-step modulus is the product `∏(1−λ_t) = (1−λ̄_T)^T`, so `Thm 2.5` holds with the effective (log-mean) tempo for **any** adapted sequence; `Thm 4.3`'s floor holds because each step is a convex combination for every `λ_t ∈ [0,1]`; `Thm 4.2` holds termwise. No invariant contains the slew rate, so no slew limit can be necessary. `Cor 2.16` gives the convergence `λ̄_T = λ* + O(T^{-1/2})`. The engineering requirement that *replaces* the parameter is that the effective tempo be accumulated in **log space** — the naive product form underflows and reports `λ̄ = 1` (total credulity) where the truth is `0.378`. This closes `SPEC_01`; the knob count of Rem 6.7 is confirmed at zero free parameters.
 2. **`τ̂` has no closed form** (Thm 7.9 and the paper's explicit note). Any hard-coded temperature is a bug, and the engine's reliance on a *learned* `τ̂` is a dependency on the teacher existing.
 3. **The exact `O(log T)` GLR does not exist** (§8.3 item 2 of `Papers.md`). The engine uses the windowed detector, which is exact only inside its window; `W` must be sized from the delay law and the choice must be declared.
-4. **The general matrix tempo is conjectural** (Thm 8.6). The engine restricts to positive/diagonal gains and refuses others; a user wanting general matrix gains is asking for something unproved.
+4. ~~**The general matrix tempo is conjectural** (Thm 8.6).~~ **RESOLVED — `Thm 8.7` + `Cor 8.8`.** The modulus is `ρ(Λ) = ½·max_{i,j}‖Λ_i − Λ_j‖₁`, exact (verified against a linear program to `4.7e-16`), submultiplicative (verified in exact rational arithmetic), and free of any positivity hypothesis. The previous "positive/diagonal only" restriction was **not necessary** — it followed from using the Birkhoff constant, which bounds the Poincaré metric of the map on the **simplex** rather than the oscillation norm on **log-coordinates**. The restriction is replaced by the `O(K²)` admission rule above, which widens the class to rotations, learned basis changes, and any equal-row-sum gain with `ρ ≤ 1`. Two free parameters were not introduced and one documented constraint was withdrawn.
 5. **The saturation premium is real** (Prop 8.4): clean-evidence accuracy is `0.35 pp` worse than linear influence. The engine is *minimax*, not universally dominant, and should not be sold otherwise.
 6. **Everything here assumes Axiom A or an exact tensor.** If neither holds, Thm 3.3's irreducible error `I*` is incurred and no engineering recovers it.
 
@@ -489,7 +511,7 @@ A run is **conformant** iff every row is within its stated tolerance *and* the n
 | **G1** λ slew limit | **Theorem** + parameter deleted | `Thm 2.14`, `Cor 2.16` | modulus identity to `6.3e-14`; floor unbroken over 3000 random tempo paths and at `λ=1−1e-15`; conservation termwise to `5.5e-16`; `SPEC_G1_SLEW.py` 10/10 |
 | **G2** τ\* closed form | open (`SPEC_02`) | — | — |
 | **G3** `O(log T)` GLR | open (`SPEC_03`) | — | — |
-| **G4** matrix tempo | open (`SPEC_04`) | — | — |
+| **G4** matrix tempo | **Theorem** + restriction withdrawn | `Thm 8.7`, `Cor 8.8` | exact vs LP `4.7e-16`; submultiplicativity in exact rationals; diagonal reduces to `1−λ` to `1e-12`; Birkhoff under-estimates in `1562/2000`; `SPEC_G4_MATRIX.py` 12/12 |
 
 **G1 changed the mathematics, not just the prose.** The gap was recorded as "engineering with no theorem". It turned out the engineering was *wrong*: a slew limit cannot be necessary because no invariant contains the slew rate. The correct response was to delete the parameter and prove the invariants survive arbitrary tempo sequences — which also confirmed Rem 6.7's "no fourth knob" rather than contradicting it. A second defect surfaced while closing it: the effective tempo must be accumulated in log space, or the product underflows and reports total credulity.
 
