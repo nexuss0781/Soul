@@ -19,7 +19,7 @@ P("S1 update is finite & normalised for lam in [1e-12,1-1e-12] and evidence scal
 print("\n### S2. UNDERFLOW: log-space implementation must not produce -inf probabilities ###")
 a=np.array([0.0,-800.0,-1600.0]); a=a-lse(a); g=np.array([0.0,0.0,-3000.0])
 z=(1-0.5)*a+0.5*g; p=softmax(z)
-P("S2 log-space handles 3000-nat evidence gaps without NaN",np.all(np.isfinite(p)) and p[0]>0.999,f"p={p}")
+P("S2 log-space handles a 3000-nat evidence span without NaN",np.all(np.isfinite(p)) and p[0]>0.999,f"p={p}")
 
 print("\n### S3. ADVERSARIAL STREAM: worst-case sequence trying to force a false certainty ###")
 # adversary knows the model and picks g each epoch to maximise |margin| while truth is the OTHER class

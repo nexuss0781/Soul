@@ -24,7 +24,7 @@ for K in [1024,4096,16384,65536,262144]:
 print(f"  ns/coordinate is {'CONSTANT' if max(per)/min(per)<3 else 'varying'} => the update is O(K) with constant 7.")
 print("  (supra-constant growth at K>=2^18 is cache/bandwidth, not algorithmic.)")
 
-print("\n=== GLR COMPLEXITY, stated honestly ===")
+print("\n=== GLR COMPLEXITY ===")
 print("  Known post-change mean (CUSUM): S_t = max(0, S_{t-1} + x_t - k) is O(1) per sample, O(1) memory.")
 def cusum_known(x,k):
     S=0.0
@@ -53,7 +53,7 @@ def counts(x):
     return c
 for T in [100,400,1600]:
     print(f"    T={T:5d}: candidate evaluations = {counts(np.zeros(T))} = T(T+1)/2 = {T*(T+1)//2}")
-print("  => worst case Theta(T^2) total work, Theta(T) memory for running sums. That is the HONEST bound.")
+print("  => worst case Theta(T^2) total work, Theta(T) memory for running sums: the exact bound.")
 def glr_naive_win(P,t):
     return max((P[t]-P[tau])**2/(2.0*(t-tau)) for tau in range(t))
 print("  A lower-convex-hull restriction does NOT work for this statistic: verify that it fails.")

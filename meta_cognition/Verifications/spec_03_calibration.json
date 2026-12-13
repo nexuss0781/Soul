@@ -33,6 +33,6 @@
  ],
  "E2 a corrupted fit is caught by the same test": [
   true,
-  "over-claimed labels give tau-hat=27.80; a deflated margin (a normaliser bug) gives tau-hat=154.1 against the ceiling 20.025. Both exceed it and are rejected, so the ceiling detects the two faults that actually occur: dishonest hit-recording and margin-scale bugs"
+  "over-claimed labels give tau-hat=27.80; a deflated margin (a normaliser bug) gives tau-hat=154.1 against the ceiling 20.025. Both exceed it and are rejected, so the ceiling detects the two fault classes that occur in practice: over-claimed hit-recording and margin-scale errors"
  ]
 }

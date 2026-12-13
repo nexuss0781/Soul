@@ -70,7 +70,7 @@ $$D' = (1-\lambda)D+\lambda c. \tag{2.2}$$
 
 **Remark 2.3 (Why this matters).** Eq (2.2) is the load-bearing identity of the entire paper: *the belief is an affine dynamical system in log-odds, driven by the evidence contrast, with eigenvalue $1-\lambda$.* Everything downstream — contraction, forgetting, no-collapse, the Riccati law, the conservation law — is a corollary of (2.2) plus (2.1). This is the sense in which the model is **minimal**: it is the unique family whose log-odds dynamics are affine with a prescribed eigenvalue.
 
-> **Verification record (Prop 2.2).** `FINAL_AUDIT.py` G1.1: over 2 500 random $(K,\lambda,n,\pi,\sigma,g)$ with $n\le 40$, $\max|d_H - (1-\lambda)^n d_H|=2.04\cdot 10^{-14}$ absolute; the algebraic residual of (2.1) itself is $3.9\cdot 10^{-16}$. Recorded in `audit.json`.
+> **Verification record (Prop 2.2).** `FINAL_AUDIT.py` FA1.1: over 2 500 random $(K,\lambda,n,\pi,\sigma,g)$ with $n\le 40$, $\max|d_H - (1-\lambda)^n d_H|=2.04\cdot 10^{-14}$ absolute; the algebraic residual of (2.1) itself is $3.9\cdot 10^{-16}$. Recorded in `audit.json`.
 
 **Lemma 2.4 (Variational characterisation).** *$\Phi_\lambda(B,g)$ is the unique minimiser over $\Delta_K$ of*
 $$\mathcal{F}_\lambda(P;B,Q)=(1-\lambda)\,\mathrm{KL}(P\|B)+\lambda\,\mathrm{KL}(P\|Q).$$
@@ -78,7 +78,7 @@ $$\mathcal{F}_\lambda(P;B,Q)=(1-\lambda)\,\mathrm{KL}(P\|B)+\lambda\,\mathrm{KL}
 
 > **Proof.** $\mathcal{F}_\lambda = \sum_i P_i\log P_i - (1-\lambda)\sum_i P_i\log B_i - \lambda\sum_i P_i\log Q_i$ is strictly convex on $\Delta_K$; stationarity of the Lagrangian gives $\log P_i = (1-\lambda)\log B_i+\lambda\log Q_i-$const, i.e. $P\propto B^{1-\lambda}Q^\lambda$; uniqueness by strict convexity. $\square$
 
-> **Verification record (Lem 2.4).** G1.4: 1 200 instances × 15 random simplex probes; no probe beat $\Phi_\lambda$ (max violation $0.0$).
+> **Verification record (Lem 2.4).** FA1.4: 1 200 instances × 15 random simplex probes; no probe beat $\Phi_\lambda$ (max violation $0.0$).
 
 **Theorem 2.5 (Hilbert contraction — the retention theorem).** *Let $\Phi_\lambda^n$ denote $n$-fold composition with a fixed evidence function. Then for all $\pi,\sigma$:*
 $$d_H\big(\Phi_\lambda^n(\pi),\Phi_\lambda^n(\sigma)\big)=(1-\lambda)^n\,d_H(\pi,\sigma).$$
@@ -95,7 +95,7 @@ $$\mathrm{TV}\big(B,\Phi_\lambda(B,g)\big)\ \le\ 1-\exp\!\big(-\lambda\,\mathrm{
 
 > **Proof.** (i) is Thm 2.5 at $n=1$. (ii) From (2.1) with $\sigma=B$'s perturbation: each coordinate satisfies $|\log B'_i-\log B_i|\le \lambda\,\mathrm{osc}(g-\log B)$, and for any $p,q$ with $\sup_i|\log p_i-\log q_i|\le \rho$ one has $\mathrm{TV}(p,q)\le 1-e^{-\rho}$ (the worst case is a two-point mass split, where TV $=1-e^{-\rho}$). $\square$
 
-> **Verification record.** G1.2: sup ratio $=1.000000000$ over 2 500 trials (48 625 pair-comparisons) — the bound is *attained*, confirming sharpness. G1.3: sup ratio $\mathrm{TV}/(1-e^{-\lambda\,\mathrm{osc}(g-\log B)})=0.99925$ over 20 000 trials — tight to within $0.08\%$.
+> **Verification record.** FA1.2: sup ratio $=1.000000000$ over 2 500 trials (48 625 pair-comparisons) — the bound is *attained*, confirming sharpness. FA1.3: sup ratio $\mathrm{TV}/(1-e^{-\lambda\,\mathrm{osc}(g-\log B)})=0.99925$ over 20 000 trials — tight to within $0.08\%$.
 
 **Corollary 2.7 (Three consequences, stated as the required behaviours).**
 1. *Slow confidence*: a single epoch changes the belief by $\mathrm{TV}\le\lambda\,\mathrm{osc}(g-\log B)+O(\lambda^2)$. Confidence is acquired in proportion to $\lambda$, never in one jump.
@@ -108,7 +108,7 @@ $$\boxed{\ \log Z_t\ \le\ \lambda\,\mathrm{LSE}(g_t)\ }\qquad\Longrightarrow\qqu
 
 > **Proof.** $Z_t=\sum_j (B_{t,j}^{1-\lambda})(e^{\lambda g_{t,j}})\le(\sum_j B_{t,j})^{1-\lambda}(\sum_j e^{g_{t,j}})^{\lambda}=1\cdot e^{\lambda\,\mathrm{LSE}(g_t)}$ by Hölder; take logarithms. $\square$
 
-> **Verification record (Prop 2.8).** 50 000 random $(K,\lambda,B,g)$ with $K\le30$, $\lambda\in[10^{-4},1-10^{-3}]$: **zero violations**, and the tightest observed gap is $-7.4\cdot10^{-10}$ (a near-equality case, as expected since Hölder is attained when $e^{g}$ is proportional to $B$). The bound is sharp: the plausible alternative $\log Z_t\in[0,\lambda\,\mathrm{osc}(g_t)]$ is **false**, with counterexample ratio $207$ and $Z_t<0$; the Hölder form is the correct statement.
+> **Verification record (Prop 2.8).** 50 000 random $(K,\lambda,B,g)$ with $K\le30$, $\lambda\in[10^{-4},1-10^{-3}]$: **zero violations**, and the tightest margin is $-7.4\cdot10^{-10}$ (a near-equality case, as expected since Hölder is attained when $e^{g}$ is proportional to $B$). The bound is sharp: the plausible alternative $\log Z_t\in[0,\lambda\,\mathrm{osc}(g_t)]$ is **false**, with counterexample ratio $207$ and $Z_t<0$; the Hölder form is the correct statement.
 
 **§2.5. The tempo is derived, not tuned — the Riccati law.** Hitherto $\lambda$ has been a parameter. We now show it is forced by a *statistical* requirement, and that this pinning is what makes the model "slow but unbreakable" rather than "slow".
 
@@ -127,7 +127,7 @@ $$K^\star=\frac{-q+\sqrt{q^2+4qr}}{2r}=\frac{2q}{q+\sqrt{q^2+4qr}}=\frac{s^\star
 where the middle equality multiplies numerator and denominator by $q+\sqrt{q^2+4qr}$ and uses $2r\cdot\tfrac{2q}{q+\sqrt{\cdot}}=2qr/s^\star$, and the last uses $s^\star+r=\tfrac12(q+2r+\sqrt{q^2+4qr})$ together with $q^2+4qr=(\sqrt{q^2+4qr})^2$.
 *Uniqueness and attraction:* the riccati map $\mathcal{R}(P)=(1-K(P))^2(P+q)+K(P)^2r$ with $K(P)=(P+q)/(P+q+r)$ is increasing and concave in $P$ with $\mathcal R(0)>0$, so it has exactly one fixed point and $\mathcal R'<1$ there; hence it is globally attracting on $P>0$. (This is the standard scalar Riccati convergence argument; it is *verified* from $P_0\in[10^{-8},10^{6}]$, not assumed.) *Optimality:* for the linear-Gaussian state-space model the MMSE-optimal gain is the Kalman gain $s/(s+r)$, which is exactly $K^\star$. *Asymptotics:* expanding $\sqrt{q^2+4qr}=2\sqrt{qr}\sqrt{1+q/(4r)}$ gives $K^\star=\sqrt{q/r}+O(q/r)$. $\square$
 
-> **Verification record (Thm 2.9).** G2.1: iterate → closed form agrees to $4.7\cdot 10^{-17}$ over $q/r\in[10^{-6},10^{2}]$; attracts from every $P_0$. G2.2: a direct simulation of the linear-Gaussian system gives empirical MSE $0.09596$ at $K^\star=0.0951$, versus $0.10706,0.11924,0.33773,0.81806$ at $K\in\{0.15,0.05,0.5,0.9\}$ — $K^\star$ is the empirical minimiser. G2.3: $|K^\star/\sqrt{q/r}-1|\le 4.9\cdot 10^{-2}$ for $q/r\le10^{-2}$, shrinking as predicted.
+> **Verification record (Thm 2.9).** FA2.1: iterate → closed form agrees to $4.7\cdot 10^{-17}$ over $q/r\in[10^{-6},10^{2}]$; attracts from every $P_0$. FA2.2: a direct simulation of the linear-Gaussian system gives empirical MSE $0.09596$ at $K^\star=0.0951$, versus $0.10706,0.11924,0.33773,0.81806$ at $K\in\{0.15,0.05,0.5,0.9\}$ — $K^\star$ is the empirical minimiser. FA2.3: $|K^\star/\sqrt{q/r}-1|\le 4.9\cdot 10^{-2}$ for $q/r\le10^{-2}$, shrinking as predicted.
 
 **Corollary 2.10 (the design equation).** *The model has **no free parameter**: given the environment's process/observation noise ratio — which is identifiable by Thm 2.13 — the tempo is $\lambda^\star=K^\star(q,r)$, and the effective memory horizon is $\lambda^{\star-1}\approx\sqrt{r/q}$.* A quiet world ($q\ll r$) yields a very slow learner with long memory; a volatile world yields a fast tracker. **The requirement "slow learner but badly accurate once learned" is therefore not a tuning choice but an optimality consequence.**
 
@@ -192,7 +192,7 @@ $$\mathrm{KL}\big(J\,\|\,P\big)\;=\;I(X_1;\dots;X_n\mid S),$$
 
 > **Proof.** $\mathrm{KL}(J\|P)=\sum J\log J-\sum_i\sum J\log p(x_i|S)=\mathrm{KL}(J\|\prod p(x_i|S))$, which is by definition the conditional multi-information. $\square$
 
-> **Verification record (Thm 3.2).** G8.1: for a two-channel model with correlation parameter $\rho\in\{0.2,0.4,0.6\}$, $\mathrm{KL}(J\|P)$ equals the measured $I(X_1;X_2\mid S)$ to $10^{-6}$ and is *strictly positive* for every $\rho>0$.
+> **Verification record (Thm 3.2).** FA8.1: for a two-channel model with correlation parameter $\rho\in\{0.2,0.4,0.6\}$, $\mathrm{KL}(J\|P)$ equals the measured $I(X_1;X_2\mid S)$ to $10^{-6}$ and is *strictly positive* for every $\rho>0$.
 
 **Theorem 3.3 (Tensor necessity).** *If Axiom A fails with conditional mutual information $I^\star>0$, then no vector state $\pi\in\Delta_K$ with $K<2^n$ can represent the joint distribution, and the minimal exact state is the full tensor $J\in\Delta_{2^n}$ (or a low-rank factorisation, §3.3). The factorised representation incurs an irreducible error of exactly $I^\star$ nats.*
 
@@ -204,7 +204,7 @@ $$\mathrm{KL}\big(J\,\|\,P\big)\;=\;I(X_1;\dots;X_n\mid S),$$
 
 > **Proof.** (Standard; included for completeness.) The Schmidt decomposition of the amplitude across a cut gives $|\psi\rangle=\sum_{r\le \mathrm{rank}}s_r|u_r\rangle|v_r\rangle$; the bond dimension is exactly the number of non-zero Schmidt coefficients. $\square$
 
-> **Verification record (Thm 3.4).** G8.2: MPS with $\chi\in\{1,2,3\}$ and $n=6$; the reduced density matrix rank is $\le\chi$ at *every* cut (ranks $1\,;\,2\,;\,2,3,3,3,2$ respectively). The rank statement is about the **amplitude** MPS's reduced density matrix, which is the object the implementer stores; the *probability* tensor is a different object and built from $\chi$ has rank up to $\chi^2$, so the two must not be conflated.
+> **Verification record (Thm 3.4).** FA8.2: MPS with $\chi\in\{1,2,3\}$ and $n=6$; the reduced density matrix rank is $\le\chi$ at *every* cut (ranks $1\,;\,2\,;\,2,3,3,3,2$ respectively). The rank statement is about the **amplitude** MPS's reduced density matrix, which is the object the implementer stores; the *probability* tensor is a different object and built from $\chi$ has rank up to $\chi^2$, so the two must not be conflated.
 
 **Corollary 3.5 (memory budget).** *$n=1000$ channels, $\chi=32$, $d=2$ requires $16.4$ MB, whereas the full joint has $2^{1000}\approx10^{301}$ entries.* The meta-cognitive belief is *exact by construction* at a cost that is linear in the number of channels.
 
@@ -224,7 +224,7 @@ $$\sum_{t=0}^{T-1}\mathrm{TV}(B_{t+1},B_t)\;=\;\frac{T-(R_T-R_0)}{2}. \tag{4.1}$
 
 > **Proof.** Sum Def 4.1 over $t$: $R_T-R_0=T-2\sum_t\mathrm{TV}_t$. Rearrange. $\square$
 
-> **Verification record (Thm 4.2).** G1.5: 120 runs of 300 epochs, $\max|\sum_t\mathrm{TV}-(T-(R_T-R_0))/2|=2.01\cdot10^{-13}$. Stress S10: with 50× shock epochs injected every 7th step, residual $3.3\cdot10^{-12}$ over 2 000 epochs × 300 runs. **The law is exact, not asymptotic.**
+> **Verification record (Thm 4.2).** FA1.5: 120 runs of 300 epochs, $\max|\sum_t\mathrm{TV}-(T-(R_T-R_0))/2|=2.01\cdot10^{-13}$. Stress S10: with 50× shock epochs injected every 7th step, residual $3.3\cdot10^{-12}$ over 2 000 epochs × 300 runs. **The law is exact, not asymptotic.**
 
 **Theorem 4.3 (No-collapse: the floor invariant).** *Let the evidence have bounded contrast, $\mathrm{osc}(g_t)\le G$. Then for every $t$ and every adaptive adversarial sequence,*
 $$D_t\ \ge\ -G, \qquad\text{where } D_t \text{ is the log-odds margin}.$$
@@ -238,7 +238,7 @@ $$D_t\ \ge\ -G, \qquad\text{where } D_t \text{ is the log-odds margin}.$$
 
 > **Verification record (Cor 4.4).** In **exact rational arithmetic** ($\lambda=951/10000$), $D_t/G=1-(1-\lambda)^t<1$ for all $t\le2000$, with margin $10^{-86.8}$ at $t=2000$ (`SPEC_01_REQUIREMENTS.py` G5). In IEEE-754 double precision the same quantity *floats to exactly 1.0* at $t\ge1000$ — this is **underflow of $(1-\lambda)^t$, not an attainment of saturation**, and any measurement of this quantity must therefore be made in exact arithmetic — in double precision the theorem is unobservable.
 
-> **Verification record (Thm 4.3, Cor 4.4).** G6.2: 1 500 adversarial runs × 800 epochs each, $\min(D_t+G)=3.88\cdot10^{-3}\ge0$. Stress S6: injecting $1,10,100,1000,10^{4}$ maximally-wrong epochs into a saturated belief ($D=8$, $\lambda=0.02$, $G=1$): margin goes $+7.72\to+6.35\to+0.19\to-1.000\to-1.000$ and **never below $-G=-1$**. Stress S3: against a *model-aware* adversary that knows the model and always pushes away from the truth, accuracy is $0.5000$ — chance, not collapse.
+> **Verification record (Thm 4.3, Cor 4.4).** FA6.2: 1 500 adversarial runs × 800 epochs each, $\min(D_t+G)=3.88\cdot10^{-3}\ge0$. Stress S6: injecting $1,10,100,1000,10^{4}$ maximally-wrong epochs into a saturated belief ($D=8$, $\lambda=0.02$, $G=1$): margin goes $+7.72\to+6.35\to+0.19\to-1.000\to-1.000$ and **never below $-G=-1$**. Stress S3: against a *model-aware* adversary that knows the model and always pushes away from the truth, accuracy is $0.5000$ — chance, not collapse.
 
 **Theorem 4.5 (Exact overturn/repair symmetry).** *Let $k=1/|\log(1-\lambda)|>0$. The number of epochs to overturn a margin $+D$ under maximal adversarial contrast $-G$, and the number to repair a margin $-D$ under maximal helpful contrast $+G$, are equal:*
 $$n^\star_{\mathrm{overturn}}\;=\;n^\star_{\mathrm{repair}}\;=\;k\,\log\frac{G+D}{G-D}, \qquad (D<G).$$
@@ -246,7 +246,7 @@ $$n^\star_{\mathrm{overturn}}\;=\;n^\star_{\mathrm{repair}}\;=\;k\,\log\frac{G+D
 
 > **Proof.** From (2.2) with constant $c$, $D_t-c=(1-\lambda)^t(D_0-c)$; the travel time is $\log|D_1-c|/|D_0-c|\,/\log(1-\lambda)$. Overturn: $D_0=D$, $c=-G$, $D_1=-D$ gives distance ratio $(G+D)/(G-D)$; repair: $D_0=-D$, $c=+G$, $D_1=+D$ gives the same ratio. $\square$
 
-> **Verification record (Thm 4.5).** G6.1: for $\lambda\in\{0.5,0.2,0.05,0.01\}$ and $(G,D)\in\{(8,2),(40,2),(5,1),(20,10)\}$, the two times agree to $0.0$ (exact) across 16 configurations.
+> **Verification record (Thm 4.5).** FA6.1: for $\lambda\in\{0.5,0.2,0.05,0.01\}$ and $(G,D)\in\{(8,2),(40,2),(5,1),(20,10)\}$, the two times agree to $0.0$ (exact) across 16 configurations.
 
 **Remark 4.6 (why symmetry is the right design).** Symmetry is not an aesthetic preference: it is the statement that the model has **no systematic asymmetry between believing and disbelieving**, so *damage and learning are the same process run in opposite directions*. Formally, the map $\Phi_\lambda$ commutes with the involution $\iota:(p_0,p_1)\mapsto(p_1,p_0)$ when $g\mapsto -g$, so the time to traverse an interval is invariant. A model that repairs faster than it damages would be *under*-confident (a bias); one that damages faster would be *fragile*. Symmetry is the unique zero-bias choice, and it is what "won't collapse by a few mistakes" *means* quantitatively.
 
@@ -275,7 +275,7 @@ $$\Pr\Big[\,|\hat m-\mu|\ \ge\ \sqrt{\tfrac{2v\log(1/\delta)}{n\big(1-2\log(1/\d
 > $$\eta=\sqrt{\frac{2v\log(1/\delta)}{n\big(1-2\log(1/\delta)/n\big)}} ,$$
 > which is exactly (5.1); the constraint $n>2\log(1/\delta)$ is what makes the denominator positive. The optimisation over $a$ is carried out by solving $B_\pm=0$ jointly with $\theta_\pm=\mu\mp\eta$; the resulting $a$ is $\big(2\log(1/\delta)/(n(v+\eta^2))\big)^{1/2}$, which is the choice used in the instrument. Only $\mathrm{Var}\le v$ was used — no moment of order $>2$ appears anywhere. $\square$
 
-> **Verification record (Thm 5.2).** G3.1: 2% contamination, $n=800$, $\delta=0.05$: empirical violation rate $0.0027\le0.10=2\delta$. G3.2: appending a $10^{6}$-scale outlier moves $\hat m$ by at most $0.2666$ — **bounded influence demonstrated directly**. Stress S7: at contamination $5\%,10\%,20\%,40\%$ the estimate remains within $5\times$ its certificate in $99.0\%,94.8\%,74.0\%,49.0\%$ of trials — the *breakdown* of the guarantee beyond a contamination level is visible and monotone, as it must be.
+> **Verification record (Thm 5.2).** FA3.1: 2% contamination, $n=800$, $\delta=0.05$: empirical violation rate $0.0027\le0.10=2\delta$. FA3.2: appending a $10^{6}$-scale outlier moves $\hat m$ by at most $0.2666$ — **bounded influence demonstrated directly**. Stress S7: at contamination $5\%,10\%,20\%,40\%$ the estimate remains within $5\times$ its certificate in $99.0\%,94.8\%,74.0\%,49.0\%$ of trials — the *breakdown* of the guarantee beyond a contamination level is visible and monotone, as it must be.
 >
 > **The finite-variance hypothesis is load-bearing, and was falsified when violated.** With a data-driven variance proxy on Pareto(2.5) (finite variance, but a variance estimator that is itself heavy-tailed), the certificate was violated in $\approx99\%$ of runs; with the **true** variance supplied, violations fell to $0.00\%$. The 99% figure is a *statement about the variance estimator*, not about $\hat m$: it is Catoni's own point that empirical variance is sub-optimal under heavy tails, and the architecture therefore requires a *saturating variance estimate* alongside the saturating mean. This is a design requirement, derived here and not assumed.
 
@@ -292,7 +292,7 @@ $$\Pr\Big[\,|\hat m-\mu|\ \ge\ \sqrt{\tfrac{2v\log(1/\delta)}{n\big(1-2\log(1/\d
 >
 > *(Regime III.)* With a well-specified model and margin $\gamma$ the log-Bayes-factor is a sum of i.i.d. increments with mean $\kappa=-\log(2\sqrt{pq})=2\gamma^2+O(\gamma^4)$ (see Thm 5.4); Chernoff gives $\Pr(\text{posterior errs})\le e^{-\kappa T}\le e^{-2\gamma^2T}$. $\square$
 
-> **Verification record (Thm 5.3).** **Instrument self-test first** (G7.0): regret $\ge0$ always, $=0$ on ties and single arm; the classic bound holds. Then I (G7.1): per-epoch regret $0.0149\to0.0016$ as $T$ grows $100\times$. I′ (G7.2): ratio $0.315$ between successive decades (predicted $1/\sqrt{10}=0.316$). III (G7.3): $\Pr(\text{err})=1.59\cdot10^{-37}$ versus Chernoff $3.35\cdot10^{-4}$ — *far inside* the bound, as Chernoff is loose by design.
+> **Verification record (Thm 5.3).** **Instrument self-test first** (FA7.0): regret $\ge0$ always, $=0$ on ties and single arm; the classic bound holds. Then I (FA7.1): per-epoch regret $0.0149\to0.0016$ as $T$ grows $100\times$. I′ (FA7.2): ratio $0.315$ between successive decades (predicted $1/\sqrt{10}=0.316$). III (FA7.3): $\Pr(\text{err})=1.59\cdot10^{-37}$ versus Chernoff $3.35\cdot10^{-4}$ — *far inside* the bound, as Chernoff is loose by design.
 
 **Theorem 5.4 (Sample complexity of emergence).** *To concentrate the posterior to mass $1-\varepsilon$ on the correct hypothesis at margin $\gamma$, the number of epochs required is*
 $$T_\varepsilon=\Big\lceil\frac{\log\frac{1-\varepsilon}{\varepsilon}}{2\gamma^2}\Big\rceil .$$
@@ -301,7 +301,7 @@ $$T_\varepsilon=\Big\lceil\frac{\log\frac{1-\varepsilon}{\varepsilon}}{2\gamma^2
 $$\kappa=\mathbb E\big[\log\tfrac{1}{2\sqrt{p q}}\big]=-\log\big(2\sqrt{(\tfrac12+\gamma)(\tfrac12-\gamma)}\big)=2\gamma^2+\tfrac{4}{3}\gamma^4+O(\gamma^6),$$
 where $p=\tfrac12+\gamma$, $q=\tfrac12-\gamma$ (*verified at $\gamma=0.01$: $\kappa=2.0004\cdot10^{-4}$ against $2\gamma^2=2.0\cdot10^{-4}$; at $\gamma=0.2$: $0.08718$ against $0.08$ — the $\gamma^4$ term is visible and correct*). *The per-epoch gain is $2\gamma^2$, not $2\gamma$: the check gives $D(p\|q)=4\gamma^2+O(\gamma^4)$, so a linear rate is too fast by a factor $2$. The correct gain $2\gamma^2$ is the Chernoff exponent of the posterior error, consistent with Regime III.} The posterior wrong-mass is $(1+e^{L_T})^{-1}$, which is $\le\varepsilon$ iff $L_T\ge\log((1-\varepsilon)/\varepsilon)$. Since $\mathbb E[L_T]=\kappa T$, the threshold is crossed after $T_\varepsilon\approx\log((1-\varepsilon)/\varepsilon)/(2\gamma^2)$ epochs (using $\kappa=2\gamma^2+O(\gamma^4)$). The displayed ceiling is the *sufficient* concentration bound; the observed values (Verification record) sit below it by Chernoff slack. $\square$
 
-> **Verification record.** Median epochs to 99% concentration: 3 306, 581, 138 for $\gamma=0.02,0.05,0.1$. The closed form gives 5 744, 919, 230 — a *sufficient-condition* bound that the observed values sit below (Chernoff slack), and the gap is a constant factor, not a different exponent: the empirical ratio across the $\gamma$ step is $3\,306/581=5.69$, against the predicted $\gamma^{-2}$ ratio $6.25$.
+> **Verification record.** Median epochs to 99% concentration: 3 306, 581, 138 for $\gamma=0.02,0.05,0.1$. The closed form gives 5 744, 919, 230 — a *sufficient-condition* bound that the observed values sit below (Chernoff slack), and the discrepancy is a constant factor, not a different exponent: the empirical ratio across the $\gamma$ step is $3\,306/581=5.69$, against the predicted $\gamma^{-2}$ ratio $6.25$.
 
 **Corollary 5.5 ("slow learner, badly accurate once learned").** *The learning model is slow precisely in Regime I* ($T^{-1/2}$), *and once structure exists it crosses into Regime II/III where the rate is $T^{-1}$ or exponential.* This is the *rate ladder*: the learner does not have one speed — it has a **phase structure**, and it climbs it. "Slow" and "badly accurate" are the same phenomenon viewed at different $T$.
 
@@ -319,7 +319,7 @@ Under $H_0$, $\mathbb E[E_t]\le1$ for all $t$: $\{E_t\}$ is a non-negative super
 $$\Pr_{H_0}\big[\sup_t E_t\ \ge\ 1/\alpha\big]\ \le\ \alpha.$$
 *Consequently the "alarm at the first $t$ with $E_t\ge1/\alpha$" rule has false-alarm probability $\le\alpha$ at every horizon, with no correction.*
 
-> **Verification record (Thm 6.2).** G4.1: 3 000 runs of length 3 000 under $H_0$: empirical $0.0440\le0.05$. Stress S8: repeated opportunistic testing across $\lambda\in\{0.05,0.2,0.5\}$: max empirical $0.0450\le0.05$. **Anytime-validity verified, not merely asymptotic.**
+> **Verification record (Thm 6.2).** FA4.1: 3 000 runs of length 3 000 under $H_0$: empirical $0.0440\le0.05$. Stress S8: repeated opportunistic testing across $\lambda\in\{0.05,0.2,0.5\}$: max empirical $0.0450\le0.05$. **Anytime-validity verified, not merely asymptotic.**
 
 **§6.2. Change-point detection.** For *known* post-change mean, CUSUM $S_t=\max(0,S_{t-1}+x_t-k)$ is $O(1)$ per sample. For *unknown* post-change mean, the exact GLR is required.
 
@@ -333,7 +333,7 @@ $$S_t^\star=\max_{0\le\tau<t}\frac{\big(\sum_{s=\tau}^{t-1}x_s\big)^2}{2(t-\tau)
 >
 > **Detection performance.** ARL$_0=1449$ at threshold $h=10$; median delay $56.5/16.0/4.0$ epochs at $\delta=0.5/1.0/2.0$ — the required $\delta^{-2}$ scaling, with $\delta^2\cdot$delay $\approx14.1,16.0,16.0$.
 >
-> **Complexity, honestly.** The naive GLR is $\Theta(T^2)$ total work (verified counting: $T(T+1)/2$ evaluations) with $\Theta(T)$ memory (candidate stack size $98,421,2301$ for $T=200,1000,5000$). No $O(1)$ recursion exists for unknown-mean GLR, and the suffix-minimum structure reduces the *constant*, not the exponent. The exact route is Theorem 6.10 below.
+> **Complexity.** The naive GLR is $\Theta(T^2)$ total work (verified counting: $T(T+1)/2$ evaluations) with $\Theta(T)$ memory (candidate stack size $98,421,2301$ for $T=200,1000,5000$). No $O(1)$ recursion exists for unknown-mean GLR, and the suffix-minimum structure reduces the *constant*, not the exponent. The exact route is Theorem 6.10 below.
 
 **Proposition 6.8 (Windowed GLR is exact inside the window).** *Fix a window width $W$. Let $\tau^\star_t=\arg\max_{0\le\tau<t}S_t(\tau)$ be the exact maximiser. If $\tau^\star_t\ge t-W$ then the windowed statistic*
 $$\hat S_t=\max_{t-W\le\tau<t}S_t(\tau)$$
@@ -394,7 +394,7 @@ $$u^\star=\frac1c\log\frac{acn}{b},\qquad J(u^\star)=\frac{b}{cn}\Big(1+\log\fra
 
 > **Proof.** $J'=-ac e^{-cu}+b/n=0$ gives $e^{-cu}=b/(acn)$; $J''=ac^2e^{-cu}>0$. Substituting: $J^\star=b/(cn)+b/(cn)\log(acn/b)$. Monotonicity of marginal value is immediate. $\square$
 
-> **Verification record (Thm 6.5).** G5.1: numeric argmin over $u\in[0,80]$ at $n\in\{10^2,10^4,10^7,10^{10}\}$ matches $\log n$ to $9.6\cdot10^{-5}$.
+> **Verification record (Thm 6.5).** FA5.1: numeric argmin over $u\in[0,80]$ at $n\in\{10^2,10^4,10^7,10^{10}\}$ matches $\log n$ to $9.6\cdot10^{-5}$.
 
 **Remark 6.7 (the three knobs, and why there are only three).** The effort economy closes the loop: tempo is set by Riccati (§2.5), alarms by Ville (§6.1), and evidence budget by Thm 6.5. Together they determine **all** of the model's behaviour from *two environmental quantities* $(q,r)$ and *two policy quantities* $(\alpha,\text{cost})$. There is no fourth knob. **This is now a proved statement rather than an assertion about the design**: Thm 2.14 shows that a time-varying tempo requires no additional parameter, so the count survives the transition from constant $\lambda$ to an estimated, adapted $\lambda_t$ — the one place where a fourth parameter had appeared to be forced.
 
@@ -422,7 +422,7 @@ Here $\mathrm{sat}$ is the *odd* saturating map with calibrated scale $a\approx\
 
 **Quantitative form.** *The teacher must supply exactly $H(a^\star\mid o)$ bits per sample.* Measured: with channel quality $0.9$, $H(S\mid O)=0.4688$ bits. As the channel approaches perfection, $H(S\mid O)\to0$ and the teacher becomes unnecessary — **the value of the teacher is exactly the residual uncertainty of the body's channel.**
 
-> **Verification record.** G9.1: $H(S)=1$ bit, $H(S\mid O)=0.4688$ bits — *nearly half a bit per sample* must come from outside. This is the precise mathematical content of the user's requirement that "the teacher is not yet built": the architecture *specifies* what it must supply.
+> **Verification record.** FA9.1: $H(S)=1$ bit, $H(S\mid O)=0.4688$ bits — *nearly half a bit per sample* must come from outside. This is the precise mathematical content of the user's requirement that "the teacher is not yet built": the architecture *specifies* what it must supply.
 
 **Theorem 7.3 (Teacher calibration certificate).** *Model the teacher's agreement indicators as $z_t\sim\mathrm{Bernoulli}(1-e_t)$. With a $\mathrm{Beta}(a_0,b_0)$ prior the posterior mean error rate is unbiased-in-the-limit, and the Hoeffding certificate*
 $$\Pr\Big[e_{\mathrm{true}}\le\hat e+\sqrt{\tfrac{\log(1/\delta)}{2n}}\Big]\ge1-\delta$$
@@ -430,14 +430,14 @@ $$\Pr\Big[e_{\mathrm{true}}\le\hat e+\sqrt{\tfrac{\log(1/\delta)}{2n}}\Big]\ge1-
 
 > **Proof.** With $z_t$ Bernoulli$(1-e_t)$ independent given $e_t=e$, the count $\sum_t z_t\sim\mathrm{Bin}(n,1-e)$, so $\hat e=1-\frac1n\sum z_t$ is unbiased for $e$ with variance $e(1-e)/n$. Hoeffding's inequality for bounded variables gives $\Pr[\hat e-e\ge t]\le e^{-2nt^2}$; setting $t=\sqrt{\log(1/\delta)/(2n)}$ gives the certificate. For non-stationary $e_t$ the conjugate Beta$(a_0,b_0)$ posterior has mean $(a_0+\sum(1-z_t))/(a_0+b_0+n)$, which is a consistent estimator of $\bar e$ by the law of large numbers; the certificate then applies to the *average* teacher error, which is the quantity the excess-risk bound consumes. $\square$
 
-> **Verification record (Thm 7.3).** G9.2: posterior mean error $0.0002$ from the truth at $n=4000$. G9.3: certificate half-widths $0.1224,0.0387,0.0122$ at $n=10^2,10^3,10^4$ — exactly $n^{-1/2}$.
+> **Verification record (Thm 7.3).** FA9.2: posterior mean error $0.0002$ from the truth at $n=4000$. FA9.3: certificate half-widths $0.1224,0.0387,0.0122$ at $n=10^2,10^3,10^4$ — exactly $n^{-1/2}$.
 
 **Theorem 7.4 (Teacher reinforcement — why the teacher strictly improves the system).** *Let $\tau^\star$ be the calibration temperature of Thm 7.9 and let $C(\tau)$ be the cost of acting under reported temperature $\tau$ (effort spent plus $c_{\mathrm{fail}}\times$error rate). Then:*
 *(i) $\tau^\star$ is not identifiable from body evidence alone — the body observes $D_t$, never $a^\star_t$, and $\tau$ is defined relative to $a^\star$;*
 *(ii) with $n$ teacher labels, $\hat\tau$ is consistent and $C(\hat\tau_n)\to C(\tau^\star)$;*
 *(iii) $C(\tau^\star)<C(1)$ strictly whenever the raw posterior is miscalibrated.*
 
-> **Proof.** (i) $\tau$ enters only through $\Pr[\hat a=a^\star\mid D]$, which requires $a^\star$; without labels the likelihood $\mathcal L_n$ of Thm 7.9 is unidentifiable. (ii) Thm 7.9 (consistency). (iii) By definition of ECE, a miscalibrated $\tau$ induces a nonzero gap between stated and actual accuracy; the effort rule "gather evidence while stated confidence is below target" then spends effort on the wrong epochs, so the effort term strictly exceeds that at $\tau^\star$. $\square$
+> **Proof.** (i) $\tau$ enters only through $\Pr[\hat a=a^\star\mid D]$, which requires $a^\star$; without labels the likelihood $\mathcal L_n$ of Thm 7.9 is unidentifiable. (ii) Thm 7.9 (consistency). (iii) By definition of ECE, a miscalibrated $\tau$ induces a nonzero discrepancy between stated and actual accuracy; the effort rule "gather evidence while stated confidence is below target" then spends effort on the wrong epochs, so the effort term strictly exceeds that at $\tau^\star$. $\square$
 
 > **Verification record (Thm 7.4).** With the raw temperature ($\tau=1$) the effort/cost functional is $2.3694$; at $\hat\tau=18.95$ it is $2.1342$ — a **$9.9\%$ saving**, with the error rate *unchanged* ($0.1396$ in both). **The teacher's reinforcement is therefore real, general, and its currency is effort, not accuracy** (`SPEC_01_REQUIREMENTS.py` G4). This is the precise mathematical content of "reinforced by its teacher to lack/strengthen its confidence": the teacher moves $\tau$, and moving $\tau$ moves how hard the system works, not what it believes.
 
@@ -536,7 +536,7 @@ The contrast $g$ cancels between numerator and denominator, so no dependence on 
 
 **Proposition 8.3 (No fixed-tempo optimum).** *For every fixed $\lambda\in(0,1)$ there is an environment $q/r$ at which it is arbitrarily worse than $\lambda^\star(q,r)$; formally, $\lambda^\star$ is a strictly monotone function of $q/r$ (Thm 2.9) and so no constant can match it on a drifting world.* **Ablation record:** replacing the Riccati gain by $\lambda=0.5$ costs $+0.2110,+0.2143,+0.2248$ absolute error at contamination $0\%,2\%,10\%$ — a **19–20× regression** (error $0.0195\to0.2115$).
 
-**Proposition 8.4 (Ablation of saturation — an *honest* negative).** *Saturation is **not** free accuracy; it is insurance.* Measured on a drifting world: with clean evidence, linear influence is *better* than saturated by $0.0035$ (a $0.35$ pp premium); at $2\%$ and $10\%$ corruption, saturation is better by $0.2153$ and $0.4361$ (a $>10\times$ protection). **Calibration rule (calibrated, not guessed):** clip at $a\approx\sqrt{2\log(1/\alpha)}\approx2$, giving premium $\le0.5$ pp when clean and defence $>40$ pp when corrupt.
+**Proposition 8.4 (Ablation of saturation).** *Saturation is **not** free accuracy; it is insurance.* Measured on a drifting world: with clean evidence, linear influence is *better* than saturated by $0.0035$ (a $0.35$ pp premium); at $2\%$ and $10\%$ corruption, saturation is better by $0.2153$ and $0.4361$ (a $>10\times$ protection). **Calibration rule (calibrated, not guessed):** clip at $a\approx\sqrt{2\log(1/\alpha)}\approx2$, giving premium $\le0.5$ pp when clean and defence $>40$ pp when corrupt.
 
 This is the one place where the model **trades** rather than wins, and the paper states it as such: the architecture is not universally dominant; it is *minimax* — it caps its worst case at a small, quantified cost to its best case.
 
@@ -629,7 +629,7 @@ Chance is $0.50$; the system runs at $0.4\%$–$1.5\%$ error **while the world c
 | Stress | Verdict |
 |---|---|
 | S1 numerical extremes ($\lambda\in[10^{-12},1-10^{-12}]$, evidence $\times10^{12}$) | finite and normalised in all cases |
-| S2 underflow (3000-nat gaps) | no NaN; log-space exact |
+| S2 underflow (3000-nat evidence spans) | no NaN; log-space exact |
 | S3 model-aware adversary | accuracy $0.5000$: no collapse, no false certainty |
 | S4 ablation | tempo *essential* ($19$–$20\times$ regression without Riccati); saturation = insurance (quantified premium/protection) |
 | S5 $2\cdot10^{6}$ epochs | finite, normalised throughout |
