@@ -18,7 +18,7 @@ Base: `main`. PR title `feat(meta-cognition): C4 alarm e-process`.
 1. `SPECS/META_COGNITION_HARNESS.md`.
 2. `meta_cognition/Verifications/Engineering.md` **§2.5** — your specification.
 3. `Papers.md` §6 — Def 6.1, Thm 6.2, and Prop 6.6 (which stream you watch).
-4. `meta_cognition/Verifications/FINAL_AUDIT.py` checks `FA4.1`, `FA4.2`.
+4. `meta_cognition/Verifications/instruments/FINAL_AUDIT.py` checks `FA4.1`, `FA4.2`.
 
 ## What you own
 

@@ -13,6 +13,10 @@ Birkhoff constant is retained as the sharper bound where positivity does hold.
 Every claim is tested adversarially, and the submultiplicativity check is made in
 exact rational arithmetic because that inequality is exact.
 """
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math, json
 from scipy.optimize import linprog
 
@@ -261,5 +265,5 @@ print("rho(L) = 1/2 max over row pairs of ||L_i - L_j||_1 is exact (verified vs 
 print("sharp, submultiplicative, needs no positivity, and contains Thm 2.5 at d=1.")
 print("Cor 8.8: a gain is contractive iff rho(L) <= 1, an O(K^2) admission test;")
 print("and equal row sums are required for the map to be well defined at all.")
-json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_05_tensor_tempo.json","w"), indent=1)
+json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open(os.path.join(RESULTS,'spec_05_tensor_tempo.json'),'w'), indent=1)
 print("\nALL TENSOR TEMPO CHECKS PASS" if npass == len(RES) else "\nTENSOR TEMPO INCOMPLETE")

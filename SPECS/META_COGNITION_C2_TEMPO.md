@@ -19,7 +19,7 @@ Base: `main`. PR title `feat(meta-cognition): C2 tempo estimator`. Do not merge.
 2. `meta_cognition/Verifications/Engineering.md` **§2.2** — your specification.
 3. `meta_cognition/Verifications/Engineering.md` **§9.1** — why there is no slew limit.
 4. `Papers.md` §2 — Thm 2.9, Thm 2.13, Cor 2.10, Prop 2.12, Thm 2.14, Rem 2.15, Cor 2.16.
-5. `meta_cognition/Verifications/SPEC_02_TEMPO.py` — the executable form.
+5. `meta_cognition/Verifications/instruments/SPEC_02_TEMPO.py` — the executable form.
 
 ## What you own
 

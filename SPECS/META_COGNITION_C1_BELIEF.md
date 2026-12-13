@@ -24,7 +24,7 @@ Base: latest `main`. Branch: your arena branch. Open a PR titled
    shape it has.
 4. `meta_cognition/Verifications/Papers.md` **§2** and **§4** — Prop 2.2, Thm 2.5,
    Thm 2.6, Thm 4.2, Thm 4.3, Cor 4.4.
-5. `meta_cognition/Verifications/SPEC_01_REQUIREMENTS.py` — the executable
+5. `meta_cognition/Verifications/instruments/SPEC_01_REQUIREMENTS.py` — the executable
    statements of these theorems. It is Python, but the assertions are the ones you
    must reproduce in Rust.
 

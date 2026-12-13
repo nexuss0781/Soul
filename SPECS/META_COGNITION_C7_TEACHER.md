@@ -19,7 +19,7 @@ Base: `main`. PR title `feat(meta-cognition): C7 teacher interface`.
 2. `meta_cognition/Verifications/Engineering.md` **§2.8**.
 3. `Papers.md` §7 — Thm 7.2 (necessity and exactly how many bits), Thm 7.3
    (calibration certificate), Thm 7.4 (reinforcement), Cor 7.6 (the five levers).
-4. `meta_cognition/Verifications/FINAL_AUDIT.py` checks `FA9.1`, `FA9.2`, `FA9.3`.
+4. `meta_cognition/Verifications/instruments/FINAL_AUDIT.py` checks `FA9.1`, `FA9.2`, `FA9.3`.
 
 ## What you own
 

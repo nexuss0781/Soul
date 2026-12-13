@@ -21,8 +21,8 @@ Base: `main`. PR title `feat(meta-cognition): C8 affect reporter`.
 2. `meta_cognition/Verifications/Engineering.md` **§2.9** and **§3** (the acyclic
    graph, and the tempo-write rule).
 3. `Papers.md` §7 — Def 7.7, **Thm 7.8**, Thm 7.9, Cor 7.10.
-4. `meta_cognition/Verifications/FINAL_AUDIT.py` checks `FA2.2`, and
-   `SPEC_01_REQUIREMENTS.py` R2.
+4. `meta_cognition/Verifications/instruments/FINAL_AUDIT.py` checks `FA2.2`, and
+   `instruments/SPEC_01_REQUIREMENTS.py` R2.
 
 ## What you own
 

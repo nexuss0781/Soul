@@ -8,6 +8,10 @@ Verifies Papers.md Thm 2.14, Cor 2.16 and Rem 2.15:
 
 Every block states the claim and then searches for the worst case.
 """
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math, json
 from fractions import Fraction
 
@@ -183,5 +187,5 @@ print("="*78)
 print("Thm 2.14, Cor 2.16, Rem 2.15. The engine has no slew parameter.")
 print("d_lambda is removed. The invariants depend on the tempo SEQUENCE through")
 print("its product, never on its slew rate.")
-json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open("spec_02_tempo.json", "w"), indent=1)
+json.dump({k: [v[0], v[1]] for k, v in RES.items()}, open(os.path.join(RESULTS,'spec_02_tempo.json'),'w'), indent=1)
 print("\nALL TEMPO CHECKS PASS" if npass == len(RES) else "\nTEMPO INCOMPLETE")

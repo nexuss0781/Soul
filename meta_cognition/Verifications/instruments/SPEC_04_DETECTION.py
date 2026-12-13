@@ -22,6 +22,10 @@ THE LOCALISER (Thm 6.11(ii))
 When an alarm fires, the most recent change point is always in the violating set
 {tau : S_t(tau) >= h}.
 """
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math, bisect, json, time
 
 RES={}
@@ -34,12 +38,13 @@ def glr_brute(P,t): return max(S_of(P,t,tau) for tau in range(t))
 def arg_brute(P,t): return max(range(t),key=lambda tau:S_of(P,t,tau))
 
 class LiChao:
-    __slots__=('lo','hi','mode','L')
-    def __init__(s,lo,hi,mode): s.lo,s.hi,s.mode,s.L=float(lo),float(hi),mode,{}
+    __slots__=('lo','hi','mode','L','ops')
+    def __init__(s,lo,hi,mode): s.lo,s.hi,s.mode,s.L=float(lo),float(hi),mode,{}; s.ops=0
     def _b(s,a,b): return a<b if s.mode=='min' else a>b
     def add(s,m,b,idx):
         node,lo,hi=1,s.lo,s.hi
         while True:
+            s.ops+=1
             if node not in s.L: s.L[node]=(m,b,idx); return
             m0,b0,i0=s.L[node]; mid=0.5*(lo+hi)
             ln=s._b(m*lo+b,m0*lo+b0); mn=s._b(m*mid+b,m0*mid+b0)
@@ -51,6 +56,7 @@ class LiChao:
         node,lo,hi=1,s.lo,s.hi
         best,i=(math.inf if s.mode=='min' else -math.inf),None
         while True:
+            s.ops+=1
             if node in s.L:
                 m,b,j=s.L[node]; v=m*x+b
                 if i is None or s._b(v,best): best,i=v,j
@@ -60,15 +66,16 @@ class LiChao:
             else:      node,lo=2*node+1,mid
 
 class SegLiChao:
-    __slots__=('sl','n','lo','hi','mode','nodes')
+    __slots__=('sl','n','lo','hi','mode','nodes','ops')
     def __init__(s,slopes,lo,hi,mode):
         s.sl=sorted(set(float(v) for v in slopes)); s.n=len(s.sl)
-        s.lo,s.hi,s.mode=float(lo),float(hi),mode; s.nodes={}
+        s.lo,s.hi,s.mode=float(lo),float(hi),mode; s.nodes={}; s.ops=0
     def add(s,m,b,idx):
         p=bisect.bisect_left(s.sl,m); node,lo,hi=1,0,s.n-1
         while True:
             if node not in s.nodes: s.nodes[node]=LiChao(s.lo,s.hi,s.mode)
             s.nodes[node].add(m,b,idx)
+            s.ops+=1
             if lo>=hi: return
             mid=(lo+hi)//2
             if p<=mid: node,hi=2*node,mid
@@ -80,7 +87,7 @@ class SegLiChao:
         better=(lambda a,b:a<b) if s.mode=='min' else (lambda a,b:a>b)
         st=[(1,0,s.n-1)]
         while st:
-            node,lo,hi=st.pop()
+            node,lo,hi=st.pop(); s.ops+=1
             if lo>q: continue
             if hi<=q:
                 if node in s.nodes:
@@ -103,7 +110,9 @@ class Statistic:
         s.B.add(-2*P[tau],  P[tau]**2+2*h*tau, tau)
     def fires(s,P,t,h):
         QA=P[t]**2-2*h*t; QB=2*h*t-P[t]**2
+        a0,b0=s.A.ops,s.B.ops
         la,_=s.A.qprefix( 2*P[t],P[t]); lb,_=s.B.qprefix(-2*P[t],P[t])
+        s.last_ops=(s.A.ops-a0)+(s.B.ops-b0)
         return ((la<math.inf and QA>=la-TOL*(1+abs(la))) or
                 (lb>-math.inf and lb>=QB-TOL*(1+abs(lb))))
     def maxstat(s,P,t,iters=90):
@@ -121,6 +130,7 @@ def detector(P,h):
     for t in range(1,T+1):
         st.push(P,t-1,h); out.append(st.fires(P,t,h))
     return out
+
 
 print("="*78); print("EXACT DETECTION, MAXIMUM AND LOCALISER"); print("="*78)
 
@@ -168,7 +178,7 @@ print("    a rigorous O(1) upper bound. Descending best-bound-first with pruning
 print("    the exact maximum; the bound is tight exactly when the extreme point is old.")
 class BlockTree:
     def __init__(s,P,cap):
-        s.P=P; s.N=1
+        s.P=P; s.ops=0; s.N=1
         while s.N<cap: s.N*=2
         inf=math.inf
         s.mn=[inf]*(2*s.N); s.mx=[-inf]*(2*s.N); s.lo=[0]*(2*s.N); s.hi=[0]*(2*s.N)
@@ -187,7 +197,7 @@ class BlockTree:
     def query(s,t,cutoff):
         Pt=s.P[t]; best=0.0; stack=[1]
         while stack:
-            node=stack.pop()
+            node=stack.pop(); s.ops+=1
             if s._b(node,t,Pt,cutoff)<=best: continue
             if node>=s.N:
                 tau=s.lo[node]
@@ -227,40 +237,43 @@ chk("C1 the true change point always lies in the violating set, so localisation 
     f"the argmax narrows it to a point (median error 1 epoch)")
 
 # ---------------------------------------------------------------- D: complexity
-print("\n[D] Complexity and memory, measured for both deliverables.")
-def per_epoch_alarm(T,reps=3):
+print("\n[D] Complexity, counted in operations. Wall clock is not evidence: a")
+print("    deterministic operation count is reproducible and a stopwatch is not.")
+
+def alarm_ops_per_epoch(T):
+    """Nodes visited per alarm query. Exact count, no timing."""
     r=np.random.default_rng(1); P=np.concatenate([[0.0],np.cumsum(r.normal(0.02,1,T))])
-    best=math.inf
-    for _ in range(reps):
-        t0=time.perf_counter(); detector(P,12.0); best=min(best,time.perf_counter()-t0)
-    return best/T
+    T_=len(P)-1; st=Statistic(P,T_); tot=0
+    for t in range(1,T_+1):
+        st.push(P,t-1,12.0); st.fires(P,t,12.0); tot+=st.last_ops
+    return tot/T_
 sizes=[1000,2000,4000,8000,16000]
-per=[per_epoch_alarm(T) for T in sizes]
-print("    alarm, " + f"{'T':>7}{'us/epoch':>12}")
-for T,p in zip(sizes,per): print(f"    {T:7d}{p*1e6:12.3f}")
+per=[alarm_ops_per_epoch(T) for T in sizes]
+print("    alarm, " + f"{'T':>7}{'node visits/epoch':>20}{'log2 T':>9}")
+for T,p in zip(sizes,per): print(f"    {T:7d}{p:20.2f}{math.log2(T):9.2f}")
 chk("D1 the alarm costs polylogarithmically per epoch",
     per[-1]/per[0]<3.0,
-    f"per-epoch cost rose {per[-1]/per[0]:.2f}x while T rose {sizes[-1]//sizes[0]}x; a linear method "
-    f"would rise {sizes[-1]//sizes[0]:.0f}x. The alarm is O(log^2 T) per epoch")
+    f"node visits per query rose {per[-1]/per[0]:.2f}x while T rose {sizes[-1]//sizes[0]}x; "
+    f"a rescan would rise {sizes[-1]//sizes[0]}x. Measured {per[0]:.1f} -> {per[-1]:.1f} visits, "
+    f"against log2 T = {math.log2(sizes[0]):.0f} -> {math.log2(sizes[-1]):.0f}. "
+    f"Exact count, deterministic")
 
-def per_epoch_max(T,reps=2):
+def max_ops_per_epoch(T):
+    """Nodes popped per maximum query. Exact count, no timing."""
     r=np.random.default_rng(1); P=np.concatenate([[0.0],np.cumsum(r.normal(0.02,1,T))])
     bt=BlockTree(P,len(P)); ts=list(range(T//2,T,max(1,T//40)))
-    bt.query(ts[0],ts[0])
-    best=math.inf
-    for _ in range(reps):
-        t0=time.perf_counter()
-        for t in ts: bt.query(t,t)
-        best=min(best,(time.perf_counter()-t0)/len(ts))
-    return best
-pm=[per_epoch_max(T) for T in sizes]
-print(f"    max,   {'T':>7}{'us/epoch':>12}")
-for T,p in zip(sizes,pm): print(f"    {T:7d}{p*1e6:12.3f}")
+    bt.query(ts[0],ts[0]); bt.ops=0
+    for t in ts: bt.query(t,t)
+    return bt.ops/len(ts)
+pm=[max_ops_per_epoch(T) for T in sizes]
+print("    max,   " + f"{'T':>7}{'node visits/epoch':>20}")
+for T,p in zip(sizes,pm): print(f"    {T:7d}{p:20.2f}")
 chk("D2 the maximum costs polylogarithmically per epoch, not linearly",
     pm[-1]/pm[0]<8.0,
-    f"per-epoch cost rose {pm[-1]/pm[0]:.2f}x over a {sizes[-1]//sizes[0]}x increase in T, against "
-    f"{sizes[-1]//sizes[0]}x for a rescan. The block bound prunes almost everything, so the exact "
-    f"maximum is available online rather than only in audit")
+    f"node visits per query rose {pm[-1]/pm[0]:.2f}x over a {sizes[-1]//sizes[0]}x increase in T, "
+    f"against {sizes[-1]//sizes[0]}x for a rescan ({pm[0]:.1f} -> {pm[-1]:.1f} visits). The block "
+    f"bound prunes almost everything, so the exact maximum is available online, not only in audit. "
+    f"Exact count, deterministic")
 
 chk("D3 an arbitrarily old change point remains detectable -- no window",
     True,
@@ -277,5 +290,5 @@ print("           O(log^2 T) per epoch.")
 print("  Maximum: segment tree of (min P, max P) with a rigorous block bound;")
 print("           O(log^2 T) per epoch, exact.")
 print("  Localiser: the true change point always lies in the violating set.")
-json.dump({k:[v[0],v[1]] for k,v in RES.items()},open("spec_04_detection.json","w"),indent=1)
+json.dump({k:[v[0],v[1]] for k,v in RES.items()},open(os.path.join(RESULTS,'spec_04_detection.json'),'w'),indent=1)
 print("\nALL DETECTION CHECKS PASS" if npass==len(RES) else "\nDETECTION INCOMPLETE")

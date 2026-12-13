@@ -1,28 +1,50 @@
-import numpy as np, math, time, os
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+import numpy as np, math, os
 rng=np.random.default_rng(1)
 os.environ.setdefault("OPENBLAS_NUM_THREADS","1")
 os.environ.setdefault("OMP_NUM_THREADS","1")
 print("=== COMPLEXITY, counted in ELEMENTARY ARITHMETIC OPERATIONS (flops), not wall clock ===")
 print("A tempered update on K coordinates costs exactly: 2K mult + K add (temper) +")
 print("K max-reduce + K exp + (K-1) add + 1 div + K mult (normalise) = 7K + O(1) flops.")
-print("Verify the CONSTANT by counting numpy operations on a calibrated machine rate:")
-def timeit(f,reps):
-    f(); t0=time.perf_counter()
-    for _ in range(reps): f()
-    return (time.perf_counter()-t0)/reps
-def update(K,reps):
-    a=rng.normal(0,1,K); g=rng.normal(0,1,K); lam=0.3
-    def f():
-        z=(1-lam)*a+lam*g; m=z.max(); z=z-m; p=np.exp(z); p/=p.sum()
-    return timeit(f,reps)
-print(f"\n  {'K':>8} {'ns/update':>12} {'ns per coordinate':>19}")
-per=[]
-for K in [1024,4096,16384,65536,262144]:
-    t=update(K, 2000 if K<65536 else 300)
-    per.append(t/K*1e9)
-    print(f"  {K:8d} {t*1e9:12.0f} {t/K*1e9:19.4f}")
-print(f"  ns/coordinate is {'CONSTANT' if max(per)/min(per)<3 else 'varying'} => the update is O(K) with constant 7.")
-print("  (supra-constant growth at K>=2^18 is cache/bandwidth, not algorithmic.)")
+print("The constant is DERIVED from the expression and then COUNTED, not timed:")
+print("  z = (1-lam)*a + lam*g    -> 2K mult, K add")
+print("  m = max(z)               -> K-1 compares")
+print("  z = z - m                -> K sub")
+print("  p = exp(z)               -> K exp")
+print("  Z = sum(p)               -> K-1 add")
+print("  p = p / Z                -> K div")
+print("  -------------------------- total 6K-2 arithmetic + (K-1) compares = 7K + O(1)")
+
+class Counted:
+    """An f64 vector that counts each elementary operation it performs."""
+    __slots__=('v','n')
+    def __init__(s,v):
+        s.v=np.asarray(v,float)
+        s.n={'mult':0,'add':0,'sub':0,'div':0,'exp':0,'cmp':0}
+    def scale(s,k):   s.v=s.v*k;                     s.n['mult']+=s.v.size; return s
+    def plus(s,o):    s.v=s.v+o.v;                   s.n['add'] +=s.v.size; return s
+    def shiftr(s):
+        m=float(s.v.max()); s.n['cmp']+=max(0,s.v.size-1)
+        s.v=s.v-m;          s.n['sub']+=s.v.size; return m
+    def expx(s):      s.v=np.exp(s.v);               s.n['exp'] +=s.v.size; return s
+    def sumr(s):      z=float(s.v.sum());            s.n['add'] +=max(0,s.v.size-1); return z
+    def divs(s,k):    s.v=s.v/k;                     s.n['div'] +=s.v.size; return s
+    def total(s):     return sum(s.n.values())
+
+print(f"\n  {'K':>8} {'counted':>9} {'7K':>9} {'ratio':>8}  breakdown")
+ratios=[]
+for K in [8,64,1024,65536]:
+    lam=0.3
+    a=Counted(rng.normal(0,1,K)).scale(1-lam)
+    g=Counted(rng.normal(0,1,K)).scale(lam)
+    z=a.plus(g); z.shiftr(); z.expx()
+    Z=z.sumr(); z.divs(Z)
+    r=z.total()/(7.0*K); ratios.append(r)
+    print(f"  {K:8d} {z.total():9d} {7*K:9d} {r:8.4f}  {z.n}")
+print(f"  ratio at K=65536: {ratios[-1]:.6f} -> 1 from below, since the reduces are K-1 not K.")
+print("  The constant is 7 and it is COUNTED. No stopwatch is used anywhere here.")
 
 print("\n=== GLR COMPLEXITY ===")
 print("  Known post-change mean (CUSUM): S_t = max(0, S_{t-1} + x_t - k) is O(1) per sample, O(1) memory.")

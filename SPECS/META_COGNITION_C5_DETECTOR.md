@@ -21,8 +21,8 @@ Base: `main`. PR title `feat(meta-cognition): C5 exact change detector`.
 3. `meta_cognition/Verifications/Engineering.md` **§9.3** — why no window is needed.
 4. `Papers.md` §6 — Thm 6.3, Prop 6.6, Prop 6.8, Cor 6.9, **Thm 6.10**, **Thm 6.11**,
    Rem 6.11, Rem 6.12.
-5. `meta_cognition/Verifications/SPEC_04_DETECTION.py` and
-   `SPEC_06_INDEPENDENT.py` — the executable forms, including the independent
+5. `meta_cognition/Verifications/instruments/SPEC_04_DETECTION.py` and
+   `instruments/SPEC_06_INDEPENDENT.py` — the executable forms, including the independent
    re-derivation.
 
 ## What you own

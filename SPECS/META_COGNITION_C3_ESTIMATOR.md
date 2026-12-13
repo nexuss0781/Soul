@@ -18,7 +18,7 @@ Base: `main`. PR title `feat(meta-cognition): C3 saturating estimator`.
 1. `SPECS/META_COGNITION_HARNESS.md`.
 2. `meta_cognition/Verifications/Engineering.md` **§2.3** — your specification.
 3. `Papers.md` §5 — Def 5.1, Thm 5.2, Thm 5.3, Thm 5.4; and §8 Prop 8.4.
-4. `meta_cognition/Verifications/FINAL_AUDIT.py` checks `FA3.1`, `FA3.2` — the
+4. `meta_cognition/Verifications/instruments/FINAL_AUDIT.py` checks `FA3.1`, `FA3.2` — the
    executable statements.
 
 ## What you own

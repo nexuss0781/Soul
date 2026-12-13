@@ -18,7 +18,7 @@ Base: `main`. PR title `feat(meta-cognition): C9 effort controller`.
 1. `SPECS/META_COGNITION_HARNESS.md`.
 2. `meta_cognition/Verifications/Engineering.md` **§2.10**.
 3. `Papers.md` §6 — Def 6.4, Thm 6.5, Rem 6.7 (no fourth knob).
-4. `meta_cognition/Verifications/FINAL_AUDIT.py` check `FA5.1`.
+4. `meta_cognition/Verifications/instruments/FINAL_AUDIT.py` check `FA5.1`.
 
 ## What you own
 

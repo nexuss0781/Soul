@@ -152,7 +152,7 @@ trait BeliefCarrier<K> {
 1. **Temper.** Compute `z_i = (1−λ)·l_i + λ·g_i` for all `i`, into a **fresh** buffer; then `l ← 𝒩(z)` via the max-shifted log-sum-exp: `m = max z`, `l_i = z_i − (m + log Σ exp(z_j − m))`. The fresh buffer is not an optimisation detail — it is the precondition of Prop 2.2, and it is why the signature takes `&LogEvidence` (immutable) and `&mut self` (exclusive).
 2. **Numerical contract.** All arithmetic in `f64`. No `mul_add` unless explicitly enabled per-call and recorded, because §1.5's tolerance is quantified against the specified order. The max-shift is mandatory: without it, `exp` overflows at `|z| > 709` and the belief becomes `NaN`, voiding Thm 2.5.
 3. **Floor guard.** Before returning, verify `|D| ≤ D_max` where `D_max = G` (the bounded-contrast constant); if violated, return `Err(FloorViolated)` rather than silently clamping. The *clamping* is the estimator's job (§2.3); the *detection* is the carrier's. This separation is what makes Thm 4.3 auditable: the carrier proves the invariant held, or reports that it did not.
-4. **Conservation accounting.** Accumulate `R_t += log Z_t` where `Z_t = Σ_j exp(z_j − m)`; expose `revision_total()`. Thm 4.2 then holds by construction, and `verify_paper.py`'s conservation check becomes a property of the type rather than a hope.
+4. **Conservation accounting.** Accumulate `R_t += log Z_t` where `Z_t = Σ_j exp(z_j − m)`; expose `revision_total()`. Thm 4.2 then holds by construction, and `instruments/verify_paper.py`'s conservation check becomes a property of the type rather than a hope.
 
 **Failure modes this component prevents:**
 
@@ -175,12 +175,12 @@ trait BeliefCarrier<K> {
 **The mathematical content, as an algorithm.** Thm 2.13 says `λ*` is identified by the unique minimiser of `V(K) = ((1−K)²q + K²r)/(1 − (1−K)²)`. But the engine should not run a minimiser — Thm 2.9 gives the closed form, and Thm 2.13's role is to *justify* the closed form and to provide a **verification cross-check**:
 
 - **Production path:** `s = ½(q + √(q² + 4qr))`, `λ* = s/(s + r)`. Closed form, `O(1)`, no iteration, no tuning.
-- **Audit path (run offline, and in the acceptance instrument):** minimise `V(K)` numerically and assert agreement with the closed form to `1e-7`. This is exactly what `SPEC_01_REQUIREMENTS.py` R1 does, and it is the empirical discharge of Thm 2.13.
+- **Audit path (run offline, and in the acceptance instrument):** minimise `V(K)` numerically and assert agreement with the closed form to `1e-7`. This is exactly what `instruments/SPEC_01_REQUIREMENTS.py` R1 does, and it is the empirical discharge of Thm 2.13.
 
 **How `(q̂, r̂)` are obtained — the subtle part, and a place the paper is explicit.** Prop 2.12 says `q/r` is **not** identifiable from the residuals of a **frozen-gain** filter. So the engine must not try. The correct procedure:
 
 1. **Estimate `r̂` from the residual variance** at the current gain — this is legitimate, since the residual variance depends on `r` and `K`.
-2. **Estimate `q̂` from the residual's *whiteness* defect**, not its variance. Measured: `argmin_K |AC₁(residuals)|` recovers `K*` to ±0.002 across six regimes (`SPEC_01_REQUIREMENTS.py` R1, second criterion), while inverting `ρ₁ = −r/(q+2r)` directly is badly conditioned and mislabels the ratio.
+2. **Estimate `q̂` from the residual's *whiteness* defect**, not its variance. Measured: `argmin_K |AC₁(residuals)|` recovers `K*` to ±0.002 across six regimes (`instruments/SPEC_01_REQUIREMENTS.py` R1, second criterion), while inverting `ρ₁ = −r/(q+2r)` directly is badly conditioned and mislabels the ratio.
 3. **Recompute `λ*`** from `(q̂, r̂)` and apply it directly. **No slew limit** — see below.
 
 **The slew limit has been removed, and its removal is a theorem.** An earlier revision of this document imposed `λ ← λ + clip(λ* − λ, ±δ_λ)`, introducing a parameter `δ_λ` that the mathematics did not authorise — and thereby contradicting Rem 6.7's "no fourth knob". That parameter was **wrong**, and `Thm 2.14` shows why.
@@ -200,7 +200,7 @@ log_modulus += log1p(-λ_t)          // NOT modulus *= (1-λ_t)
 λ̄_T = 1 - exp(log_modulus / T)
 ```
 
-**This is a refusal-grade requirement, with a measured consequence.** The naive product form `1-(∏(1-λ_t))^{1/T}` **underflows**: over `T = 4000` epochs at `λ ≈ 0.4` the product hits `0` in `f64` and the formula reports `λ̄ = 1` — *total credulity* — where the correct value is `0.378` (measured, `SPEC_02_TEMPO.py` A3). An error of `0.62` in the tempo is a factor `e^{0.62T}` in the implied modulus. This is the **second instance of the same underflow class** as Cor 4.4 (`(1−λ)^t` at large `t`); both are excluded in the engine: the log-space form is mandatory.
+**This is a refusal-grade requirement, with a measured consequence.** The naive product form `1-(∏(1-λ_t))^{1/T}` **underflows**: over `T = 4000` epochs at `λ ≈ 0.4` the product hits `0` in `f64` and the formula reports `λ̄ = 1` — *total credulity* — where the correct value is `0.378` (measured, `instruments/SPEC_02_TEMPO.py` A3). An error of `0.62` in the tempo is a factor `e^{0.62T}` in the implied modulus. This is the **second instance of the same underflow class** as Cor 4.4 (`(1−λ)^t` at large `t`); both are excluded in the engine: the log-space form is mandatory.
 
 A slew limit is still *permitted* as an optional transient-shaping device (by `Cor 2.16` it only slows the approach of `λ̄_T` to `λ*` by `O(λ*/δ_λ)` epochs), but it is **not required for conformance** and it is not a knob the model needs. Default: absent.
 
@@ -315,7 +315,7 @@ Measured `τ̂` over a 15-fold contrast range is `20.63, 20.12, 19.94, 19.99, 18
 
 **Consequence for C6: `τ̂` is now a refit *bounded by* a computable ceiling, not a search in the dark.** Concretely:
 - **refit** on detection (Thm 7.5) — a stale `τ` is 6.75× worse in ECE after a shift (`0.0054` vs `0.0008`), the measured justification for wiring C6 to C5;
-- **admit the refit only if `τ̂ ≤ (2−λ)/λ·(1+tol)`**, using `tol ≈ 5%`. This is the first *falsifiable* check on a fitted temperature: it catches over-claimed hit-recording (`τ̂ = 27.8`) and margin-normaliser bugs (`τ̂ = 154.1`) with no extra data (`SPEC_03_CALIBRATION.py` E1/E2);
+- **admit the refit only if `τ̂ ≤ (2−λ)/λ·(1+tol)`**, using `tol ≈ 5%`. This is the first *falsifiable* check on a fitted temperature: it catches over-claimed hit-recording (`τ̂ = 27.8`) and margin-normaliser bugs (`τ̂ = 154.1`) with no extra data (`instruments/SPEC_03_CALIBRATION.py` E1/E2);
 - **check `(2−λ)/λ` against the pooled estimate** over contrasts. If the pooled `τ̂` exceeds the ceiling, the fault is in the harness, not the regime;
 - expose `τ̂`, the ceiling, and the residual `(2−λ)/λ − τ̂` as telemetry. The residual is now *interpretable*: it is the drift penalty.
 
@@ -540,12 +540,12 @@ Every component specification above rests on a theorem, and each theorem has a b
 
 | Component | Theorems | Instrument | Checked by |
 |---|---|---|---|
-| C2 tempo | `Thm 2.9`, `2.13`, `2.14`, `Cor 2.16` | `SPEC_02_TEMPO.py` | closed form vs `V(K)` argmin `≤1e-7`; whiteness criterion agreement; modulus identity to `6.3e-14`; floor unbroken over 3000 arbitrary tempo paths |
-| C5 detector | `Thm 6.10`, `6.11` | `SPEC_04_DETECTION.py` | `0` mismatches over `17 280` decisions; maximum exact to `7.4e-16`; alarm `2.46×`, maximum `1.15×` per epoch over a `16×` range |
-| C6 calibrator | `Lemma 7.11`, `Thm 7.12`, `Cor 7.14` | `SPEC_03_CALIBRATION.py` | `γ`-independence at between/within sd ratio `1.15`; drift moves it only down; ceiling rejects `27.8` and `154.1` |
-| C3b tensor | `Thm 8.6`, `8.7`, `Cor 8.8` | `SPEC_05_TENSOR_TEMPO.py` | exact vs LP `4.7e-16`; submultiplicative in exact rationals; diagonal reduces to `1−λ` to `1e-12` |
-| all nine clauses | `Papers.md` §9.3 | `SPEC_01_REQUIREMENTS.py` | requirement audit, 8/8 |
-| independent re-derivation | `Thm 6.10`, `6.11`, `7.12` | `SPEC_06_INDEPENDENT.py` | second implementation, no shared code |
+| C2 tempo | `Thm 2.9`, `2.13`, `2.14`, `Cor 2.16` | `instruments/SPEC_02_TEMPO.py` | closed form vs `V(K)` argmin `≤1e-7`; whiteness criterion agreement; modulus identity to `6.3e-14`; floor unbroken over 3000 arbitrary tempo paths |
+| C5 detector | `Thm 6.10`, `6.11` | `instruments/SPEC_04_DETECTION.py` | `0` mismatches over `17 280` decisions; maximum exact to `7.4e-16`; alarm `2.46×`, maximum `1.15×` per epoch over a `16×` range |
+| C6 calibrator | `Lemma 7.11`, `Thm 7.12`, `Cor 7.14` | `instruments/SPEC_03_CALIBRATION.py` | `γ`-independence at between/within sd ratio `1.15`; drift moves it only down; ceiling rejects `27.8` and `154.1` |
+| C3b tensor | `Thm 8.6`, `8.7`, `Cor 8.8` | `instruments/SPEC_05_TENSOR_TEMPO.py` | exact vs LP `4.7e-16`; submultiplicative in exact rationals; diagonal reduces to `1−λ` to `1e-12` |
+| all nine clauses | `Papers.md` §9.3 | `instruments/SPEC_01_REQUIREMENTS.py` | requirement audit, 8/8 |
+| independent re-derivation | `Thm 6.10`, `6.11`, `7.12` | `instruments/SPEC_06_INDEPENDENT.py` | second implementation, no shared code |
 
 ## §10. Summary
 

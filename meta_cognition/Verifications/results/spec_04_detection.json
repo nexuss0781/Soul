@@ -17,11 +17,11 @@
  ],
  "D1 the alarm costs polylogarithmically per epoch": [
   true,
-  "per-epoch cost rose 1.97x while T rose 16x; a linear method would rise 16x. The alarm is O(log^2 T) per epoch"
+  "node visits per query rose 1.42x while T rose 16x; a rescan would rise 16x. Measured 37.9 -> 53.9 visits, against log2 T = 10 -> 14. Exact count, deterministic"
  ],
  "D2 the maximum costs polylogarithmically per epoch, not linearly": [
   true,
-  "per-epoch cost rose 1.34x over a 16x increase in T, against 16x for a rescan. The block bound prunes almost everything, so the exact maximum is available online rather than only in audit"
+  "node visits per query rose 1.38x over a 16x increase in T, against 16x for a rescan (54.8 -> 75.4 visits). The block bound prunes almost everything, so the exact maximum is available online, not only in audit. Exact count, deterministic"
  ],
  "D3 an arbitrarily old change point remains detectable -- no window": [
   true,

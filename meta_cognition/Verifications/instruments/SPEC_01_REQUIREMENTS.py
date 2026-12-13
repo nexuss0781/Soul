@@ -4,6 +4,10 @@ Each block states one requirement, the theorem that discharges it, and the
 measured record. The audit checks the requirements themselves, not the paper's
 own theorems, so a requirement cannot be discharged by an unrelated result.
 """
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math, json
 from scipy.optimize import minimize_scalar
 rng=np.random.default_rng(20261213)
@@ -196,5 +200,5 @@ chk("R8 a stale temperature is materially worse than one refitted after the shif
 npass=sum(1 for v in RES.values() if v[0])
 print("\n"+"="*76); print(f"REQUIREMENT AUDIT: {npass}/{len(RES)} requirements discharged"); print("="*76)
 for k,v in RES.items(): print(f"[{'PASS' if v[0] else 'FAIL'}] {k}  ->  {v[2]}")
-json.dump({k:[v[0],v[1],v[2]] for k,v in RES.items()},open('spec_01_requirements.json','w'),indent=1)
+json.dump({k:[v[0],v[1],v[2]] for k,v in RES.items()},open(os.path.join(RESULTS,'spec_01_requirements.json'),'w'),indent=1)
 print("\nALL REQUIREMENTS DISCHARGED" if npass==len(RES) else "\nUNDISCHARGED REQUIREMENTS REMAIN")

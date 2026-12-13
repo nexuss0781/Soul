@@ -1,6 +1,10 @@
 """COMPREHENSIVE FINAL AUDIT of the MetaCognition mathematics.
 Every claim in Papers.md is exercised here. Convention: logs natural; TV = total variation; d_H = range of log-ratios.
 """
+import os, sys
+os.chdir(os.path.dirname(os.path.abspath(__file__)))          # instruments/
+RESULTS = os.path.join('..', 'results')
+
 import numpy as np, math, json
 rng=np.random.default_rng(424242)
 RES={}
@@ -268,4 +272,4 @@ chk("G10.2 gain adapts: larger process noise q -> faster tracking, error stays b
 npass=sum(1 for v in RES.values() if v[0]); print(f"\n{'='*78}\nFINAL AUDIT: {npass}/{len(RES)} claims verified\n{'='*78}")
 for k,v in RES.items(): print(f"[{'PASS' if v[0] else 'FAIL'}] {k}\n        {v[1]}")
 print(f"\n{'ALL CLAIMS VERIFIED' if npass==len(RES) else 'SOME CLAIMS FAILED'}")
-json.dump({k:[v[0],v[1]] for k,v in RES.items()},open('audit.json','w'),indent=1)
+json.dump({k:[v[0],v[1]] for k,v in RES.items()},open(os.path.join(RESULTS,'audit.json'),'w'),indent=1)
