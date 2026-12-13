@@ -1,0 +1,42 @@
+{
+ "S1 the instrument detects a wrong modulus": [
+  true,
+  "(1-0.3)^12=1.384129e-02 vs fake (1-0.5)^12=2.441406e-04 -> differ by 98.2%, so a wrong claim IS detectable"
+ ],
+ "A1 the effective tempo reproduces the n-step modulus EXACTLY": [
+  true,
+  "max relative deviation over 400 random tempo paths (lambda in [.01,.99], n<=300): 6.31e-14"
+ ],
+ "A2 lambda_bar lies in [min lambda_t, max lambda_t]  (a log-mean)": [
+  true,
+  "2000 random paths: the effective tempo never leaves the range of the applied tempi"
+ ],
+ "A3 the effective tempo must be computed in LOG space (the product underflows)": [
+  true,
+  "naive product form gives lambda_bar=1.000000 (WRONG: prod underflows to 0); log-space form gives lambda_bar=0.378484. Tempo range [0.1460,0.9158]. This is the same underflow trap as Cor 4.4: record it as an ENGINEERING REQUIREMENT."
+ ],
+ "B1 violent lambda RATE changes do NOT break the floor": [
+  true,
+  "lambda alternating 0.999 <-> 0.001 against a constant maximal adversary: min D=-1.000000, violations=0 (floor is -G=-1)"
+ ],
+ "B2 lambda -> 1 does NOT break the floor either": [
+  true,
+  "lambda = 1-1e-15 for 1500 epochs under maximal adversary: min D=-1.000000, violations=0"
+ ],
+ "B3 the floor -G is attained exactly (the bound is sharp)": [
+  true,
+  "constant lambda=1, constant c=-G: D settles at -1.000000000000 = -G, so the constant cannot be improved"
+ ],
+ "B4 adversarial search finds no floor violation for ANY adapted tempo": [
+  true,
+  "3000 random (tempo-path, evidence-sign) pairs, lambda in [0,1] unrestricted: min D reached = -1.000000"
+ ],
+ "C1 per-step revision equals lam_t*|c_t-D_t|/2 for EVERY tempo path": [
+  true,
+  "2000 random tempo paths x evidence: max relative residual of sum TV = sum lam_t|c_t-D_t|/2 is 5.52e-16 (so Thm 4.2 needs no constant lambda)"
+ ],
+ "D1 none of the three invariants depends on the slew RATE": [
+  true,
+  "A1 (product, exact), B4 (no violation for any path), C1 (termwise) jointly show that the slew RATE |lambda_{t+1}-lambda_t| appears in NO invariant"
+ ]
+}
