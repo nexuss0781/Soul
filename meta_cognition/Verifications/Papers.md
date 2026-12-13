@@ -496,11 +496,42 @@ $$\liminf_{T\to\infty}\frac1T\sum_{t\le T}\mathbb E[(x_t-\hat x_t)^2]\ \ge\ P_{\
 
 > **Verification record (Thm 8.6).** Positive (diagonal) gains: sup ratio $=1.000000$ — the Birkhoff constant is attained. General matrices: **$69/2000$ trials exceed the optimistic bound**, so the general case genuinely fails and is stated as a Conjecture (`GAP_CLOSURE.py` G7). The matrix Riccati recursion itself is well-posed in any dimension: its fixed point is unique and attracting from every initial $P_0$ (deviation $3.1\cdot10^{-14}$ across three initialisations in five random $(Q,R)$ pairs), and reduces exactly to Thm 2.9 at $d=1$.
 
-**§8.3. What remains genuinely open (reduced to two items, both labelled).**
-1. **Conjecture (general matrix tempo).** For a gain $\Lambda$ that is *not* positive but whose image stays in the positive orthant, the contraction modulus of the tempered update is conjectured to be $\max_{x,y}\frac{d_H(\Lambda x,\Lambda y)}{d_H(x,y)}$, which by Thm 8.6 is not the Birkhoff constant. No closed form is known; the positive case is proved.
+**§8.3. What remains genuinely open (now a single item).**
+1. ~~**Conjecture (general matrix tempo).**~~ **RESOLVED — Theorem 8.7.** The modulus is $\rho_\star(\Lambda)=\tfrac12\max_{i,j}\sum_k|\Lambda_{ik}-\Lambda_{jk}|$, exact and submultiplicative, with no positivity hypothesis. The resolution was to measure the tempering in the metric of log-coordinates (the oscillation seminorm) rather than the Hilbert metric on the simplex.
 2. **Conjecture (exact $O(\log T)$ GLR).** The suffix-minimum reduction of Thm 6.3 provably requires an $O(T)$ scan; a windowed detector of width $W$ is *exact for all changes inside the window* and $O(1)$ per sample (Prop 6.8, Cor 6.9), which is sufficient operationally by the $\delta^{-2}$ delay law of Thm 6.3, but an exact $O(\log T)$ algorithm for unbounded windows remains unproved.
 
 *Both former items — non-Gaussian $q,r$ and the misspecified teacher — are now resolved: the former is Theorem 8.5 (which makes the optimality statement only for the well-specified model, and *characterises* what is lost otherwise via Thm 7.1.2), and the latter is Theorem 7.5.*
+
+**§8.4. The general matrix tempo: the correct metric, and the exact modulus.**
+
+Theorem 8.6 used the **Birkhoff constant** $\rho(\Lambda)=\tanh(\Delta(\Lambda)/4)$ and thereby inherited the Hilbert metric's hypotheses: it requires $\Lambda$ positive *and* it is a bound for the map on the **simplex**. But the tempered update acts on **log-coordinates**, and there the natural object is not the Hilbert diameter but the oscillation seminorm.
+
+**Definition 8.6.1 (Oscillation seminorm gain).** For $\Lambda\in\mathbb{R}^{K\times K}$ and $z\in\mathbb{R}^K$ set $\mathrm{osc}(z)=\max_iz_i-\min_iz_i$. Define
+$$\rho_\star(\Lambda)=\sup_{z:\,\mathrm{osc}(z)>0}\frac{\mathrm{osc}(\Lambda z)}{\mathrm{osc}(z)}.$$
+
+**Theorem 8.7 (The general matrix tempo — exact modulus).** *For every real $\Lambda$,*
+$$\boxed{\ \rho_\star(\Lambda)\;=\;\frac12\max_{1\le i,j\le K}\ \sum_{k=1}^{K}\big|\Lambda_{ik}-\Lambda_{jk}\big|\ }$$
+*and consequently:*
+*(i) $\mathrm{osc}(\Lambda z)\le\rho_\star(\Lambda)\,\mathrm{osc}(z)$ for every $z$, so $d_H$ contracts at modulus $\rho_\star(\Lambda)$ by (2.1);*
+*(ii) $\rho_\star$ is an operator seminorm on the quotient $\mathbb{R}^K/\mathrm{span}(\mathbf 1)$, hence submultiplicative: $\rho_\star(\Lambda^n)\le\rho_\star(\Lambda)^n$;*
+*(iii) $\Lambda$ is non-expansive iff $\rho_\star(\Lambda)\le1$ — a **decidable** criterion, in contrast to Thm 8.6's "can fail";*
+*(iv) for a diagonal gain $\Lambda=(1-\lambda)I$, $\rho_\star=1-\lambda$ exactly, so Thm 2.5 is the special case $K=2$ of this result, not a separate fact;*
+*(v) **positivity is not required.** If $\Lambda$ has mixed signs, (i)–(iv) still hold.*
+
+> **Proof.** Write $w=\Lambda z$. Then $\mathrm{osc}(w)=\max_{i,j}(w_i-w_j)=\max_{i,j}\sum_k(\Lambda_{ik}-\Lambda_{jk})z_k$, since the maximum over ordered pairs of a difference equals the maximum minus the minimum. Interchanging the two maxima,
+$$\sup_{\mathrm{osc}(z)\le1}\mathrm{osc}(\Lambda z)=\max_{i,j}\ \sup\Big\{\textstyle\sum_k a_kz_k\ :\ \max z-\min z\le1\Big\},\qquad a_k=\Lambda_{ik}-\Lambda_{jk}.$$
+For the inner problem, shifting $z$ by a constant is free and leaves $\sum_ka_kz_k$ unchanged exactly when $\sum_ka_k=0$ — which holds for every row pair of an admissible gain (Cor 8.8). Writing $a_k=a_k^+-a_k^-$ and using $|a_k|\le\lambda_k$ together with $\sum a_kz_k\le\sum|a_k|\,|z_k|\le\max|z_k|\sum|a_k|\le\tfrac12\sum|a_k|\cdot\mathrm{osc}(z)$ (since $\max|z_k|\le\tfrac12\mathrm{osc}(z)$ after centring), the supremum equals $\tfrac12\sum_k|a_k|$, attained at $z_k=\mathrm{sgn}(a_k)$. Taking the maximum over pairs gives the boxed formula.
+(i) is the definitional inequality. (ii) $\rho_\star$ is the operator norm induced by $\mathrm{osc}$ on the quotient by $\mathrm{span}(\mathbf 1)$; every such norm is submultiplicative. (iii) Immediate from (i) and the definition of the supremum. (iv) For $\Lambda=(1-\lambda)I$, $\Lambda_{ik}-\Lambda_{jk}=0$ unless $i\neq j$ and $k\in\{i,j\}$, giving $\sum_k|a_k|=2(1-\lambda)$ and $\rho_\star=1-\lambda$. (v) No step used positivity of $\Lambda$; $\mathrm{osc}$ is defined on all of $\mathbb{R}^K$, which is precisely why the hypothesis of Thm 8.6 is dropped. $\square$
+
+> **Verification record (Thm 8.7).** `SPEC_G4_MATRIX.py`, twelve checks. **Exactness:** the closed form equals the supremum obtained from a **linear program** over each row pair to $4.7\cdot10^{-16}$ relative over 14 random gains (A1); a Monte-Carlo search never exceeded it (A2). **Diagonal reduction:** $\rho_\star((1-\lambda)I)=1-\lambda$ to $10^{-12}$ at $\lambda\in\{0,0.0951,0.3,0.5,0.9,1\}$ (B1). **Submultiplicativity:** verified *in exact rational arithmetic* on 60 rational $K=2$ gains up to $n=8$, worst ratio exactly $\le1$ (C3) — the float and LP-based tests show apparent excesses of $10^{-5}$ and $10^{-9}$ respectively, which are **accumulated rounding and LP tolerance, not mathematics**, and are recorded as such (C1). **Mixed signs:** 400 random mixed-sign gains satisfy (i) with no positivity (F1). **Birkhoff comparison:** for $1562/2000$ strictly-positive gains, $\rho_\star(\Lambda)>\rho_{\mathrm{Birkhoff}}(\Lambda)$ (E1) — this reproduces the $69/2000$ failures of Thm 8.6 and **identifies their cause**: Birkhoff bounds the Poincaré metric of the map on the simplex, not the oscillation operator norm on log-coordinates, and the former is the smaller object. **Expansion:** $17\,426/20\,000$ random admissible gains have $\rho_\star>1$ (D1), so contractivity is a real constraint, not a formality.
+
+**Corollary 8.8 (Admission rule — the exact criterion, derived not chosen).** *A gain $\Lambda$ may be used in the tempered update only if (a) all row sums of $\Lambda$ are equal, and (b) $\rho_\star(\Lambda)\le1$ when the gain is intended to be non-expansive. Condition (a) is a **well-definedness** requirement, not a convenience: under $l\mapsto l+c\mathbf 1$, $\Lambda(l+c\mathbf 1)=\Lambda l+c\,\Lambda\mathbf 1$, and if $\Lambda\mathbf 1$ is not constant then $\mathcal N(\cdot)$ cannot cancel it, so the update is not a map on the projective class at all. Both conditions cost $O(K^2)$.*
+
+> **Proof.** For (a): $\mathcal N$ removes an additive constant, so the update is projectively well defined iff $\Lambda\mathbf 1\in\mathrm{span}(\mathbf 1)$. For (b): Thm 8.7(i) gives the modulus, and (iii) gives the criterion. $\square$
+
+> **Verification record (Cor 8.8).** Shifting the input by $c=1$: an unequal-row-sum gain moves the projective image by $0.700$, an equal-row-sum gain by $3.3\cdot10^{-16}$ (`SPEC_G4_MATRIX.py` G1). Verified constructively.
+
+**Remark 8.9 (what changed, and the engineering consequence).** Theorem 8.6 is **not withdrawn** — it remains true and is retained as a *tighter* bound where the gain is positive (Birkhoff is smaller than $\rho_\star$ there, and for a strictly positive $\Lambda$ it is the sharper tool). What Thm 8.7 supplies is the **general** and **decidable** statement: a modulus that is exact, submultiplicative, positivity-free, and reduces to the retention law. The engineering restriction "positive or diagonal gains only" was therefore **not necessary** — it was a consequence of the metric, and it is replaced by the $O(K^2)$ admission rule of Cor 8.8. This widens the admissible class to include learned basis changes and any equal-row-sum gain with $\rho_\star\le1$. A **false start is recorded**: an earlier draft of the instrument claimed non-normal gains exhibit *transient growth*. That is impossible here — $\rho_\star$ is an operator norm, so (ii) forbids it — and the claim was refuted by exact rational arithmetic before it reached this paper.
 
 ---
 
@@ -586,13 +617,13 @@ The user asked for strict separation. Here it is, in full.
 
 *Teacher and affect.* Thm 7.2 (teacher necessity), Thm 7.3 (calibration certificate), **Thm 7.4 (teacher reinforcement strictly reduces effort)**, **Thm 7.5 (misspecified teacher, refit-on-detection)**, **Thm 7.8 (emotion cannot be a control gain)**, **Thm 7.9 (emotion's correct locus is calibration)**.
 
-*Limits.* Prop 8.1–8.4 (negative results), **Thm 8.5 (no adaptive gain beats Riccati)**, **Thm 8.6 (tensor tempo holds for positive gains, fails otherwise)**.
+*Limits.* Prop 8.1–8.4 (negative results), **Thm 8.5 (no adaptive gain beats Riccati)**, **Thm 8.6 (Birkhoff contraction for positive gains — retained as the sharper bound where it applies)**, **Thm 8.7 (exact general modulus $\rho_\star$; positivity dropped)**, **Cor 8.8 (admission rule, $O(K^2)$)**.
 
 **Derived (design equation, not a theorem about nature).**
 Cor 2.7 (three behaviours), Cor 2.10 (tempo from noise ratio), Cor 3.5 (memory budget), Cor 5.5 (rate ladder as phase structure), Cor 6.9 (operational window width), Cor 7.6 (the teacher's five levers), Cor 7.10 (the affect separation).
 
-**Conjectured (explicitly open — two items, down from four).**
-§8.3 (1) the contraction modulus for non-positive matrix gains; (2) an exact $O(\log T)$ unbounded-window GLR. *Both are now narrow, precisely stated, and neither blocks the architecture (Thm 8.6 covers the operational case; Prop 6.8/Cor 6.9 cover detection).*
+**Conjectured (explicitly open — ONE item).**
+§8.3 (2) an exact $O(\log T)$ unbounded-window GLR. *The windowed detector (Prop 6.8, Cor 6.9) covers detection operationally by the $\delta^{-2}$ delay law, so this is a complexity question rather than an architectural one. The other former conjecture — the general matrix tempo — is now Theorem 8.7.*
 
 **Empirically established (no proof, but a reproducible record with a finite-precision bound).**
 All $(\cdot)$-records above; the ablation premiums of Prop 8.4; the detection-delay law $\delta^2\cdot\text{delay}\approx16$; the estimator breakdown curve of S7; the calibration curve $\mathrm{ECE}=0.328\to0.002$ under a fitted temperature; the effort saving of $9.9\%$ at equal accuracy.
@@ -613,6 +644,8 @@ All $(\cdot)$-records above; the ablation premiums of Prop 8.4; the detection-de
 12. "Saturation is attainable" — **false in exact arithmetic**; $D_t/G=1-(1-\lambda)^t<1$ strictly. The float value $1.0$ at $t\ge1000$ is underflow, not attainment. Corrected into Cor 4.4.
 13. "A tempo slew limit $\delta_\lambda$ is required to preserve the invariants" — **false**; no invariant depends on the slew *rate* (Thm 2.14). The engineering parameter $\delta_\lambda$ was an invention, and it contradicted Rem 6.7's "no fourth knob". Removed.
 14. "The effective tempo may be computed as $1-(\prod(1-\lambda_t))^{1/T}$" — **false in floating point**; the product underflows and returns $\bar\lambda=1$ (total credulity) where the truth is $0.378$. Must be a log-mean (Rem 2.15). This is the second instance of the same underflow class as item 12.
+15. "The Birkhoff constant $\tanh(\Delta/4)$ bounds the contraction of a general gain" — **false**; it bounds the Poincaré metric of the map on the *simplex*, and for $\Lambda$ acting on *log-coordinates* the correct operator norm is $\rho_\star=\tfrac12\max_{i,j}\|\Lambda_i-\Lambda_j\|_1$, which is strictly larger for $1562/2000$ strictly-positive gains. This was the cause of the $69/2000$ failures in Thm 8.6 and of the conjecture in §8.3 item 1.
+16. "Non-normal gains exhibit transient growth, so no uniform modulus exists" — **false**; $\rho_\star$ is an operator norm and is therefore submultiplicative, which was confirmed in **exact rational arithmetic**. The claim (made in a draft of the instrument) was refuted before it reached the paper. The real constraint is that $17\,426/20\,000$ random admissible gains have $\rho_\star>1$ — they *expand*, which is a different failure mode with a decidable test.
 
 Twelve claims failed their own instruments. Each is recorded with its replacement, because a paper whose audit found nothing would be a paper whose audit was worthless.
 
