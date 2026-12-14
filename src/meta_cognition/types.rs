@@ -156,6 +156,12 @@ pub enum MetaError {
     /// touched.
     BadTempo,
 
+    /// C4: the significance level was not in `(0, 1)`.
+    BadAlpha,
+
+    /// C4: the variance proxy was non-positive or non-finite.
+    BadVariance,
+
     /// The post-temper margin left the certified band `|D| <= g_max`.
     ///
     /// The carrier *detects*; it does not clamp. `Engineering.md` §2.1 item 3:
@@ -198,6 +204,8 @@ impl fmt::Display for MetaError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let text = match self {
             Self::BadTempo => "tempo is outside [0, 1] or is NaN",
+            Self::BadAlpha => "significance level is not in (0, 1)",
+            Self::BadVariance => "variance proxy is non-positive or non-finite",
             Self::FloorViolated => "post-temper margin violates |D| <= g_max",
             Self::NonFinite => "a coordinate is not finite",
             Self::Unnormalised => "log-sum-exp could not be brought to lse(l) = 0",

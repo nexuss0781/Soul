@@ -62,6 +62,7 @@
 //! built from a copy of the belief, sequential updates, and a belief moved between
 //! updates — and those must compile and run.
 
+pub mod alarm;
 pub mod belief;
 pub mod tempo;
 pub mod types;
