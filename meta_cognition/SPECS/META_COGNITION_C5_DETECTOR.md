@@ -92,8 +92,15 @@ This bound is rigorous, so best-bound-first descent prunes **exactly**.
    Writing `L ≥ Q` transposes a comparison and passes about half the cases.
 5. **Do not restrict the query to a hull.** The argmax lies on the hull only
    **17.7%** of the time.
-6. **Do not claim `Θ(T)` for the exact maximum.** It is `O(log² T)`. A linear-scan
-   reference exists **only** as the correctness oracle.
+6. **The exact maximum is `O(log² T)` typical and `Θ(T)` worst case, and the worst
+   case is attained.** Thm 6.11(i′) is that statement: on `P_i = √T − √(T−i)` every
+   `S_T(τ)` equals `1/2`, every block bound equals `1/2·(1 + width/(T−hi))`, so
+   nothing prunes and the query visits `T+1` nodes. Do **not** claim `O(log² T)`
+   as a worst case, and do **not** "fix" it by tightening the bound — the bound is
+   already the exact supremum over the node's `(min P, max P)` box, so no rule
+   using only those two numbers can do better. Implement the **cost cap** from
+   `Engineering.md` §2.6 instead: a typed `Capped` return carrying an attained
+   lower bound. A linear-scan reference exists **only** as the correctness oracle.
 
 ## 6. Modes
 
@@ -109,8 +116,11 @@ Below `16/δ²` for the smallest change to catch, return `Err(WindowTooSmall)`.
 
 ## 7. Refusals
 
-`WindowTooSmall` · `NotMonotonePrefix` (non-finite or non-finite cumulative sum) ·
-`EmptySeries` · `ThresholdInvalid` (`h ≤ 0` or NaN).
+`WindowTooSmall` · `NotMonotonePrefix` (non-finite cumulative sum) · `EmptySeries` ·
+`ThresholdInvalid` (`h ≤ 0` or NaN) · and the **non-error** outcome
+`ExactMaximum::Capped { bound, ops }`, which is a stated limit of the query rather
+than an error: `bound` is an attained statistic and therefore a valid lower bound
+on the maximum.
 
 ## 8. Gate — every item before the PR
 
@@ -119,7 +129,10 @@ Below `16/δ²` for the smallest change to catch, return `Err(WindowTooSmall)`.
 | **G5.1** | alarm vs the `Θ(T²)` oracle, 9 generators × 4 thresholds | `0` mismatches; reference `0/17280` |
 | **G5.2** | maximum vs oracle | `≤ 1e-15`; reference `7.4e-16` |
 | **G5.3** | localiser: true change point in `{τ : S_t(τ) ≥ h}` on every alarm | `120/120` |
-| **G5.4** | per-epoch cost, **counted node visits** (not wall clock), `T` 1e3→1.6e4 | alarm `≤ 3×`, max `≤ 2×`; reference `37.88→53.90`, `54.8→75.4` |
+| **G5.4** | per-epoch cost on **non-degenerate** streams, counted node visits, `T` 1e3→1.6e4 | alarm `≤ 3×`, max `≤ 2×`; reference `37.88→53.90`, `54.8→75.4` |
+| **G5.11** | **adversarial maximum cost** on the Thm 6.11(i′) family `P_i = √T − √(T−i)`, counted visits | reproduces `T+1` exactly (`1025/2049/4097/8193/16385`) — this is a **required** result, not a failure |
+| **G5.12** | cost cap engages on that family and returns `Capped` with a valid bound | `Capped.bound ≤ true max`, and `ops ≤ cap` |
+| **G5.13** | **the alarm is never capped** on the same family | alarm fires at the same epochs with and without the cap |
 | **G5.5** | branch B implemented | a case where branch A alone misses the alarm fails without B |
 | **G5.6** | no window: change at `t=1000` detected near `t=1013`; still detectable at `t=20000` | both |
 | **G5.7** | windowed agreement inside the window, `W=400`, 200 trials | capture `≥ 99%` |
@@ -130,6 +143,15 @@ Below `16/δ²` for the smallest change to catch, return `Err(WindowTooSmall)`.
 **G5.4 must be a counted operation count, not a stopwatch.** Timing is not
 reproducible and the suite's own standard forbids it; the reference instrument
 counts nodes visited per query. Do the same.
+
+**G5.11 is the gate that would have caught the over-claim, and it is the reason this
+prompt was revised.** The original G5.4 measured only non-degenerate streams and
+reported `1.15×`, which was read as "the maximum is `O(log² T)`". It is not: the
+degenerate family is admissible, its statistic is exactly flat, and its cost is
+exactly `T+1`. Your gate now asserts the adversarial number, so the specification's
+claim and the code's behaviour agree by test rather than by coincidence. Failing
+G5.11 is impossible if you implement the bound as specified — it is a *required
+result*.
 
 **G5.5 and G5.8 are load-bearing.** G5.5 catches the single-branch error. G5.8
 catches any shared abstraction between the implementation and its oracle, which
