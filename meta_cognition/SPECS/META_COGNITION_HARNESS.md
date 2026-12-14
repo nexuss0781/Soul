@@ -93,6 +93,31 @@ hides the error, the second lies about it.
 Adding a **new public parameter**, constant, function, or field is **not** covered
 by this exception. That is Law 7's territory and it needs a theorem.
 
+**Exception — mechanical formatting of your own files only.** If `cargo fmt --check`
+or `cargo clippy -D warnings` fails, fix it **in your own paths**. That is always
+permitted and always required by §4.
+
+If either tool reports a defect in a file you do not own, you may **not** edit it.
+Instead:
+
+1. confirm the defect is pre-existing by checking out a pristine `main` in a
+   temporary directory and reproducing it there;
+2. record the exact command, the exact diagnostic, and the byte offset;
+3. take the **narrowest possible correction** — for a formatting defect this is
+   normally a single line, and for a lint it is normally a single attribute — and
+   state it in the PR body as a numbered, quoted diff;
+4. state explicitly that this is not a behaviour change and that no gate depends on
+   it.
+
+A pre-existing formatting or lint defect is **not** a blocker and **not** a reason
+to weaken §4: the crate must be green on `clippy -D warnings` and `fmt --check` for
+your PR to open, and it is green by means of that stated one-line correction. Do not
+report it as a caveat — fix it and declare it.
+
+What is **not** covered: any edit that changes behaviour, any edit to a component's
+logic, any edit to `Papers.md`/`Engineering.md`, and any correction larger than a
+formatting or attribute change. Those are Law 1 violations.
+
 `Engineering.md` §3 proves the interface graph acyclic, and acyclicity is the
 engineering form of Thm 7.1's `1−λ` composite contraction. An agent editing two
 components can create a cycle no reviewer will see.

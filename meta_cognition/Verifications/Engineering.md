@@ -283,11 +283,33 @@ A slew limit is still *permitted* as an optional transient-shaping device (by `C
 | Mode | Cost | Memory | Exactness | Use when |
 |---|---|---|---|---|
 | Segment tree of lines (Thm 6.10) | `O(log² T)`/sample | `O(T log T)` | exact alarm, unbounded | **default** |
-| Segment tree of prefix extremes (Thm 6.11) | `O(log² T)`/sample | `O(T)` | exact maximum **and** localiser, unbounded | **default when the statistic itself is reported** |
+| Segment tree of prefix extremes (Thm 6.11) | `O(log² T)`/sample typical, `Θ(T)` worst case (Thm 6.11(i′)) | `O(T)` | exact maximum **and** localiser, unbounded | **audit default**: the statistic is reported per epoch and, past the cost cap below, once per alarm-generating epoch |
 | Windowed (`W` fixed) | `O(1)`/sample | `O(W)` | exact **inside** the window (Prop 6.8) | memory-constrained only |
 | Suffix-minimum stack | `Θ(T²)` work | `Θ(T)` | exact | reference implementation for `T ≤ ~10⁴` |
 
 Both exact modes are the default; the windowed detector is now a memory optimisation rather than a necessity. Measured per-epoch cost at `T` from `10³` to `1.6·10⁴`: alarm `2.46×`, maximum `1.15×`, against `16×` for a rescan.
+
+**The maximum has an adversarial cost, and it is capped.** Thm 6.11(i′) exhibits
+the degenerate family `P_i = √T − √(T−i)`, on which every candidate statistic is
+exactly `1/2` while every block bound exceeds it by `Θ(width/T)`, so nothing prunes
+and the query visits `T+1` nodes. Measured (counted node visits, `C5` gate G5.11):
+`1 025 / 2 049 / 4 097 / 8 193 / 16 385` for `T = 1 024…16 384` — exactly `T+1`.
+
+This is a property of the **bound**, not a defect in the implementation: box bounds
+cannot beat `Θ(T)` on that family, and a tighter bound is not available from
+`(min P, max P)` alone. The engine therefore carries a cost cap:
+
+```
+max_ops  = max(64·ceil(log2² T), T/8)      // the engine's declared ceiling
+on_query_exceeded -> return ExactMaximum::Capped { bound: incumbent, ops }
+```
+
+`incumbent` is a valid lower bound on the maximum (it is an attained value) and the
+return is typed, so a caller always knows whether it holds the exact maximum or a
+certified bound. The **alarm** is unaffected — Thm 6.10's lines are exact at
+`O(log² T)` in the worst case, so detection correctness never depends on this cap.
+Only the *reported statistic* can be a bound, and only on a stream that already
+warns.
 
 **Sizing `W`, if the windowed mode is selected.** Cor 6.9 ties `W` to the delay law `δ²·delay ≈ 16`. Measured: `delta=0.5 → delay ≈ 64`, `delta=1.0 → 16`, `delta=2.0 → 4`. The engine sets `W ≥ 2·16/δ²_min`, where `δ_min` is the smallest change it is required to catch: `W = 128` for `δ ≥ 0.5`, `W = 8` for `δ ≥ 2.0`. With Theorems 6.10/6.11 this rule is needed **only** on a platform that cannot afford `O(T)` memory; the default engine has no window and therefore no missing-parameter question at all.
 
@@ -440,7 +462,8 @@ The engine must **refuse** rather than degrade. Each refusal is derived from a t
 | Belief memory | `K × 8` bytes (+ one scratch buffer) | Prop 8.1: exactness needs `Ω(K)` | never refuse; `K` is small |
 | MPS memory | `χ²nd × 8` bytes | Thm 3.4, Cor 3.5 | 16.38 MB @ `1000,32`; **refuse** if `> 1 GB` or if `χ < max rank_k` |
 | Estimator work | `O(n log(1/ε))`; 119.8 ms @ `n=10⁵` | Thm 5.2 | refuse if `n` exceeds the variance-estimate validity |
-| GLR (exact) | `Θ(T²)` work, `Θ(T)` memory | Thm 6.3 | use windowed mode if `T > 10⁴` |
+| GLR (exact alarm) | `O(log² T)` worst case, `Θ(T)` memory | Thm 6.10 | — never capped |
+| Exact maximum | `O(log² T)` typical, `Θ(T)` worst case | Thm 6.11(i′) | **cap at `max(64·log₂²T, T/8)` and return `Capped`**; the alarm still fires correctly |
 | GLR (windowed) | `O(W)`, `W ≥ 2·16/δ²` | Prop 6.8, Cor 6.9 | refuse to claim exactness if `W < 16/δ²` |
 | e-process | `O(1)`, in log space | Thm 6.2 | refuse if `log E_t` not finite |
 | Calibration buffer | `O(n_τ)` | Thm 7.9 | refit requires `n_τ ≥ 100` for a usable bracket |
