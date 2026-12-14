@@ -413,7 +413,7 @@ impl Episode {
         if !magic_v2 && !magic_v1 {
             return Err(MemoryError::Corrupt {
                 store: "episode",
-                detail: format!("bad magic {:02x?}, expected EP02 (or legacy EP01)", magic),
+                detail: format!("bad magic {magic:02x?}, expected EP02 (or legacy EP01)"),
             });
         }
         let schema_version = cursor.u8("schema_version")?;
