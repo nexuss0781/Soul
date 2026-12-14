@@ -186,6 +186,12 @@ pub enum MetaError {
 
     /// Evidence was non-finite or outside the admissible magnitude.
     BadEvidence,
+
+    /// C2: process noise is negative/non-finite or observation noise is non-positive/non-finite.
+    BadDesignPoint,
+
+    /// C2: fewer than 32 replayable residual samples were provided.
+    InsufficientResiduals,
 }
 
 impl fmt::Display for MetaError {
@@ -196,6 +202,8 @@ impl fmt::Display for MetaError {
             Self::NonFinite => "a coordinate is not finite",
             Self::Unnormalised => "log-sum-exp could not be brought to lse(l) = 0",
             Self::BadEvidence => "evidence is non-finite or outside the admissible range",
+            Self::BadDesignPoint => "invalid process/observation noise design point",
+            Self::InsufficientResiduals => "fewer than 32 replayable residual samples",
         };
         f.write_str(text)
     }
