@@ -192,6 +192,14 @@ pub enum MetaError {
 
     /// C2: fewer than 32 replayable residual samples were provided.
     InsufficientResiduals,
+    /// C5: window does not cover the delay law.
+    WindowTooSmall,
+    /// C5: no residual has been observed.
+    EmptySeries,
+    /// C5: residual or cumulative prefix is non-finite.
+    NotMonotonePrefix,
+    /// C5: alarm threshold must be positive.
+    ThresholdInvalid,
 }
 
 impl fmt::Display for MetaError {
@@ -203,6 +211,10 @@ impl fmt::Display for MetaError {
             Self::Unnormalised => "log-sum-exp could not be brought to lse(l) = 0",
             Self::BadEvidence => "evidence is non-finite or outside the admissible range",
             Self::BadDesignPoint => "invalid process/observation noise design point",
+            Self::ThresholdInvalid => "alarm threshold must be positive",
+            Self::NotMonotonePrefix => "residual or cumulative prefix is non-finite",
+            Self::EmptySeries => "no residual has been observed",
+            Self::WindowTooSmall => "window does not cover the delay law",
             Self::InsufficientResiduals => "fewer than 32 replayable residual samples",
         };
         f.write_str(text)
