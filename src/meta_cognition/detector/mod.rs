@@ -40,6 +40,13 @@ fn peak(x: f64, t: usize, p: f64, tau: usize) -> Peak {
         tau,
     }
 }
+/// A completed maximum or a certified lower bound, never an estimated peak.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ExactMaximum {
+    Exact(Peak),
+    Capped { bound: f64, ops: usize },
+}
+
 /// Unbounded fixed-threshold stream. Query the maximum only when needed.
 pub struct Detector {
     h: f64,
@@ -75,12 +82,17 @@ impl Detector {
         self.alarm_visits = 0;
         Ok(self.alarm.query(x, self.t, self.h, &mut self.alarm_visits))
     }
-    /// Return an attaining prefix index and statistic, or EmptySeries before the first push.
-    pub fn maximum(&mut self) -> Result<Peak, DetectorError> {
+    /// Report the maximum subject to the Thm 6.11(i′) visit budget.
+    /// The alarm from `push` is independent of this search. Before the first
+    /// residual there are no candidates and the result is `EmptySeries`.
+    pub fn maximum(&mut self) -> Result<ExactMaximum, DetectorError> {
         if self.t == 0 {
             return Err(EmptySeries);
         }
         self.maximum_visits = 0;
-        Ok(self.blocks.search(self.t, self.p, &mut self.maximum_visits))
+        let cap = ((64.0 * (self.t as f64).log2().powi(2)) as usize).max(self.t / 8);
+        Ok(self
+            .blocks
+            .search(self.t, self.p, cap, &mut self.maximum_visits))
     }
 }

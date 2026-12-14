@@ -48,7 +48,7 @@ fn compare_oracle() -> (usize, f64) {
                 p.push(p[t - 1] + x);
                 let want = oracle(&p, t);
                 assert_eq!(d.push(x).unwrap(), want >= h, "{kind} {t} {h}");
-                let b = d.maximum().unwrap();
+                let b = exact(&mut d);
                 decisions += 1;
                 worst = worst.max((want - b.statistic).abs());
                 assert!((want - b.statistic).abs() <= 1e-15);
@@ -91,7 +91,7 @@ fn g53_localiser() {
             }
             if d.push(residual).unwrap() {
                 assert!(t > change && (p - before).powi(2) >= 16. * (t - change) as f64);
-                assert_eq!(d.maximum().unwrap().tau, change);
+                assert_eq!(exact(&mut d).tau, change);
                 fired = true;
             }
         }
@@ -132,7 +132,7 @@ fn g54() {
     let mut base = (0, 0);
     for t in 1..=16000 {
         d.push(0.02 + noise(&mut s) * 1.73).unwrap();
-        d.maximum().unwrap();
+        exact(&mut d);
         a += d.alarm_visits;
         b += d.maximum_visits;
         if t == 1000 {
@@ -155,7 +155,7 @@ fn g56_unbounded() {
     for t in 1..=20000 {
         assert_eq!(d.push(if t > 1000 { 1. } else { 0. }).unwrap(), t >= 1013);
     }
-    assert_eq!(d.maximum().unwrap().tau, 1000);
+    assert_eq!(exact(&mut d).tau, 1000);
     println!("G5.6: first alarm 1013, tau=1000 at 20000");
 }
 #[test]
@@ -175,4 +175,62 @@ fn g510_refusals() {
     d.push(f64::MAX).unwrap();
     assert_eq!(d.push(f64::MAX), Err(NotMonotonePrefix));
     println!("G5.10: 4/4 errors");
+}
+
+use soul_model::meta_cognition::detector::{ExactMaximum, Peak};
+fn exact(d: &mut Detector) -> Peak {
+    match d.maximum().unwrap() {
+        ExactMaximum::Exact(p) => p,
+        result => panic!("unexpected {result:?}"),
+    }
+}
+fn family(n: usize) -> Vec<f64> {
+    (0..=n)
+        .map(|i| (n as f64).sqrt() - ((n - i) as f64).sqrt())
+        .collect()
+}
+#[test]
+fn g512_budget() {
+    for n in [16384usize, 262144] {
+        let mut d = Detector::new(0.25).unwrap();
+        let p = family(n);
+        for w in p.windows(2) {
+            d.push(w[1] - w[0]).unwrap();
+        }
+        let ExactMaximum::Capped { bound, ops } = d.maximum().unwrap() else {
+            panic!("expected budget exhaustion")
+        };
+        let cap = (64 * n.ilog2() as usize * n.ilog2() as usize).max(n / 8);
+        let truth = oracle(&p, n);
+        assert_eq!(ops, cap);
+        assert_eq!(ops, d.maximum_visits);
+        assert!(bound <= truth);
+        assert!(
+            p[..n]
+                .iter()
+                .enumerate()
+                .any(|(i, &v)| (p[n] - v).powi(2) / (2 * (n - i)) as f64 == bound)
+        );
+        println!("G5.12 T={n} ops={ops} cap={cap} bound={bound} true={truth}");
+    }
+}
+#[test]
+fn g513_alarm_independent() {
+    let n = 16384;
+    let p = family(n);
+    for h in [0.25, 0.75] {
+        let mut d = Detector::new(h).unwrap();
+        // On this convex prefix curve the oldest suffix maximises the score:
+        // S_t(i)=(t-i)/(2*(sqrt(n-i)+sqrt(n-t))^2) increases with t-i.
+        for (i, w) in p.windows(2).enumerate() {
+            let alarm = d.push(w[1] - w[0]).unwrap();
+            assert_eq!(alarm, w[1] * w[1] / (2 * (i + 1)) as f64 >= h);
+        }
+        assert!(matches!(d.maximum(), Ok(ExactMaximum::Capped { .. })));
+        assert_eq!(d.push(0.).unwrap(), h < 0.5);
+        println!(
+            "G5.13 h={h} {} exact alarm decisions including post-cap",
+            n + 1
+        );
+    }
 }

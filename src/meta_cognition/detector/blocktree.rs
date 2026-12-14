@@ -30,11 +30,26 @@ impl Tree {
     }
     /// Use the latest *included* index for a tighter bound. Exact pruning;
     /// the number of surviving blocks is data dependent (Thm 6.11).
-    pub(super) fn search(&self, t: usize, x: f64, count: &mut usize) -> Peak {
+    pub(super) fn search(&self, t: usize, x: f64, cap: usize, count: &mut usize) -> ExactMaximum {
         let n = self.nodes.len() / 2;
         let mut best = peak(x, t, self.nodes[n].0, 0);
+        // The singleton has a zero budget and is already solved by tau=0.
+        if t == 1 {
+            return ExactMaximum::Exact(best);
+        }
         let mut heap = BinaryHeap::from([(f64::INFINITY.to_bits(), 1usize, 0usize, n)]);
-        while let Some((bits, i, l, r)) = heap.pop() {
+        while !heap.is_empty() {
+            // Only tau=0 and evaluated leaves can enter best. A queued box
+            // bound is an upper bound, so it must never be reported here.
+            if *count == cap {
+                return ExactMaximum::Capped {
+                    bound: best.statistic,
+                    ops: *count,
+                };
+            }
+            let Some((bits, i, l, r)) = heap.pop() else {
+                break;
+            };
             *count += 1;
             if f64::from_bits(bits) <= best.statistic {
                 break;
@@ -58,7 +73,7 @@ impl Tree {
                 }
             }
         }
-        best
+        ExactMaximum::Exact(best)
     }
 }
 
@@ -90,5 +105,23 @@ mod tests {
             }
         }
         println!("G5.8: {checks} candidate/block checks, zero violations");
+    }
+}
+
+#[test]
+fn g511_uncapped_adversarial_visits() {
+    for t in [1024usize, 2048, 4096, 8192, 16384] {
+        let mut tree = Tree::default();
+        let x = (t as f64).sqrt();
+        for i in 0..t {
+            tree.add(i, x - ((t - i) as f64).sqrt());
+        }
+        let mut ops = 0;
+        let ExactMaximum::Exact(best) = tree.search(t, x, usize::MAX, &mut ops) else {
+            panic!("uncapped search stopped")
+        };
+        assert!((best.statistic - 0.5).abs() < 1e-14);
+        println!("G5.11 T={t} visits={ops} statistic={}", best.statistic);
+        assert_eq!(ops, t + 1);
     }
 }
