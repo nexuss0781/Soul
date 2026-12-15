@@ -1,7 +1,7 @@
-# Follow-up — C3b Tensor Extension: G4.5 was unsatisfiable, your reading was correct, open the PR
+# Follow-up — C3b Tensor Extension: G4.5 corrected, verify conformance and open the PR
 
-Paste this whole file into the **same agent** that reported BLOCKED on G4.5. It
-clears the blocker and authorises the PR.
+Use this follow-up to verify the corrected G4.5 requirements and complete the PR
+with the conformance evidence. The specification correction is already merged.
 
 ---
 
@@ -114,8 +114,8 @@ the gate now measures the property §5 already stated.
    outputs labelled (a), (b), (c), each with the file list it returned.
 5. Sign off **CONFORMANT**.
 
-If anything else fails, fix it — do not return BLOCKED on a gate that has already
-been corrected here.
+If any verification fails, resolve it before signing off; the corrected G4.5
+requirements are explicit above.
 
 ## 5. Standing rules for this chain
 
