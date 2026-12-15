@@ -12,7 +12,8 @@ conformance requirement in the build.
 **Depends on C1.** C3, C2, C4, C5 run in parallel with you.
 
 **You do not open a pull request until every gate item passes** — including G4.5,
-which fails if `unsafe` appears anywhere but one file.
+which fails if an `unsafe` **operation** appears anywhere but `tensor/kernel.rs`, or
+if the engine-root `#![deny(unsafe_code)]` is missing.
 
 ---
 
@@ -101,7 +102,24 @@ buffers in the MPS contraction, `O(χ³nd²)`. All four required:
 4. `#![deny(unsafe_code)]` at the module root with a single `#[allow(unsafe_code)]`
    on `kernel.rs`, so a second `unsafe` anywhere is a compile error.
 
-G4.5 enforces (4) by grepping the tree. If `unsafe` appears elsewhere, the gate fails.
+G4.5 enforces (4) by grepping the tree. The root declaration **is itself** the string
+`deny(unsafe_code)`, so a naive `grep -rn "unsafe"` matches it — that line is required
+by (4) and must never count against the gate. G4.5 therefore runs three greps, and
+**all three must hold**:
+
+```text
+(a) grep -rn "deny(unsafe_code)" src/meta_cognition/
+        -> exactly one hit, and it is in src/meta_cognition/mod.rs
+(b) grep -rn "allow(unsafe_code)" src/meta_cognition/
+        -> exactly one hit, and it is in src/meta_cognition/tensor/kernel.rs
+(c) grep -rn "unsafe" src/meta_cognition/ | grep -vE "deny\(unsafe_code\)|allow\(unsafe_code\)"
+        -> every remaining hit is in src/meta_cognition/tensor/kernel.rs, and no other file
+```
+
+(a) is the **presence** of the root denial, (b) the **uniqueness** of the kernel's
+allow, (c) the **absence** of any `unsafe` operation outside the kernel. Dropping (a)
+or (b) would weaken the rule, so the gate is not satisfiable by deleting the
+declaration it is supposed to require.
 
 ## 6. Refusals
 
@@ -116,7 +134,7 @@ G4.5 enforces (4) by grepping the tree. If `unsafe` appears elsewhere, the gate 
 | **G4.2** | MPS reduced-density rank `≤ χ` at every cut, `χ ∈ {1,2,3}`, `n=6` | ranks `1 ; 2 ; 2,3,3,3,2` |
 | **G4.3** | `ρ(Λ)` vs LP optimum | `≤ 1e-15`; reference `4.7e-16` |
 | **G4.4** | `ρ((1−λ)I) = 1−λ`; `ρ(AB) ≤ ρ(A)ρ(B)` in exact rationals | `≤ 1e-12`; worst ratio `≤ 1` over 60 rational gains to `n=8` |
-| **G4.5** | `unsafe` in exactly one file | grep the tree: exactly one hit, `kernel.rs` |
+| **G4.5** | `unsafe` confined to `kernel.rs`, root denial present and unique | the three greps (a)(b)(c) of §5 all pass |
 | **G4.6** | unsafe kernel vs safe reference | `≤ 1e-12` relative, random `χ`, all cuts |
 | **G4.7** | `BondTooSmall` fires before `unsafe` runs | test with `χ` one below `max rank_k`; no kernel code executes |
 | **G4.8** | row-sum spread: `1e-9` → `Err`; `1e-13` → `Ok` | both |
@@ -141,6 +159,6 @@ pairs**, not over entries.
 
 ## 9. Pre-PR
 
-`HARNESS.md` §4, plus: `grep -rn "unsafe" src/meta_cognition/` output pasted into
-the PR body. PR title `feat(meta-cognition): C3b tensor extension`. Six sections.
+`HARNESS.md` §4, plus: the outputs of all three G4.5 greps (a), (b), (c) pasted into
+the PR body — each labelled with the file list it returned. PR title `feat(meta-cognition): C3b tensor extension`. Six sections.
 Sign off **CONFORMANT**.
