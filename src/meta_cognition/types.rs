@@ -213,6 +213,16 @@ pub enum MetaError {
     ScaleUnavailable,
     /// C3: the estimating score has no strict sign-changing bracket.
     BracketFailure,
+    /// C3b: a measured Schmidt rank exceeds the requested bond dimension.
+    BondTooSmall,
+    /// C3b: a tensor allocation exceeds the one-gigabyte refusal boundary.
+    MemoryBudget,
+    /// C3b: gain row sums differ by more than 1e-12.
+    RowSumMismatch,
+    /// C3b: an expanding gain was not explicitly declared.
+    ExpandingUndeclared,
+    /// C3b: an MPS or gain cannot be reparameterised with the supplied dimensions.
+    ReparameterisationFailure,
 }
 
 impl fmt::Display for MetaError {
@@ -236,6 +246,13 @@ impl fmt::Display for MetaError {
             }
             Self::ScaleUnavailable => "the saturating scale has no positive finite estimate",
             Self::BracketFailure => "the estimating score has no strict sign-changing bracket",
+            Self::BondTooSmall => "the measured cut rank exceeds the requested bond dimension",
+            Self::MemoryBudget => "the tensor allocation exceeds the one-gigabyte budget",
+            Self::RowSumMismatch => "gain row sums are not equal within 1e-12",
+            Self::ExpandingUndeclared => "an expanding gain was not declared",
+            Self::ReparameterisationFailure => {
+                "the tensor or gain dimensions cannot be reparameterised"
+            }
         };
         f.write_str(text)
     }

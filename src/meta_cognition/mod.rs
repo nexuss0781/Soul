@@ -62,11 +62,14 @@
 //! built from a copy of the belief, sequential updates, and a belief moved between
 //! updates — and those must compile and run.
 
+#![deny(unsafe_code)]
+
 pub mod alarm;
 pub mod belief;
 pub mod detector;
 pub mod estimator;
 pub mod tempo;
+pub mod tensor;
 pub mod types;
 
 pub use belief::LogBelief;
