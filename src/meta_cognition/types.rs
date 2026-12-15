@@ -206,6 +206,13 @@ pub enum MetaError {
     NotMonotonePrefix,
     /// C5: alarm threshold must be positive.
     ThresholdInvalid,
+
+    /// C3: fewer than 32 samples or a non-positive confidence denominator.
+    InsufficientSamples,
+    /// C3: the saturating scale has no positive finite estimate.
+    ScaleUnavailable,
+    /// C3: the estimating score has no strict sign-changing bracket.
+    BracketFailure,
 }
 
 impl fmt::Display for MetaError {
@@ -224,6 +231,11 @@ impl fmt::Display for MetaError {
             Self::EmptySeries => "no residual has been observed",
             Self::WindowTooSmall => "window does not cover the delay law",
             Self::InsufficientResiduals => "fewer than 32 replayable residual samples",
+            Self::InsufficientSamples => {
+                "fewer than 32 estimator samples or a non-positive confidence denominator"
+            }
+            Self::ScaleUnavailable => "the saturating scale has no positive finite estimate",
+            Self::BracketFailure => "the estimating score has no strict sign-changing bracket",
         };
         f.write_str(text)
     }
