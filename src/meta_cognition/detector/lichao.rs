@@ -102,6 +102,7 @@ impl Min {
             self_node = self_node.children[side].get_or_insert_with(Default::default);
         }
     }
+    #[allow(clippy::collapsible_if)]
     fn get(&self, x: f64, c: &mut usize) -> Option<Line> {
         let (mut l, mut r) = (key(f64::MIN), key(f64::MAX));
         let mut next = Some(self);
@@ -190,6 +191,7 @@ impl Max {
             self_node = self_node.children[side].get_or_insert_with(Default::default);
         }
     }
+    #[allow(clippy::collapsible_if)]
     fn get(&self, x: f64, c: &mut usize) -> Option<Line> {
         let (mut l, mut r) = (key(f64::MIN), key(f64::MAX));
         let mut next = Some(self);

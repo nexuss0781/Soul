@@ -65,6 +65,7 @@
 pub mod alarm;
 pub mod belief;
 pub mod detector;
+pub mod estimator;
 pub mod tempo;
 pub mod types;
 
