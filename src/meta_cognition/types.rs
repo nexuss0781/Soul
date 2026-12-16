@@ -223,6 +223,31 @@ pub enum MetaError {
     ExpandingUndeclared,
     /// C3b: an MPS or gain cannot be reparameterised with the supplied dimensions.
     ReparameterisationFailure,
+    /// C7: a teacher record declares no confidence feedback and the caller did
+    /// not record the default-`τ` opt-in.
+    ///
+    /// Thm 7.4(i): `τ` is identified only from teacher labels; a teacher that
+    /// supplies labels but no confidence feedback leaves `τ` at its declared
+    /// default of 1 (`Engineering.md` §9.5), and by Thm 7.4(iii) the engine
+    /// then spends effort almost always. The refusal makes the deficit visible
+    /// at construction instead of as wasted effort.
+    NoConfidenceFeedback,
+    /// C7: the teacher error rate was outside `[0, 1]`.
+    ///
+    /// `e = 0` (perfect teacher) and `e = 1` (anti-teacher, still informative)
+    /// are both representable; a value outside the interval is not an error
+    /// rate.
+    BadErrorRate,
+    /// C7: a teacher correction timestamp regressed below its predecessor.
+    ///
+    /// C5 consumes `timing` as a change point, so a non-monotone timestamp is a
+    /// detector fault rather than a correction.
+    BadTiming,
+    /// C7: the channel quality was outside `[0, 1]`.
+    ///
+    /// `H(a*|o)` is defined for a channel quality `p` in `[0, 1]`; no entropy
+    /// exists outside that domain.
+    BadChannelQuality,
 }
 
 impl fmt::Display for MetaError {
@@ -253,6 +278,12 @@ impl fmt::Display for MetaError {
             Self::ReparameterisationFailure => {
                 "the tensor or gain dimensions cannot be reparameterised"
             }
+            Self::NoConfidenceFeedback => {
+                "the teacher supplies no confidence feedback and default-tau mode was not opted into"
+            }
+            Self::BadErrorRate => "the teacher error rate is outside [0, 1]",
+            Self::BadTiming => "a teacher correction timestamp regresses below its predecessor",
+            Self::BadChannelQuality => "the channel quality is outside [0, 1]",
         };
         f.write_str(text)
     }
