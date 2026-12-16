@@ -64,6 +64,7 @@
 
 #![deny(unsafe_code)]
 
+pub mod affect;
 pub mod alarm;
 pub mod belief;
 pub mod calibrator;
