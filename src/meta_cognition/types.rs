@@ -223,6 +223,28 @@ pub enum MetaError {
     ExpandingUndeclared,
     /// C3b: an MPS or gain cannot be reparameterised with the supplied dimensions.
     ReparameterisationFailure,
+    /// C6: a refitted temperature exceeded the computable ceiling `(2−λ)/λ`.
+    ///
+    /// `Cor 7.14`: drift can only lower the attainable temperature, so a fit
+    /// above the drift-free ceiling is evidence of a recording or margin-scale
+    /// fault rather than of a new regime. The admission rule is one-sided.
+    AboveCeiling,
+    /// C6: a fitted temperature or a margin was not strictly positive.
+    ///
+    /// For `D > 0`, `τ ≤ 0` inverts the confidence direction and calibrates
+    /// nothing; a negative margin likewise reverses the sign of the log-odds.
+    /// Both are refused rather than clamped.
+    BelowZero,
+    /// C6: the calibration buffer is empty or has no aligned label/margin pairs.
+    ///
+    /// `ℒ_n` is unidentifiable without teacher labels; an empty buffer is not a
+    /// zero-temperature fit.
+    NoLabels,
+    /// C6: the admission tolerance was outside `[0, 0.25]`.
+    ///
+    /// The tolerance is a numerical admission band, not a free calibration
+    /// parameter; a value outside the documented range cannot be interpreted.
+    BadTolerance,
     /// C7: a teacher record declares no confidence feedback and the caller did
     /// not record the default-`τ` opt-in.
     ///
@@ -278,6 +300,10 @@ impl fmt::Display for MetaError {
             Self::ReparameterisationFailure => {
                 "the tensor or gain dimensions cannot be reparameterised"
             }
+            Self::AboveCeiling => "the fitted temperature exceeds the (2-lam)/lam ceiling",
+            Self::BelowZero => "a fitted temperature or a margin is not strictly positive",
+            Self::NoLabels => "the calibration buffer is empty or misaligned",
+            Self::BadTolerance => "the admission tolerance is outside [0, 0.25]",
             Self::NoConfidenceFeedback => {
                 "the teacher supplies no confidence feedback and default-tau mode was not opted into"
             }

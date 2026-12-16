@@ -66,6 +66,7 @@
 
 pub mod alarm;
 pub mod belief;
+pub mod calibrator;
 pub mod detector;
 pub mod estimator;
 pub mod teacher;
