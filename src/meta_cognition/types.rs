@@ -270,6 +270,24 @@ pub enum MetaError {
     /// `H(a*|o)` is defined for a channel quality `p` in `[0, 1]`; no entropy
     /// exists outside that domain.
     BadChannelQuality,
+    /// C9: the effort controller was given no positive, finite sample count.
+    ///
+    /// Def 6.4 and Thm 6.5 require `n > 0`; at `n = 0` the closed-form optimum
+    /// is undefined (`u*` tends to negative infinity), so the controller refuses
+    /// instead of clamping the effort to zero.
+    NoSamples,
+    /// C9: one or more effort constants `a`, `b`, or `c` was non-positive or
+    /// non-finite.
+    ///
+    /// Def 6.4 assumes all three constants are positive finite quantities. The
+    /// effort controller refuses a violated hypothesis rather than changing the
+    /// objective.
+    BadConstants,
+    /// C9: the reported confidence was non-finite or outside `[0, 1]`.
+    ///
+    /// The confidence coupling and C6 calibration-status report are defined only
+    /// for a probability in the closed unit interval.
+    BadConfidence,
 }
 
 impl fmt::Display for MetaError {
@@ -310,6 +328,9 @@ impl fmt::Display for MetaError {
             Self::BadErrorRate => "the teacher error rate is outside [0, 1]",
             Self::BadTiming => "a teacher correction timestamp regresses below its predecessor",
             Self::BadChannelQuality => "the channel quality is outside [0, 1]",
+            Self::NoSamples => "the effort controller requires a positive finite sample count",
+            Self::BadConstants => "effort constants a, b, and c must be positive and finite",
+            Self::BadConfidence => "reported confidence is not in [0, 1] or is non-finite",
         };
         f.write_str(text)
     }
