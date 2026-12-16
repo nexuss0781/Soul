@@ -192,6 +192,14 @@ review failure regardless of test results.
 Corollary: derived constants are **computed**. `τ* = (2−λ)/λ` is a formula, never
 `20.025` written by hand. If `λ` moves, the ceiling moves.
 
+Corollary: a **gate anchor is the exact value of the quantity the gate names**, never
+a rounded measurement of it. `FINAL_AUDIT.py` reports plug-in estimates from finite
+Monte-Carlo draws, and a draw copied into a gate becomes unsatisfiable the moment the
+exact value differs from it — G7.1's `0.4688` sat `9.56e-5` below `h(0.1)`, and G7.4's
+`2e-4` sat below the deterministic prior bias `43/200100`. Derive the anchor in closed
+form, state it to full precision, and keep the audit's figure only as labelled
+evidence.
+
 ---
 
 ## §2. The escalation ladder for a real blocker
