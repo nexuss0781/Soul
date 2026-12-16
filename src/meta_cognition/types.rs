@@ -245,6 +245,31 @@ pub enum MetaError {
     /// The tolerance is a numerical admission band, not a free calibration
     /// parameter; a value outside the documented range cannot be interpreted.
     BadTolerance,
+    /// C7: a teacher record declares no confidence feedback and the caller did
+    /// not record the default-`τ` opt-in.
+    ///
+    /// Thm 7.4(i): `τ` is identified only from teacher labels; a teacher that
+    /// supplies labels but no confidence feedback leaves `τ` at its declared
+    /// default of 1 (`Engineering.md` §9.5), and by Thm 7.4(iii) the engine
+    /// then spends effort almost always. The refusal makes the deficit visible
+    /// at construction instead of as wasted effort.
+    NoConfidenceFeedback,
+    /// C7: the teacher error rate was outside `[0, 1]`.
+    ///
+    /// `e = 0` (perfect teacher) and `e = 1` (anti-teacher, still informative)
+    /// are both representable; a value outside the interval is not an error
+    /// rate.
+    BadErrorRate,
+    /// C7: a teacher correction timestamp regressed below its predecessor.
+    ///
+    /// C5 consumes `timing` as a change point, so a non-monotone timestamp is a
+    /// detector fault rather than a correction.
+    BadTiming,
+    /// C7: the channel quality was outside `[0, 1]`.
+    ///
+    /// `H(a*|o)` is defined for a channel quality `p` in `[0, 1]`; no entropy
+    /// exists outside that domain.
+    BadChannelQuality,
 }
 
 impl fmt::Display for MetaError {
@@ -279,6 +304,12 @@ impl fmt::Display for MetaError {
             Self::BelowZero => "a fitted temperature or a margin is not strictly positive",
             Self::NoLabels => "the calibration buffer is empty or misaligned",
             Self::BadTolerance => "the admission tolerance is outside [0, 0.25]",
+            Self::NoConfidenceFeedback => {
+                "the teacher supplies no confidence feedback and default-tau mode was not opted into"
+            }
+            Self::BadErrorRate => "the teacher error rate is outside [0, 1]",
+            Self::BadTiming => "a teacher correction timestamp regresses below its predecessor",
+            Self::BadChannelQuality => "the channel quality is outside [0, 1]",
         };
         f.write_str(text)
     }

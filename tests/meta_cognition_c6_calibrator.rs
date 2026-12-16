@@ -60,7 +60,7 @@ fn stream(n: usize, gamma: f64, drift: f64, seed: u64) -> (Vec<f64>, Vec<bool>) 
         d = (1.0 - LAMBDA) * d
             + LAMBDA * (-0.5 * ((observation - gamma).powi(2) - observation * observation));
         let margin = d.abs();
-        let hit = (d > 0.0) == !truth;
+        let hit = (d > 0.0) != truth;
         margins.push(margin);
         labels.push(hit);
     }

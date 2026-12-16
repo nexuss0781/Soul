@@ -69,6 +69,7 @@ pub mod belief;
 pub mod calibrator;
 pub mod detector;
 pub mod estimator;
+pub mod teacher;
 pub mod tempo;
 pub mod tensor;
 pub mod types;
