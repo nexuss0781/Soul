@@ -424,9 +424,9 @@ Here $\mathrm{sat}$ is the *odd* saturating map with calibrated scale $a\approx\
 
 > **Proof.** Take a symmetric channel with $\Pr(o=1\mid S=1)=p$ and $\Pr(o=1\mid S=0)=1-p$; with uniform prior both environments have marginal $\Pr(o=1)=\tfrac12$, so $\mathrm{KL}(\mathcal E_1\|\mathcal E_2)=0$, while the correct action is inverted. $\square$
 
-**Quantitative form.** *The teacher must supply exactly $H(a^\star\mid o)$ bits per sample.* Measured: with channel quality $0.9$, $H(S\mid O)=0.4688$ bits. As the channel approaches perfection, $H(S\mid O)\to0$ and the teacher becomes unnecessary — **the value of the teacher is exactly the residual uncertainty of the body's channel.**
+**Quantitative form.** *The teacher must supply exactly $H(a^\star\mid o)$ bits per sample.* With channel quality $q=0.9$ and a uniform prior, $\Pr(o=1)=\tfrac12$ and $\Pr(S=1\mid o=1)=q$, $\Pr(S=1\mid o=0)=1-q$, so $H(S\mid O)=\tfrac12 h(q)+\tfrac12 h(1-q)=h(1-q)=h(0.1)=0.4689955935892812\ldots$ bits exactly. As the channel approaches perfection, $H(S\mid O)\to0$ and the teacher becomes unnecessary — **the value of the teacher is exactly the residual uncertainty of the body's channel.**
 
-> **Verification record.** FA9.1: $H(S)=1$ bit, $H(S\mid O)=0.4688$ bits — *nearly half a bit per sample* must come from outside. This is the precise mathematical content of the user's requirement that "the teacher is not yet built": the architecture *specifies* what it must supply.
+> **Verification record.** FA9.1: $H(S)=1$ bit; its $400\,000$-draw plug-in estimate of $H(S\mid O)$ is $0.4688$ against the exact $h(0.1)=0.4689955935892812$, low by $1.99\times10^{-4}$ — inside that estimator's own sampling error, so it is *evidence for* the exact value rather than a substitute for it. *Nearly half a bit per sample* must come from outside. This is the precise mathematical content of the user's requirement that "the teacher is not yet built": the architecture *specifies* what it must supply.
 
 **Theorem 7.3 (Teacher calibration certificate).** *Model the teacher's agreement indicators as $z_t\sim\mathrm{Bernoulli}(1-e_t)$. With a $\mathrm{Beta}(a_0,b_0)$ prior the posterior mean error rate is unbiased-in-the-limit, and the Hoeffding certificate*
 $$\Pr\Big[e_{\mathrm{true}}\le\hat e+\sqrt{\tfrac{\log(1/\delta)}{2n}}\Big]\ge1-\delta$$

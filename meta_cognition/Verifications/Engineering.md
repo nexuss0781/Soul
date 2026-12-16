@@ -361,7 +361,7 @@ Measured `τ̂` over a 15-fold contrast range is `20.63, 20.12, 19.94, 19.99, 18
 | `timing : Timestamp` | when the correction arrived | C5 (change point) |
 | `supplies_confidence : bool` | whether `τ` feedback is available | C6 activation |
 
-**What the engine must report about the teacher.** `H(a*|o)` — the bits the teacher must supply (Thm 7.2). Measured `0.4688` bits at channel quality `0.9`. This is a *requirement the engine publishes to its teacher*, not a quantity it computes for itself, and it is the concrete answer to "the teacher does not yet exist": the engine specifies what the teacher must provide before the teacher is built.
+**What the engine must report about the teacher.** `H(a*|o)` — the bits the teacher must supply (Thm 7.2). Exactly `h(0.1) = 0.4689955935892812…` bits at channel quality `0.9`; `FA9.1`'s `0.4688` is its 400 000-draw plug-in estimate, low by `1.99e-4`, and is evidence for that value rather than the value. This is a *requirement the engine publishes to its teacher*, not a quantity it computes for itself, and it is the concrete answer to "the teacher does not yet exist": the engine specifies what the teacher must provide before the teacher is built.
 
 **Failure mode prevented:** a teacher supplying labels but no confidence feedback leaves `τ = 1`, and by Thm 7.4(iii) the system then spends effort almost always. The interface therefore makes `supplies_confidence` **mandatory**, so the deficit is visible at construction rather than discovered as wasted effort later.
 
