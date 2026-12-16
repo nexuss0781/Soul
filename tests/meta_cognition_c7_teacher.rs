@@ -28,20 +28,27 @@ fn record(z: bool, e: f64, n: u64, timing: u64, supplies_confidence: bool) -> Te
 // ---------------------------------------------------------------------------
 
 /// **G7.1** `bits_required(0.9)` is `H(S|O)` for the symmetric channel of
-/// Thm 7.2 at quality 0.9, required `0.4688` to `1e-4`, and monotone in
+/// Thm 7.2 at quality 0.9, required `0.4690` to `1e-4`, and monotone in
 /// quality.
 ///
 /// The exact quantity for the symmetric channel with uniform `S` is the binary
-/// entropy `h(1 - q)` in bits, and the test checks the shape (non-increasing
-/// on `[0.5, 1]`, symmetric) independently of the value.
+/// entropy `h(1 - q)` in bits — `h(0.1) = 0.4689955935892812…` — and the
+/// anchor is its correct 4-decimal rounding, `0.4690`. The test checks the
+/// shape (non-increasing on `[0.5, 1]`, symmetric) independently of the value,
+/// and the log-base diagnostic: the natural-log value at quality `0.9` is
+/// `0.3250829733914482`, `0.1439` from the anchor, outside the band by three
+/// orders of magnitude.
 #[test]
 fn g7_1_bits_required_at_quality_nine_tenths_and_monotone() {
     let h = bits_required(0.9).expect("0.9 is a channel quality");
     let exact = -(0.1_f64 * 0.1_f64.log2() + 0.9_f64 * 0.9_f64.log2());
+    let natural_log = -(0.1_f64 * 0.1_f64.ln() + 0.9_f64 * 0.9_f64.ln());
     println!(
         "G7.1 H(a*|o) at quality 0.9 = {h:.17} (binary entropy h(0.1) = {exact:.17}); \
-         required 0.4688 to 1e-4; |h - 0.4688| = {:.6e}",
-        (h - 0.4688).abs()
+         required 0.4690 to 1e-4; |h - 0.4690| = {:.6e}; natural-log value = {natural_log:.16}, \
+         {:.6} from the anchor",
+        (h - 0.4690).abs(),
+        (natural_log - 0.4690).abs()
     );
 
     // Shape: as the channel approaches perfection H -> 0, so on [0.5, 1] the
@@ -74,10 +81,15 @@ fn g7_1_bits_required_at_quality_nine_tenths_and_monotone() {
         "G7.1: H(a*|o) is not symmetric in quality"
     );
     assert!(
-        (h - 0.4688).abs() <= 1e-4,
-        "G7.1: H(a*|o) at quality 0.9 is {h:.17}, which is {:.6e} from 0.4688, \
+        (h - 0.4690).abs() <= 1e-4,
+        "G7.1: H(a*|o) at quality 0.9 is {h:.17}, which is {:.6e} from 0.4690, \
          outside the required 1e-4 band",
-        (h - 0.4688).abs()
+        (h - 0.4690).abs()
+    );
+    // The base is pinned to bits: the natural-log value cannot pass the band.
+    assert!(
+        (natural_log - 0.4690).abs() > 1e-4,
+        "G7.1: the natural-log diagnostic no longer distinguishes the base"
     );
 }
 
@@ -210,17 +222,20 @@ fn g7_3_half_widths_shrink_as_n_minus_half() {
 }
 
 // ---------------------------------------------------------------------------
-// G7.4 — posterior-mean error estimate vs truth at n = 4000, <= 2e-4.
+// G7.4 — posterior-mean error estimate vs truth at n = 4000, exact rational.
 // ---------------------------------------------------------------------------
 
 /// **G7.4** The Beta(1, 1) posterior mean `(a0 + k) / (a0 + b0 + n)` of
-/// Thm 7.3 against the true error rate `e = 0.07` at `n = 4000`, required
-/// `<= 2e-4`.
+/// Thm 7.3 against the true error rate `e = 0.07` at `n = 4000`: the estimate
+/// is exactly `281/4002`, hence the deviation is the fixed rational
+/// `43/200100 = 2.1489255372313844e-4`, to `1e-15`.
 ///
 /// The deterministic centring of the label stream is `k = n * e = 280`
 /// disagreements; the posterior mean there is the exact expectation
 /// `E[(a0 + k) / (a0 + b0 + n)] = (a0 + n e) / (a0 + b0 + n)`, so this test is
-/// seed-free.
+/// seed-free. The deviation is a deterministic prior bias
+/// `(a0(1 - p) - b0 p) / (a0 + b0 + n)` with `a0 = b0 = 1`; pinning that exact
+/// rational is strictly stronger than any ceiling.
 #[test]
 fn g7_4_posterior_mean_error_estimate_vs_truth_at_n_4000() {
     let n = 4_000_u32;
@@ -235,9 +250,12 @@ fn g7_4_posterior_mean_error_estimate_vs_truth_at_n_4000() {
     let estimate = posterior.mean();
     let deviation = (estimate - truth).abs();
     let expectation = (1.0 + truth * n as f64) / (2.0 + n as f64);
+    let pinned = 43.0 / 200_100.0;
     println!(
         "G7.4 n={n} k={errors} posterior_mean={estimate:.17} expectation={expectation:.17} \
-         truth={truth} |deviation|={deviation:.17e} required <= 2e-4"
+         truth={truth} |deviation|={deviation:.17e} required 43/200100 = {pinned:.17e} to 1e-15; \
+         |deviation - 43/200100| = {:.3e}",
+        (deviation - pinned).abs()
     );
     assert_eq!(posterior.samples(), n as u64);
     assert!(
@@ -245,9 +263,13 @@ fn g7_4_posterior_mean_error_estimate_vs_truth_at_n_4000() {
         "G7.4: the posterior mean at k = n e must equal the exact expectation"
     );
     assert!(
-        deviation <= 2e-4,
-        "G7.4: posterior mean {estimate:.17} is {deviation:.6e} from {truth}, \
-         above the required 2e-4"
+        (estimate - 281.0 / 4002.0).abs() <= 1e-15,
+        "G7.4: the posterior mean at n = 4000, k = 280 must be exactly 281/4002"
+    );
+    assert!(
+        (deviation - pinned).abs() <= 1e-15,
+        "G7.4: deviation {deviation:.17e} is {:.3e} from the pinned rational 43/200100 = {pinned:.17e}",
+        (deviation - pinned).abs()
     );
 }
 
