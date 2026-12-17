@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
-          components: rustfmt
+          components: rustfmt, clippy
       - name: Check formatting
         shell: bash
         run: |-
@@ -30,8 +30,12 @@ jobs:
             done <<< "$output"
             exit "$status"
           fi
+      - name: Lint unified model
+        run: cargo clippy --package soul-model --all-targets -- -D warnings
       - name: Test unified model
         run: cargo test --package soul-model
+      - name: Print Stage 8 measured acceptance metrics
+        run: cargo test --package soul-model --test meta_cognition_stage8_acceptance -- --nocapture
       - name: Test active inference
         run: cargo test --package active-inference
       - name: Test the emotion engine (single authoritative root copy)

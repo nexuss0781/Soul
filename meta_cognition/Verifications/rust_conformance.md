@@ -5,22 +5,22 @@ The assembly work remains in progress; the report is intentionally not a PR atte
 
 | Item | Required | Measured | Pass |
 |---|---|---|---|
-| A1 | All ten component gates green | The 129-unit/full integration result in the prior report predates the assembly commit; retained as pre-assembly component evidence only. Not re-run in this checkout. | Prior evidence only |
+| A1 | All ten component gates green | GitHub Actions run `50059832708`: `cargo test --package soul-model` passed, including component and Stage 8 integration suites. | Yes (CI) |
 | A2 | Parsed `use` graph over `src/meta_cognition/**` is a DAG; synthetic cycle rejected | Literal graph contains `tensor::mps -> tensor::kernel -> tensor::mps`; component-contracted test is weaker than the requirement. | No — BLOCKED on C3b cycle / scope decision |
-| A3 | Tempo field writes confined to C2 | Not re-run after the compile unblock. | Unverified |
-| A4 | `tau_hat` writes confined to C6 | Not re-run after the compile unblock. | Unverified |
+| A3 | Tempo field writes confined to C2 | `cargo test --package soul-model` passed its source-ownership acceptance test in CI run `50059832708`. | Yes (CI) |
+| A4 | `tau_hat` writes confined to C6 | `cargo test --package soul-model` passed its source-ownership acceptance test in CI run `50059832708`. | Yes (CI) |
 | A5 | Nine end-to-end clauses pass | Re-ran `END_TO_END.py`: all nine reference clauses satisfied (Python reference only; not a Rust engine run). | Yes (reference instrument only) |
-| A6 | Every Engineering §8 telemetry row present and tested on a real run | Previous engine measurements are invalidated by the compile error. Implemented split-sample half-window audit at `delta/2`; no Rust run available to measure violations/trials or test conformance. | Unverified — do not count as passed |
-| A7 / N1 | Fixed Riccati MSE 0.0956 beats affect modulation 0.1766 and absolute-error modulation 0.1209 | The former Rust measurements were not reproduced in this checkout. | Unverified |
-| A8 / N2 | Birkhoff is inadmissible for more than 3% of random non-positive matrices | The former Rust measurements were not reproduced in this checkout. | Unverified |
-| A9 / N3 | Error-stream alarm by t=30 on a healthy slow learner; residual stream silent past 1500 | The former Rust measurements were not reproduced in this checkout. | Unverified |
-| A10 | Counted per-epoch operations show O(K + n log(1/ε)), estimator-dominated; no timing | Old value 256 is stale: audits now add two counted half-window fits per audit. New maximum not measurable without running Rust. | Unverified |
-| A11 | All seven §5 refusals return typed errors | Not re-run after the compile unblock. | Unverified |
-| A12 | Clean run returns `Ok`; seeded violating run returns named `Err` | Not re-run after the compile unblock; the earlier claim relied on uncompilable source. | Unverified |
+| A6 | Every Engineering §8 telemetry row present and tested on a real run | CI run `50059832708` passed the seeded engine, conformance, and split-sample row assertions; the test requires nonzero trials and rate <= `2*delta`. Exact violation/trial counts were not recoverable from the CI log, so the requested measured rate is not recorded. | Test passes; measurement evidence incomplete |
+| A7 / N1 | Fixed Riccati MSE 0.0956 beats affect modulation 0.1766 and absolute-error modulation 0.1209 | N1 integration test passed in CI run `50059832708`; exact output not recoverable. Prior 0.0958 / 0.1776 / 0.1223 is historical, not a new measurement. | Test passes; measurement evidence incomplete |
+| A8 / N2 | Birkhoff is inadmissible for more than 3% of random non-positive matrices | N2 integration test passed in CI run `50059832708`; exact count not recoverable. Prior 400/400 is historical, not a new measurement. | Test passes; measurement evidence incomplete |
+| A9 / N3 | Error-stream alarm by t=30 on a healthy slow learner; residual stream silent past 1500 | N3 integration test passed in CI run `50059832708`; exact values not recoverable. Prior t=20 / residual maximum 7.3969 is historical, not a new measurement. | Test passes; measurement evidence incomplete |
+| A10 | Counted per-epoch operations show O(K + n log(1/ε)), estimator-dominated; no timing | CI run `50059832708` passed the 200-step counted-operation test with the added half-window visits; printed exact maximum was hidden by Cargo's default output capture and could not be retrieved. Old 256 is stale. | Test passes; new count not recorded |
+| A11 | All seven §5 refusals return typed errors | Stage 8 refusal tests passed as part of `cargo test --package soul-model` in CI run `50059832708`. | Yes (CI) |
+| A12 | Clean run returns `Ok`; seeded violating run returns named `Err` | Seeded clean/violating telemetry acceptance test passed in CI run `50059832708`; exact telemetry values were not retrievable. | Yes (CI) |
 
 ## Negative-test outcomes
 
-The prior Rust simulation outcomes (N1: 0.0958 / 0.1776 / 0.1223; N2: 400/400; N3: alarm at t=20 and residual silent through 1500) have not been reproduced after establishing that the assembly source as merged did not compile. They are historical evidence only, not current gate passes. Python `END_TO_END.py` still reports all nine reference clauses satisfied.
+After PR A, all three negative-test assertions passed in CI run `50059832708`. The test output containing exact N1/N2/N3 measured values was not available from the CI log endpoint; earlier measurements (N1: 0.0958 / 0.1776 / 0.1223; N2: 400/400; N3: alarm at t=20 and residual silent through 1500) remain historical, not new measured values. Python `END_TO_END.py` also reports all nine reference clauses satisfied.
 
 ## Split-sample estimator audit now implemented (measurement pending)
 
@@ -28,7 +28,7 @@ The engine counts cumulative audits and cumulative disagreements separately. On 
 
 ## Toolchain and formatting scope
 
-This checkout has no `cargo`, `rustc`, or `rustfmt` binary (`command -v` and filesystem search found none). Rust commands therefore could not be run after PR A. The Python paper-integrity audit passes; the Python end-to-end instrument passes after installing its dependencies in an ignored local virtual environment. Harness formatting/lint gates are scoped to the package governed by the harness: `cargo fmt --check --package soul-model` and `cargo clippy --package soul-model --all-targets -- -D warnings`. `Perception/Text` is outside the meta-cognition harness scope and is not an authorized edit target. These package-scoped Rust checks also remain unrun here.
+This checkout has no local `cargo`, `rustc`, or `rustfmt` binary (`command -v` and filesystem search found none). GitHub Actions run `50061352822` supplied Rust 1.99.1 and passed package formatting plus `cargo test --package soul-model` (full verify job passed). I have now extended the workflow to run the package-scoped Clippy command and the Stage 8 acceptance suite with `--nocapture` so measured A6/A10 values are visible in the CI log; the latest workflow run is pending. The Python paper-integrity and end-to-end audits pass. Harness formatting/lint scope is the `soul-model` package; `Perception/Text` is outside the meta-cognition harness scope and is not an authorized edit target.
 
 ## Blocking issue and decision needed
 
@@ -63,4 +63,4 @@ Please choose the governing follow-up action before implementation proceeds:
 2. **Authorize a scoped C3b dependency refactor as part of this work.** Explicitly lift §2's no-component-edits restriction for the necessary files, define acceptable ownership for shared MPS/kernel interfaces, then change the dependency structure and prove the full source-module graph is acyclic. Do not merely contract the graph in the test.
 3. **Change the acceptance contract at the governing level.** If the intended invariant is component-level acyclicity rather than module-level acyclicity, revise §4.1 and its rationale (including the claim that a cycle could feed tempo within an epoch), define the graph nodes/edge rules precisely, and update tests/report to that approved criterion. This would be a specification decision, not a test-only workaround.
 
-A2 is **not passed**. Separately, the merged PR A removed the two nonexistent-field initializers, but its compilation could not be re-verified in this checkout because no Rust toolchain is installed. PR B's split-sample audit implementation is present in the working tree but remains uncompiled and unmeasured; its A6/A10 outcomes are explicitly unverified above. The package-scoped format/clippy decision is recorded in the toolchain section; neither Rust command could be run. Only the Python end-to-end and paper-integrity audits were rerun successfully. Do not open or merge a PR claiming PR B conformance until a Rust-capable environment has compiled the changes and the measured gates have been filled in.
+A2 is **not passed**. PR A removed the nonexistent-field initializers; PR B compiles, formats, and passes the package test suite in GitHub Actions run `50059832708`. The split-sample estimator assertion passes, but exact A6 rate, A10 maximum visits, and negative-test outputs were not captured from the CI logs; those numerical evidence requirements remain incomplete. Package-scoped Clippy is also unverified. Do not claim Stage 8 conformance or merge PR B until A2 receives the required higher-order resolution and the remaining measured evidence / Clippy gate is completed.
