@@ -31,7 +31,7 @@ fn stage8_engine_returns_action_and_telemetry_together() {
     .unwrap();
     let mut last = None;
     let mut max_estimator_visits = 0;
-    for t in 0..64 {
+    for t in 0..200 {
         let x = if t % 2 == 0 { 0.4 } else { -0.4 };
         let evidence = LogEvidence::new([0.4, -0.2, -0.3]).unwrap();
         let result = engine
@@ -47,7 +47,8 @@ fn stage8_engine_returns_action_and_telemetry_together() {
         last = Some(result);
     }
     let output = last.unwrap();
-    assert_eq!(output.action.epoch, 64);
+    assert_eq!(output.action.epoch, 200);
+    assert!(output.telemetry.estimator_samples > 0, "at least one split-sample audit must run");
     assert_eq!(output.operations.temper_flops, 7 * 3);
     println!(
         "A10 counted operations K=3: temper_flops={}, max estimator sample visits={max_estimator_visits}, effort scalar ops={}",
@@ -477,9 +478,16 @@ telemetry_row_test!(
 );
 telemetry_row_test!(
     row_estimator_violations,
-    |t: &soul_model::meta_cognition::telemetry::Telemetry| t.estimator_violations as f64
-        / t.estimator_samples as f64
-        <= 2.0 * t.delta
+    |t: &soul_model::meta_cognition::telemetry::Telemetry| {
+        let rate = t.estimator_violations as f64 / t.estimator_samples as f64;
+        println!(
+            "split-sample estimator audit: violations={}, trials={}, rate={rate:.6}, limit={:.6}",
+            t.estimator_violations,
+            t.estimator_samples,
+            2.0 * t.delta
+        );
+        t.estimator_samples > 0 && rate <= 2.0 * t.delta
+    }
 );
 telemetry_row_test!(
     row_tau_and_bracket,

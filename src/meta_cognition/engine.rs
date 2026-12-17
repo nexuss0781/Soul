@@ -99,6 +99,8 @@ pub struct Engine<const K: usize> {
     min_lambda: f64,
     max_lambda: f64,
     confidence_labels: Vec<(f64, bool)>,
+    estimator_violations: usize,
+    estimator_audit_trials: usize,
 }
 
 impl<const K: usize> Engine<K> {
@@ -156,6 +158,8 @@ impl<const K: usize> Engine<K> {
             min_lambda: lambda,
             max_lambda: lambda,
             confidence_labels: Vec::new(),
+            estimator_violations: 0,
+            estimator_audit_trials: 0,
         })
     }
 
@@ -253,6 +257,37 @@ impl<const K: usize> Engine<K> {
             half_width: 1.0,
             iterations: 0,
         });
+        let mut estimator_sample_visits = if estimator_refit {
+            self.samples.len().saturating_mul(
+                (estimate.iterations as usize)
+                    .saturating_mul(2)
+                    .saturating_add(6),
+            )
+        } else {
+            0
+        };
+        // Audit estimator coverage without access to the unknown population mean:
+        // compare disjoint half-window certificates at level delta/2. Each audit
+        // needs at least 32 observations per half and runs once per 100 epochs.
+        if self.samples.len() >= 64 && self.epoch > 0 && self.epoch.is_multiple_of(100) {
+            let midpoint = self.samples.len() / 2;
+            let audit_estimator = SaturatingEstimator::new(self.delta / 2.0)?;
+            let first = audit_estimator.fit(&self.samples[..midpoint])?;
+            let second = audit_estimator.fit(&self.samples[midpoint..])?;
+            estimator_sample_visits = estimator_sample_visits
+                .saturating_add(midpoint.saturating_mul(
+                    (first.iterations as usize).saturating_mul(2).saturating_add(6),
+                ))
+                .saturating_add((self.samples.len() - midpoint).saturating_mul(
+                    (second.iterations as usize).saturating_mul(2).saturating_add(6),
+                ));
+            self.estimator_audit_trials += 1;
+            if (first.location - second.location).abs()
+                > first.half_width + second.half_width
+            {
+                self.estimator_violations += 1;
+            }
+        }
         // 8–9: report affect and calibrated confidence.
         let affect = Affect::report(&self.belief, &self.alarm);
         let margin = self.belief.margin().abs();
@@ -284,15 +319,7 @@ impl<const K: usize> Engine<K> {
         let ece = expected_calibration_error(&self.confidence_labels);
         let operations = OperationCount {
             temper_flops: K.saturating_mul(7),
-            estimator_sample_visits: if !estimator_refit {
-                0
-            } else {
-                self.samples.len().saturating_mul(
-                    (estimate.iterations as usize)
-                        .saturating_mul(2)
-                        .saturating_add(6),
-                )
-            },
+            estimator_sample_visits,
             effort_scalar_ops: 9,
         };
         let telem = Telemetry {
@@ -323,8 +350,8 @@ impl<const K: usize> Engine<K> {
             glr_statistic,
             window_w: usize::MAX,
             delay: 0,
-            estimator_violations: usize::from(estimate.location.abs() > estimate.half_width),
-            estimator_samples: self.samples.len(),
+            estimator_violations: self.estimator_violations,
+            estimator_samples: self.estimator_audit_trials,
             delta: self.delta,
             tau_hat: self.calibrator.tau(),
             tau_bracket: if self.calibrator.is_default() {
