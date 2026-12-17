@@ -9,7 +9,7 @@ All twelve items are measured below with their provenance. Sign-off is **CONFORM
 | A3 | Tempo field writes confined to C2 | GitHub Actions run `50066943127`: source-ownership acceptance test passed in debug and release | Yes (CI) |
 | A4 | `tau_hat` writes confined to C6 | GitHub Actions run `50066943127`: source-ownership acceptance test passed in debug and release | Yes (CI) |
 | A5 | Nine end-to-end clauses pass | `END_TO_END.py`: all nine reference clauses satisfied; false alarm `0.0488`, estimator violations `0.0462`, residual GLR maximum `6.97`, fitted tau `23.80` | Yes |
-| A6 | Every Engineering §8 telemetry row present and tested on a real run | Run `50066943127`: split-sample audit **0 violations / 21 trials = `0.000000`**, limit `2δ = 0.200000`. All 21 §8 rows exercised against the seeded 5 000-epoch run; measured ECE `0.002057`; `is_conformant()` returned `Ok(())` | Yes (CI) |
+| A6 | Every Engineering §8 telemetry row present and tested on a real run | Run `50066943127`: split-sample audit **0 violations / 49 trials = `0.000000`**, limit `2δ = 0.200000`. The 49 is exact: the audit fires on `epoch % 100 == 0` before `epoch += 1`, over 5 000 epochs, so at epochs 100 … 4 900; `instruments/audit_count.py` re-derives it from `AcceptanceRng(77)` and `estimator.rs` and reports the tightest decision's margin as `−0.0818`, nowhere near the threshold. All 21 §8 rows exercised against the seeded 5 000-epoch run; measured ECE `0.002057`; `is_conformant()` returned `Ok(())` | Yes (CI) |
 | A7 / N1 | Fixed Riccati MSE `0.0956` beats arousal-scaled `0.1766` and `‖e‖`-proportional `0.1209` | Run `50066943127`, T = 200 000: **`0.0958 / 0.1776 / 0.1223`** | Yes |
 | A8 / N2 | Birkhoff inadmissible on `>3%` of random non-positive matrices | Run `50066943127`: **400/400 (`1.000`)**, required `> 0.03` | Yes |
 | A9 / N3 | Error-stream alarms by `t=30`; residual stream silent past 1500 | Run `50066943127`: error alarm at epoch **20**; residual maximum **7.3969**, silent through 1 500 epochs and two switches | Yes |
@@ -91,7 +91,8 @@ union bound, no independence required:  P(violation) ≤ δ + δ = 2δ
 Exactly the row's existing threshold. **No new parameter; no threshold moved.** Below
 64 samples Thm 5.2's precondition does not hold, so nothing is counted — and the test
 now asserts the trial count is **nonzero**, which is what stops a skipped audit from
-becoming a silent pass. Measured: `0 / 21 = 0.000000 ≤ 0.200000`.
+becoming a silent pass. Measured: `0 / 49 = 0.000000 ≤ 0.200000`, re-derived
+independently by `instruments/audit_count.py` (tightest margin `−0.0818`).
 
 ## Refusals
 
