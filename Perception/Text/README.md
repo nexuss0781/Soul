@@ -58,8 +58,8 @@ preserved verbatim. `load` caps bytes read at the maximum possible file size + 1
 
 This crate is a workspace member, **not wired into SoulModel**. There is no
 symbols manifest entry yet: the specification makes that conditional on wiring.
-The repository has no `SPECS/memory.md`; this document records the store contract
-without inventing an integration. No changes to affect, inference or memory.
+`SPECS/TEXT_PERCEPTION.md` delegates the store contract to this document, which
+records it without inventing an integration. No changes to affect, inference or memory.
 
 ## Verification
 
