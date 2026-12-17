@@ -156,8 +156,6 @@ impl<const K: usize> Engine<K> {
             min_lambda: lambda,
             max_lambda: lambda,
             confidence_labels: Vec::new(),
-            estimator_violations: 0,
-            estimator_audit_trials: 0,
         })
     }
 
