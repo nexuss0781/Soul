@@ -190,11 +190,15 @@ fn module_use_graph_is_acyclic_and_rejects_a_synthetic_cycle() {
             }
         }
     }
-    assert!(edges.contains(&(
-        "root::detector".into(),
-        "root::detector::windowed".into()
-    )), "pub use edges must be included in the module graph");
-    println!("A2 module graph: {} nodes, {} import edges", modules.len(), edges.len());
+    assert!(
+        edges.contains(&("root::detector".into(), "root::detector::windowed".into())),
+        "pub use edges must be included in the module graph"
+    );
+    println!(
+        "A2 module graph: {} nodes, {} import edges",
+        modules.len(),
+        edges.len()
+    );
     assert!(!acyclic(&[
         ("a".into(), "b".into()),
         ("b".into(), "a".into())
@@ -371,7 +375,10 @@ fn clean_run_telemetry() -> soul_model::meta_cognition::telemetry::Telemetry {
             saw_change_point |= output.action.change_point;
             final_telemetry = Some(output.telemetry);
         }
-        assert!(saw_change_point, "one change point should trigger teacher refit");
+        assert!(
+            saw_change_point,
+            "one change point should trigger teacher refit"
+        );
         final_telemetry.expect("the seeded run should produce a final telemetry row")
     })
     .clone()
