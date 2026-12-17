@@ -526,7 +526,7 @@ The paper's §1.5 demands that every equality-type claim report its residual. Th
 | `gain_rowsum_spread` | Cor 8.8(a) | `≤1e-12` or the gain is rejected |
 | `alarm_rate` | Thm 6.2 | `≤α` |
 | `glr_statistic`, `window_W` | Prop 6.8 | capture `≥99%` when `W≥delay` |
-| `estimator_violations` | Thm 5.2 | `≤2δ` |
+| `estimator_violations` | Thm 5.2 | `violations/audits ≤ 2δ`, where an audit splits the window in half, fits each half at level `δ/2`, and counts a violation iff `\|m̂₁−m̂₂\| > h₁+h₂` (union bound: each half fails with prob `≤ δ`, so the rate is `≤ 2δ` — the same constant, no new parameter). Audits require `n ≥ 64`; below that Thm 5.2's precondition does not hold and nothing is counted |
 | `tau_hat`, `tau_bracket` | Thm 7.9 | refit on change |
 | `tau_is_hardcoded` | Thm 7.12 | must be `false` — a formula exists, but drift makes the true value regime-dependent, so the engine refits and checks the refit against the ceiling `(2−λ)/λ` |
 | `tau_ceiling_residual` | Thm 7.12, Cor 7.14 | `(2−λ)/λ − τ̂ ≥ 0`; the residual *is* the drift penalty, so it is diagnostic rather than noise |
