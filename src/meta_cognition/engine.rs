@@ -288,9 +288,7 @@ impl<const K: usize> Engine<K> {
                 .saturating_add(first_visits)
                 .saturating_add(second_visits);
             self.estimator_audit_trials += 1;
-            if (first.location - second.location).abs()
-                > first.half_width + second.half_width
-            {
+            if (first.location - second.location).abs() > first.half_width + second.half_width {
                 self.estimator_violations += 1;
             }
         }
