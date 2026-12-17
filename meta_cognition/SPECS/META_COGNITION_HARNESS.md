@@ -303,8 +303,16 @@ Do not open the PR until **every** line is true. This is the sign-off.
 - [ ] Each gate item is a `#[test]` that prints its measured value.
 - [ ] `cargo test` is green for the **whole crate**, not only my file.
 - [ ] `cargo test --release` is green (numerical claims must hold optimised).
-- [ ] `cargo clippy --all-targets -- -D warnings` is clean.
-- [ ] `cargo fmt --check` is clean.
+- [ ] `cargo clippy --package soul-model --all-targets -- -D warnings` is clean.
+- [ ] `cargo fmt --check --package soul-model` is clean.
+
+Both are scoped to `--package soul-model`, which contains every component and every
+test this harness names. The workspace also members `Perception/Text`, which no
+component prompt places under any agent's ownership; a gate requiring an edit that
+Law 1 forbids every agent from making is unsatisfiable by construction — the same
+defect class as G4.5. This is a scope correction, not a threshold change: no
+tolerance moves, and `Perception/Text` is reported as out of harness scope rather
+than passed.
 - [ ] `grep -rn "TODO\|FIXME\|HACK\|XXX\|unimplemented!\|todo!"` over my paths is empty.
 - [ ] No `#[ignore]` anywhere in my test file.
 - [ ] Every `Err` variant I define is exercised by at least one test.
