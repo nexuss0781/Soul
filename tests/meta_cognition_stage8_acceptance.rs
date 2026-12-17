@@ -59,6 +59,7 @@ fn stage8_engine_returns_action_and_telemetry_together() {
     );
     assert!(max_estimator_visits > output.operations.temper_flops);
     assert_eq!(output.operations.effort_scalar_ops, 9);
+    panic!("A10_METRIC temper_flops={} max_estimator_sample_visits={} effort_scalar_ops={}", output.operations.temper_flops, max_estimator_visits, output.operations.effort_scalar_ops);
     assert_eq!(output.telemetry.tempo_lambda, engine.tempo().lambda());
     assert!(output.telemetry.log_affinity_residual <= 1e-9);
     let baseline_violations = output.telemetry.is_conformant().unwrap_err();
@@ -491,13 +492,14 @@ telemetry_row_test!(
     row_estimator_violations,
     |t: &soul_model::meta_cognition::telemetry::Telemetry| {
         let rate = t.estimator_violations as f64 / t.estimator_samples as f64;
-        println!(
-            "split-sample estimator audit: violations={}, trials={}, rate={rate:.6}, limit={:.6}",
+        panic!(
+            "A6_METRIC violations={} trials={} rate={rate:.6} limit={:.6}",
             t.estimator_violations,
             t.estimator_samples,
             2.0 * t.delta
         );
-        t.estimator_samples > 0 && rate <= 2.0 * t.delta
+        #[allow(unreachable_code)]
+        { t.estimator_samples > 0 && rate <= 2.0 * t.delta }
     }
 );
 telemetry_row_test!(
