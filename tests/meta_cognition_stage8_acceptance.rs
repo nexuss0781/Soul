@@ -61,9 +61,7 @@ fn stage8_engine_returns_action_and_telemetry_together() {
     assert_eq!(output.operations.effort_scalar_ops, 9);
     panic!(
         "A10_METRIC temper_flops={} max_estimator_sample_visits={} effort_scalar_ops={}",
-        output.operations.temper_flops,
-        max_estimator_visits,
-        output.operations.effort_scalar_ops
+        output.operations.temper_flops, max_estimator_visits, output.operations.effort_scalar_ops
     );
     assert_eq!(output.telemetry.tempo_lambda, engine.tempo().lambda());
     assert!(output.telemetry.log_affinity_residual <= 1e-9);
