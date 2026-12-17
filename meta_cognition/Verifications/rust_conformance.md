@@ -5,24 +5,30 @@ The assembly work remains in progress; the report is intentionally not a PR atte
 
 | Item | Required | Measured | Pass |
 |---|---|---|---|
-| A1 | All ten component gates green | `cargo test --package soul-model --tests` before assembly: 129 unit tests plus all C1–C9, C3b, memory, and unified integration suites passed | Yes |
-| A2 | Parsed `use` graph over `src/meta_cognition/**` is a DAG; synthetic cycle rejected | The literal module-level graph contains `tensor::mps -> tensor::kernel -> tensor::mps`. Contracting nested modules to component owners makes the test pass, but does not satisfy the prompt's explicit module-level DAG criterion. | No — BLOCKED; the cycle is in the existing C3b component, which Stage 8 may not edit |
-| A3 | Tempo field writes confined to C2 | Source scan found `self.lambda =` only in `tempo.rs` | Yes |
-| A4 | `tau_hat` writes confined to C6 | Source scan found `self.tau_hat =` only in `calibrator.rs` | Yes |
-| A5 | Nine end-to-end clauses pass | `END_TO_END.py`: all clauses satisfied; false alarm 0.0488, estimator violations 0.0462, residual GLR maximum 6.97, fitted tau 23.80 | Yes (reference instrument) |
-| A6 | Every Engineering §8 telemetry row present and tested on a real run | All 21 §8 rows have individual integration tests against one seeded 5,000-epoch teacher-labelled engine run; measured ECE is 0.002057, and the report passes every tolerance, including the independent N1 negative check inside `is_conformant()` | Yes |
-| A7 / N1 | Fixed Riccati MSE 0.0956 beats affect modulation 0.1766 and absolute-error modulation 0.1209 | Rust simulation: 0.0958, 0.1776, 0.1223 (T=200,000) | Yes |
-| A8 / N2 | Birkhoff is inadmissible for more than 3% of random non-positive matrices | 400/400 in current independent random-matrix run; existing C3b gate also passed 400 cases | Yes |
-| A9 / N3 | Error-stream alarm by t=30 on a healthy slow learner; residual stream silent past 1500 | Seeded K=3 learner, two switches at 500/1000: error GLR alarm t=20; residual GLR maximum 7.3969, silent through 1500 | Yes |
-| A10 | Counted per-epoch operations show O(K + n log(1/ε)), estimator-dominated; no timing | For K=3 the measured temper count is 21 flops, maximum estimator sample visits are 256, and effort scalar ops are 9; estimator visits are counted as n·(2·iterations+6) on refit epochs; no wall-clock values are used | Yes |
-| A11 | All seven §5 refusals return typed errors | Stage 8 gate exercises MPS rank and memory, undeclared expansion, undersized window, non-finite log E, insufficient teacher calibration samples, and non-finite tempo accumulator; engine-level calibration refusal also returns `InsufficientSamples` | Yes |
-| A12 | Clean run returns `Ok`; seeded violating run returns named `Err` | The 5,000-epoch teacher-labelled run returns `Ok(())`; the seeded `alarm_rate > alpha` report returns a `Violation { field: "alarm_rate", ... }` | Yes |
+| A1 | All ten component gates green | The 129-unit/full integration result in the prior report predates the assembly commit; retained as pre-assembly component evidence only. Not re-run in this checkout. | Prior evidence only |
+| A2 | Parsed `use` graph over `src/meta_cognition/**` is a DAG; synthetic cycle rejected | Literal graph contains `tensor::mps -> tensor::kernel -> tensor::mps`; component-contracted test is weaker than the requirement. | No — BLOCKED on C3b cycle / scope decision |
+| A3 | Tempo field writes confined to C2 | Not re-run after the compile unblock. | Unverified |
+| A4 | `tau_hat` writes confined to C6 | Not re-run after the compile unblock. | Unverified |
+| A5 | Nine end-to-end clauses pass | Re-ran `END_TO_END.py`: all nine reference clauses satisfied (Python reference only; not a Rust engine run). | Yes (reference instrument only) |
+| A6 | Every Engineering §8 telemetry row present and tested on a real run | Previous engine measurements are invalidated by the compile error. Implemented split-sample half-window audit at `delta/2`; no Rust run available to measure violations/trials or test conformance. | Unverified — do not count as passed |
+| A7 / N1 | Fixed Riccati MSE 0.0956 beats affect modulation 0.1766 and absolute-error modulation 0.1209 | The former Rust measurements were not reproduced in this checkout. | Unverified |
+| A8 / N2 | Birkhoff is inadmissible for more than 3% of random non-positive matrices | The former Rust measurements were not reproduced in this checkout. | Unverified |
+| A9 / N3 | Error-stream alarm by t=30 on a healthy slow learner; residual stream silent past 1500 | The former Rust measurements were not reproduced in this checkout. | Unverified |
+| A10 | Counted per-epoch operations show O(K + n log(1/ε)), estimator-dominated; no timing | Old value 256 is stale: audits now add two counted half-window fits per audit. New maximum not measurable without running Rust. | Unverified |
+| A11 | All seven §5 refusals return typed errors | Not re-run after the compile unblock. | Unverified |
+| A12 | Clean run returns `Ok`; seeded violating run returns named `Err` | Not re-run after the compile unblock; the earlier claim relied on uncompilable source. | Unverified |
 
 ## Negative-test outcomes
 
-- **N1:** fires in the required direction; measured fixed gain is lower than both tested modulations.
-- **N2:** fires in the required direction; Birkhoff's coefficient is unavailable for the sampled non-positive gains and the exact oscillation bound remains active.
-- **N3:** fires both behaviors in the seeded healthy slow-learner simulation: signed error stream alarms at t=20; centered residual stream remains silent through 1500 epochs and two switches.
+The prior Rust simulation outcomes (N1: 0.0958 / 0.1776 / 0.1223; N2: 400/400; N3: alarm at t=20 and residual silent through 1500) have not been reproduced after establishing that the assembly source as merged did not compile. They are historical evidence only, not current gate passes. Python `END_TO_END.py` still reports all nine reference clauses satisfied.
+
+## Split-sample estimator audit now implemented (measurement pending)
+
+The engine counts cumulative audits and cumulative disagreements separately. On each 100-epoch audit boundary, when the retained window has at least 64 samples, it splits that window into disjoint halves, fits both halves with `SaturatingEstimator::new(delta / 2.0)`, and records a violation exactly when `abs(m1 - m2) > h1 + h2`. No audit below 64 samples is counted as a trial. Telemetry reports `estimator_violations / estimator_audit_trials`; the conformance threshold remains exactly `2 * delta`. The acceptance test now requires a nonzero trial count and prints the observed rate and limit. Operation counting includes the main fit plus both half-window fits on audit epochs. This implementation has not been compiled or measured yet; no measured rate or updated A10 maximum is available.
+
+## Toolchain and formatting scope
+
+This checkout has no `cargo`, `rustc`, or `rustfmt` binary (`command -v` and filesystem search found none). Rust commands therefore could not be run after PR A. The Python paper-integrity audit passes; the Python end-to-end instrument passes after installing its dependencies in an ignored local virtual environment. Harness formatting/lint gates are scoped to the package governed by the harness: `cargo fmt --check --package soul-model` and `cargo clippy --package soul-model --all-targets -- -D warnings`. `Perception/Text` is outside the meta-cognition harness scope and is not an authorized edit target. These package-scoped Rust checks also remain unrun here.
 
 ## Blocking issue and decision needed
 
@@ -57,4 +63,4 @@ Please choose the governing follow-up action before implementation proceeds:
 2. **Authorize a scoped C3b dependency refactor as part of this work.** Explicitly lift §2's no-component-edits restriction for the necessary files, define acceptable ownership for shared MPS/kernel interfaces, then change the dependency structure and prove the full source-module graph is acyclic. Do not merely contract the graph in the test.
 3. **Change the acceptance contract at the governing level.** If the intended invariant is component-level acyclicity rather than module-level acyclicity, revise §4.1 and its rationale (including the claim that a cycle could feed tempo within an epoch), define the graph nodes/edge rules precisely, and update tests/report to that approved criterion. This would be a specification decision, not a test-only workaround.
 
-Until one of those decisions is made, A2 is **not passed**, and no PR/sign-off should claim Stage 8 conformance. The contracted-graph test currently passes (synthetic cross-component cycle rejected), as do the full debug and release Rust suites, `cargo fmt --check`, Clippy with `-D warnings`, and the two Python audits. Those results do not resolve A2's mismatch with the stated acceptance criterion.
+A2 is **not passed**. Separately, the merged PR A removed the two nonexistent-field initializers, but its compilation could not be re-verified in this checkout because no Rust toolchain is installed. PR B's split-sample audit implementation is present in the working tree but remains uncompiled and unmeasured; its A6/A10 outcomes are explicitly unverified above. The package-scoped format/clippy decision is recorded in the toolchain section; neither Rust command could be run. Only the Python end-to-end and paper-integrity audits were rerun successfully. Do not open or merge a PR claiming PR B conformance until a Rust-capable environment has compiled the changes and the measured gates have been filled in.
