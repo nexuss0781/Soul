@@ -274,13 +274,15 @@ impl<const K: usize> Engine<K> {
             let audit_estimator = SaturatingEstimator::new(self.delta / 2.0)?;
             let first = audit_estimator.fit(&self.samples[..midpoint])?;
             let second = audit_estimator.fit(&self.samples[midpoint..])?;
+            let first_visits = midpoint.saturating_mul(
+                (first.iterations as usize).saturating_mul(2).saturating_add(6),
+            );
+            let second_visits = (self.samples.len() - midpoint).saturating_mul(
+                (second.iterations as usize).saturating_mul(2).saturating_add(6),
+            );
             estimator_sample_visits = estimator_sample_visits
-                .saturating_add(midpoint.saturating_mul(
-                    (first.iterations as usize).saturating_mul(2).saturating_add(6),
-                ))
-                .saturating_add((self.samples.len() - midpoint).saturating_mul(
-                    (second.iterations as usize).saturating_mul(2).saturating_add(6),
-                ));
+                .saturating_add(first_visits)
+                .saturating_add(second_visits);
             self.estimator_audit_trials += 1;
             if (first.location - second.location).abs()
                 > first.half_width + second.half_width
