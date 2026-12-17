@@ -131,10 +131,8 @@ fn module_use_graph_is_acyclic_and_rejects_a_synthetic_cycle() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/meta_cognition");
     let mut modules = HashMap::new();
     walk(&root, &root, &mut modules);
-    // The theorem's graph is the component graph, not private implementation
-    // helpers. Scan every source file, then contract nested modules to their
-    // owning top-level component; this prevents C3b's MPS/kernel helper cycle
-    // from being mistaken for a feedback path between theorem components.
+    // This is the literal Rust source-module graph: preserve nested modules
+    // and all direct imports, including re-exports, without contracting nodes.
     let mut edges = Vec::new();
     for (module, path) in &modules {
         let src = std::fs::read_to_string(path).unwrap();
@@ -146,8 +144,9 @@ fn module_use_graph_is_acyclic_and_rejects_a_synthetic_cycle() {
         let mut pending = String::new();
         for line in src.lines().map(str::trim) {
             if pending.is_empty()
-                && (line.starts_with("use super::")
-                    || line.starts_with("use crate::meta_cognition::"))
+                && (line.starts_with("use ")
+                    || line.starts_with("pub use ")
+                    || line.starts_with("pub(crate) use "))
             {
                 pending.push_str(line);
             } else if !pending.is_empty() {
@@ -159,40 +158,33 @@ fn module_use_graph_is_acyclic_and_rejects_a_synthetic_cycle() {
             }
         }
         for statement in statements {
-            let imports = statement
-                .strip_prefix("use super::")
-                .map(|x| (parent.as_str(), x))
-                .or_else(|| {
-                    statement
-                        .strip_prefix("use crate::meta_cognition::")
-                        .map(|x| ("root", x))
-                });
-            if let Some((base, tail)) = imports {
-                for token in tail.trim_end_matches(';').split([',', '{', '}', ' ']) {
-                    let first = token.split("::").next().unwrap_or("");
-                    if first.is_empty() || first == "*" {
-                        continue;
-                    }
-                    let target = if base == "root" {
-                        format!("root::{first}")
-                    } else {
-                        format!("{base}::{first}")
-                    };
-                    if modules.contains_key(&target) {
-                        let owner = |path: &str| {
-                            path.strip_prefix("root::")
-                                .unwrap_or(path)
-                                .split("::")
-                                .next()
-                                .unwrap_or(path)
-                                .to_owned()
-                        };
-                        let source_component = owner(module);
-                        let target_component = owner(&target);
-                        if source_component != target_component {
-                            edges.push((source_component, target_component));
-                        }
-                    }
+            let import = statement
+                .strip_prefix("pub(crate) use ")
+                .or_else(|| statement.strip_prefix("pub use "))
+                .or_else(|| statement.strip_prefix("use "));
+            let Some(import) = import else {
+                continue;
+            };
+            let (base, tail) = if let Some(tail) = import.strip_prefix("super::") {
+                (parent.as_str(), tail)
+            } else if let Some(tail) = import.strip_prefix("crate::meta_cognition::") {
+                ("root", tail)
+            } else if let Some(tail) = import.strip_prefix("self::") {
+                (module.as_str(), tail)
+            } else {
+                (module.as_str(), import)
+            };
+            for token in tail
+                .trim_end_matches(';')
+                .split([',', '{', '}', ' '])
+            {
+                let first = token.split("::").next().unwrap_or("");
+                if first.is_empty() || first == "*" {
+                    continue;
+                }
+                let target = format!("{base}::{first}");
+                if modules.contains_key(&target) {
+                    edges.push((module.clone(), target));
                 }
             }
         }
