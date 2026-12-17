@@ -502,7 +502,9 @@ telemetry_row_test!(
             2.0 * t.delta
         );
         #[allow(unreachable_code)]
-        { t.estimator_samples > 0 && rate <= 2.0 * t.delta }
+        {
+            t.estimator_samples > 0 && rate <= 2.0 * t.delta
+        }
     }
 );
 telemetry_row_test!(
