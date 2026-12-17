@@ -34,6 +34,8 @@ jobs:
         run: cargo clippy --package soul-model --all-targets -- -D warnings
       - name: Test unified model
         run: cargo test --package soul-model
+      - name: Test optimized unified model
+        run: cargo test --release --package soul-model --tests
       - name: Print Stage 8 measured acceptance metrics
         shell: bash
         run: |
