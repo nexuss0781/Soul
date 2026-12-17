@@ -35,6 +35,7 @@ python3 ../Verifications/instruments/SPEC_05_TENSOR_TEMPO.py
 src/meta_cognition/tensor/mod.rs        (create)
 src/meta_cognition/tensor/mps.rs        (create — the safe interface)
 src/meta_cognition/tensor/kernel.rs     (create — THE ONLY unsafe IN THE ENGINE)
+src/meta_cognition/tensor/layout.rs     (create — SiteTensor + MEMORY_BUDGET_BYTES; breaks mps <-> kernel)
 src/meta_cognition/tensor/gain.rs       (create — the admission test)
 tests/meta_cognition_c3b_tensor.rs      (create)
 src/meta_cognition/mod.rs               (add one line)
@@ -141,6 +142,21 @@ declaration it is supposed to require.
 | **G4.9** | expanding gains flagged | `~17426/20000`-scale fraction reports `true` |
 | **G4.10** | **negative test: Birkhoff as the general modulus** | fails on `>3%` of random non-positive matrices |
 | **G4.11** | all six `Err` variants reachable | each triggered |
+| **G4.12** | `tensor/**` module graph is acyclic | parse `use` **and** `pub use` edges over `src/meta_cognition/tensor/**`: DAG, and a synthetic cycle is rejected |
+
+**G4.12 exists because Stage 8 A2 found a real cycle here.** `mps.rs` imported
+`kernel` and `kernel.rs` imported `mps::{MEMORY_BUDGET_BYTES, SiteTensor}` — a
+two-node SCC, the only one in the whole `src/meta_cognition/**` graph. It is legal
+Rust and behaviourally inert, but `Engineering.md` §3's acyclicity is load-bearing
+and Stage 8 tests it at module granularity, so the cycle has to go rather than be
+contracted away in someone else's test.
+
+Break it by extraction, not by deletion: `layout.rs` owns `SiteTensor` and
+`MEMORY_BUDGET_BYTES` and imports only `types`. Then `mps -> kernel -> layout` and
+`mps -> layout`. `mps.rs` re-exports both names so **every existing import path
+keeps working** — no test and no other component file may be edited to accommodate
+this. The resulting edge set, checked by exhaustive SCC search, contains no cycle
+with or without `pub use` edges counted.
 
 **G4.4 needs exact rational arithmetic**, not `f64`. `ρ` is an operator norm, so
 submultiplicativity is automatic; apparent `1e-5`/`1e-9` excesses in float and LP
