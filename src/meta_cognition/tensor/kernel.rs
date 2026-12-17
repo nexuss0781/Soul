@@ -1,7 +1,7 @@
 //! The sole audited indexing kernel. All shape, rank, finiteness, and allocation
 //! checks are performed by the safe `Mps::contract` boundary before entry.
 
-use super::mps::{MEMORY_BUDGET_BYTES, SiteTensor};
+use super::layout::{MEMORY_BUDGET_BYTES, SiteTensor};
 use crate::meta_cognition::types::MetaError;
 use std::cell::Cell;
 

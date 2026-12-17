@@ -508,3 +508,225 @@ fn tensor_memory_cap_is_one_gigabyte() {
     );
     println!("MPS budget={MEMORY_BUDGET_BYTES} bytes; overflow-sized request refused");
 }
+
+#[test]
+fn g4_12_tensor_use_graph_is_a_dag_and_rejects_a_synthetic_cycle() {
+    use std::{
+        collections::{BTreeSet, HashSet},
+        path::Path,
+    };
+
+    fn split_use_tree(input: &str) -> Vec<String> {
+        fn split_top_level(input: &str) -> Vec<&str> {
+            let mut result = Vec::new();
+            let mut depth = 0usize;
+            let mut start = 0usize;
+            for (index, ch) in input.char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    ',' if depth == 0 => {
+                        result.push(input[start..index].trim());
+                        start = index + ch.len_utf8();
+                    }
+                    _ => {}
+                }
+            }
+            let last = input[start..].trim();
+            if !last.is_empty() {
+                result.push(last);
+            }
+            result
+        }
+
+        fn expand(tree: &str, prefix: &str, result: &mut Vec<String>) {
+            let tree = tree.trim();
+            if let Some(open) = tree.find('{') {
+                let close = tree.rfind('}').expect("balanced import tree");
+                let mut next_prefix = tree[..open].trim().trim_end_matches(':').to_owned();
+                if !prefix.is_empty() {
+                    next_prefix = format!("{prefix}::{next_prefix}");
+                }
+                for child in split_top_level(&tree[open + 1..close]) {
+                    expand(child, &next_prefix, result);
+                }
+            } else {
+                let leaf = tree.split(" as ").next().unwrap_or(tree).trim();
+                if leaf != "*" && !leaf.is_empty() {
+                    result.push(if prefix.is_empty() {
+                        leaf.to_owned()
+                    } else {
+                        format!("{prefix}::{leaf}")
+                    });
+                }
+            }
+        }
+
+        let mut paths = Vec::new();
+        expand(input.trim().trim_end_matches(';'), "", &mut paths);
+        paths
+    }
+
+    fn has_cycle(edges: &[(String, String)]) -> bool {
+        fn visit(
+            node: &str,
+            edges: &[(String, String)],
+            active: &mut HashSet<String>,
+            done: &mut HashSet<String>,
+        ) -> bool {
+            if done.contains(node) {
+                return false;
+            }
+            if !active.insert(node.to_owned()) {
+                return true;
+            }
+            for (_, target) in edges.iter().filter(|(source, _)| source == node) {
+                if visit(target, edges, active, done) {
+                    return true;
+                }
+            }
+            active.remove(node);
+            done.insert(node.to_owned());
+            false
+        }
+
+        let nodes: HashSet<String> = edges
+            .iter()
+            .flat_map(|(source, target)| [source.clone(), target.clone()])
+            .collect();
+        let mut active = HashSet::new();
+        let mut done = HashSet::new();
+        nodes
+            .iter()
+            .any(|node| visit(node, edges, &mut active, &mut done))
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/meta_cognition/tensor");
+    let mut modules = BTreeSet::new();
+    let mut files = Vec::new();
+    fn walk(
+        dir: &Path,
+        root: &Path,
+        modules: &mut BTreeSet<String>,
+        files: &mut Vec<(String, String)>,
+    ) {
+        for entry in std::fs::read_dir(dir).expect("read tensor source directory") {
+            let path = entry.expect("read tensor directory entry").path();
+            if path.is_dir() {
+                walk(&path, root, modules, files);
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+                continue;
+            }
+            let relative = path.strip_prefix(root).expect("file below tensor root");
+            let mut parts: Vec<String> = relative
+                .with_extension("")
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            if parts.last().is_some_and(|part| part == "mod") {
+                parts.pop();
+            }
+            let module = parts.join("::");
+            modules.insert(module.clone());
+            files.push((
+                module,
+                std::fs::read_to_string(path).expect("read tensor source"),
+            ));
+        }
+    }
+    walk(&root, &root, &mut modules, &mut files);
+    // `types` is the only non-tensor module directly imported by tensor sources;
+    // retain it as a sink so the extracted layout module's dependency is visible.
+    modules.insert("types".to_owned());
+
+    let mut edges = Vec::<(String, String)>::new();
+    for (module, source) in files {
+        let mut pending = String::new();
+        for line in source.lines().map(str::trim) {
+            let code = line.split("//").next().unwrap_or("").trim();
+            if pending.is_empty() {
+                if code.starts_with("use ") || code.starts_with("pub use ") {
+                    pending.push_str(code);
+                }
+            } else {
+                pending.push(' ');
+                pending.push_str(code);
+            }
+            if !pending.is_empty() && pending.contains(';') {
+                let statement = std::mem::take(&mut pending);
+                let tree = statement
+                    .strip_prefix("pub use ")
+                    .or_else(|| statement.strip_prefix("use "))
+                    .expect("recognized import declaration");
+                for path in split_use_tree(tree) {
+                    let mut segments: Vec<&str> = path.split("::").collect();
+                    let mut resolved = if segments.first() == Some(&"super") {
+                        segments.remove(0);
+                        let mut parent: Vec<&str> = module.split("::").collect();
+                        parent.pop();
+                        while path.split("::").take_while(|s| *s == "super").count() > 1 {
+                            if !parent.is_empty() {
+                                parent.pop();
+                            }
+                            segments.remove(0);
+                        }
+                        parent.extend(segments);
+                        parent.join("::")
+                    } else if segments.starts_with(&["crate", "meta_cognition"]) {
+                        segments.drain(..2);
+                        if segments.first() == Some(&"tensor") {
+                            segments.remove(0);
+                        }
+                        segments.join("::")
+                    } else if segments.first() == Some(&"self") {
+                        segments.remove(0);
+                        if segments.is_empty() {
+                            module.clone()
+                        } else {
+                            format!("{module}::{}", segments.join("::"))
+                        }
+                    } else {
+                        continue;
+                    };
+                    // Imported item names are not modules; keep the longest actual
+                    // module prefix, and ignore type imports outside this sub-tree.
+                    while !resolved.is_empty() && !modules.contains(&resolved) {
+                        if let Some((parent, _)) = resolved.rsplit_once("::") {
+                            resolved = parent.to_owned();
+                        } else {
+                            break;
+                        }
+                    }
+                    if modules.contains(&resolved) && resolved != module {
+                        edges.push((module.clone(), resolved));
+                    }
+                }
+            }
+        }
+        assert!(pending.is_empty(), "unterminated import in module {module}");
+    }
+
+    edges.sort();
+    edges.dedup();
+    assert!(
+        !has_cycle(&edges),
+        "tensor module dependency cycle: {edges:?}"
+    );
+    assert!(
+        edges
+            .iter()
+            .any(|edge| edge == &("mps".to_owned(), "layout".to_owned())),
+        "the `pub use` edge mps -> layout must be included: {edges:?}"
+    );
+    let synthetic = vec![
+        ("a".to_owned(), "b".to_owned()),
+        ("b".to_owned(), "a".to_owned()),
+    ];
+    assert!(
+        has_cycle(&synthetic),
+        "synthetic two-node cycle must be detected"
+    );
+    println!("G4.12 parsed use/pub use graph edges={edges:?}; acyclic; synthetic cycle rejected");
+}
