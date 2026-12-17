@@ -175,10 +175,7 @@ fn module_use_graph_is_acyclic_and_rejects_a_synthetic_cycle() {
             } else {
                 (module.as_str(), import)
             };
-            for token in tail
-                .trim_end_matches(';')
-                .split([',', '{', '}', ' '])
-            {
+            for token in tail.trim_end_matches(';').split([',', '{', '}', ' ']) {
                 let first = token.split("::").next().unwrap_or("");
                 if first.is_empty() || first == "*" {
                     continue;
