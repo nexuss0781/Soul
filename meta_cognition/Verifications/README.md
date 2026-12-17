@@ -1,6 +1,6 @@
 # Verifications — Meta-Cognition
 
-Two documents state what the engine must be and how to build it. Eleven
+Two documents state what the engine must be and how to build it. Twelve
 instruments prove the statements. Seven transcripts record what the instruments
 measured. Nothing here is aspirational: every claim in `Papers.md` has a named
 instrument, and every instrument writes a transcript you can diff.
@@ -10,7 +10,7 @@ Verifications/
 ├── README.md                  this file — the index and the standards
 ├── Papers.md                  the mathematics: 30 theorems, 61 labelled statements
 ├── Engineering.md             the build: 9 components, interfaces, budgets, gates
-├── instruments/               the eleven executables
+├── instruments/               the twelve executables
 ├── results/                   their transcripts (generated; do not hand-edit)
 └── language_check/            the C++ aliasing and UB demonstrations of §1.2
 ```
@@ -52,6 +52,7 @@ its transcript into `results/`.
 | `END_TO_END.py` | The nine-clause whole-engine audit of `Engineering.md` §9.6 | `results/end_to_end.json` |
 | `COMPLEXITY2.py` | The exact flop table (`χ³`), the hull-restriction failure rate, and the Li Chao detector against exact GLR | — |
 | `verify_paper.py` | Integrity of `Papers.md` itself: 30 theorems, label uniqueness, §10 status separation, no revision vocabulary, every numeric claim traceable to `results/audit.json` | — |
+| `audit_count.py` | The split-sample estimator audit behind §8's `estimator_violations` row: it re-derives the trial count and every violation decision from `AcceptanceRng(77)` and `estimator.rs` in IEEE-754 doubles, so the reported `0 / 49` does not rest on a Rust toolchain being available, and it prints the tightest decision's margin so a reader can see no verdict sits near the threshold | — |
 
 **`instruments/verify_paper.py` is the gate on the paper.** It fails if a theorem
 count changes, a label duplicates, a §10 status class disappears, a banned word
@@ -71,6 +72,7 @@ python3 instruments/STRESS.py           # expect  S10 conservation residual <= 1
 python3 instruments/END_TO_END.py       # expect  ALL CLAUSES SATISFIED END-TO-END
 python3 instruments/COMPLEXITY2.py      # expect  the exact flop table
 python3 instruments/verify_paper.py     # expect  ALL INTEGRITY CHECKS PASS
+python3 instruments/audit_count.py      # expect  violations=0, trials=49, margin -0.0818
 
 git -C ../.. status --short results/    # expect  empty: transcripts are reproducible
 ```
