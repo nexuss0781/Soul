@@ -48,7 +48,10 @@ fn stage8_engine_returns_action_and_telemetry_together() {
     }
     let output = last.unwrap();
     assert_eq!(output.action.epoch, 200);
-    assert!(output.telemetry.estimator_samples > 0, "at least one split-sample audit must run");
+    assert!(
+        output.telemetry.estimator_samples > 0,
+        "at least one split-sample audit must run"
+    );
     assert_eq!(output.operations.temper_flops, 7 * 3);
     println!(
         "A10 counted operations K=3: temper_flops={}, max estimator sample visits={max_estimator_visits}, effort scalar ops={}",
