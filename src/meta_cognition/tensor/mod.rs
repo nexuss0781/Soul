@@ -6,6 +6,7 @@
 
 pub mod gain;
 pub mod kernel;
+mod layout;
 pub mod mps;
 
 /// One observed pair of binary channels under a discrete meta-state.
