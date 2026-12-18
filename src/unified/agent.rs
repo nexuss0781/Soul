@@ -2035,10 +2035,24 @@ impl UnifiedAgent {
     ) -> AgentResult<bool> {
         self.authorize(actor, "resume")?;
         let config = self.config;
+        let layer_root = dir.join("layers");
+        // The sensory layer owns an exclusive file lock. When resuming in place
+        // from the same checkpoint root, park this runtime's layer handle before
+        // validating/reopening its replacement; restore it if the resume fails.
+        let release_layers = self.layers.root_path() == Some(layer_root.as_path());
+        let parked_layers = if release_layers {
+            let placeholder = MemoryLayers::volatile()?;
+            Some(std::mem::replace(&mut self.layers, placeholder))
+        } else {
+            None
+        };
+        drop(parked_layers);
         let mut replacement = match Self::resume(dir, config, allow_config_change) {
             Ok(agent) => agent,
             Err(error) => {
-                eprintln!("temporary resume diagnostic: {error:?}");
+                if release_layers {
+                    self.layers = MemoryLayers::open(&layer_root)?;
+                }
                 if !matches!(error, AgentError::ConfigMismatch { .. }) {
                     self.metacognition
                         .halt_corruption("checkpoint", error.code());

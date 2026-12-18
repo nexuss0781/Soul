@@ -113,6 +113,11 @@ impl MemoryLayers {
         self.persistent
     }
 
+    /// The persistent root when one owns native layer stores.
+    pub fn root_path(&self) -> Option<&std::path::Path> {
+        self.root.as_deref()
+    }
+
     /// Move the layer state to a checkpoint root. Volatile teacher-placement
     /// writes are replayed through this same façade; persistent state is copied
     /// as its four native stores and reopened at the destination.
