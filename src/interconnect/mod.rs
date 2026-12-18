@@ -8,6 +8,7 @@
 use crate::meta_cognition::{
     LogBelief,
     engine::{Engine, EngineConfig, StepInput, StepOutput},
+    teacher::TeacherRecord,
     types::{LogEvidence, MetaError},
 };
 use active_inference::engine::EngineStep;
@@ -51,14 +52,15 @@ impl Interconnect {
     /// reflects how much accumulated learning supports that shape. `residual`
     /// is observation minus the posterior-expected latent-state index;
     /// `increment` is the change in expected precision since the preceding AI
-    /// step. The teacher field remains empty until the teacher-judge adapter is
-    /// connected in the next wiring break.
+    /// step. A teacher record, when present, is attached to this same C1–C9
+    /// epoch.
     pub fn step(
         &mut self,
         ai_step: &EngineStep,
         observation: u16,
         previous_precision: f64,
         evidence_mass: f64,
+        teacher: Option<TeacherRecord>,
     ) -> Result<StepOutput, MetaError> {
         let posterior = pooled_belief(ai_step);
         let strength = if evidence_mass.is_finite() && evidence_mass > 0.0 {
@@ -76,13 +78,18 @@ impl Interconnect {
             .sum::<f64>();
         let residual = f64::from(observation) - predicted_state;
         let increment = ai_step.expected_precision - previous_precision;
-        self.engine.step(StepInput {
+        let input = StepInput {
             evidence,
             residual,
             observation: f64::from(observation),
             increment,
-            teacher: None,
-        })
+            teacher,
+        };
+        if input.teacher.is_some() {
+            self.engine.step_with_default_tau_opt_in(input)
+        } else {
+            self.engine.step(input)
+        }
     }
 }
 

@@ -4,6 +4,27 @@ use soul_model::{
 };
 
 #[test]
+fn teacher_signal_produces_teacher_record() {
+    let mut agent = UnifiedAgent::new().expect("agent");
+    let lesson = agent.run_lesson(0, 1, 1).expect("one-step lesson");
+    let judged = lesson.steps.first().expect("lesson step").clone();
+
+    agent.signal_teacher(1, &judged).expect("teacher judgement");
+    agent
+        .prepare_step(0, agent.next_trial(), 0)
+        .expect("next active step consumes the teacher record");
+
+    let record = agent
+        .metacognition()
+        .last_teacher_record()
+        .expect("record reached C1-C9");
+    assert!(record.z);
+    assert_eq!(record.e, 0.0);
+    assert_eq!(record.n, 1);
+    assert!(!record.supplies_confidence);
+}
+
+#[test]
 fn interconnect_step_wakes_metacognition() {
     let mut agent = UnifiedAgent::new().expect("agent");
     agent.run_lesson(0, 1, 1).expect("one-step lesson");

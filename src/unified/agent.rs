@@ -188,6 +188,15 @@ pub struct PendingStep {
     pub candidates: usize,
 }
 
+/// Private payload retained until the external judgement for this active step
+/// has been collected and the same C1–C9 epoch can consume it.
+struct PreparedLessonStep {
+    pending: PendingStep,
+    engine_step: EngineStep,
+    previous_precision: f64,
+    evidence_mass: f64,
+}
+
 /// Per-trial telemetry: the trial's first-step planning marginal against its
 /// realised action tally.
 ///
@@ -826,16 +835,9 @@ impl UnifiedAgent {
             let mut tally = [0u64; 8];
             let clamp_before_trial = self.report.clamp_events;
             for step in 0..steps {
-                let pending = self.prepare_step_inputs_with_interconnect(
-                    stage,
-                    trial,
-                    step,
-                    false,
-                    None,
-                    None,
-                    None,
-                    &mut interconnect,
-                )?;
+                let prepared =
+                    self.prepare_step_inputs_raw(stage, trial, step, false, None, None, None)?;
+                let pending = &prepared.pending;
                 // Telemetry only: the trial's first-step planning marginal is
                 // compared with its realised tally below. This is not the §5.3
                 // gate (which needs a probe block) and it is never reported as one.
@@ -848,6 +850,8 @@ impl UnifiedAgent {
                     report.reinforcement = Some(delta);
                     outcome.reinforcements += 1;
                 }
+                let teacher_record = self.metacognition.take_teacher_record();
+                self.feed_interconnect(&mut interconnect, &prepared, teacher_record)?;
                 if let Some(slot) = tally.get_mut(usize::from(report.action)) {
                     *slot = slot.saturating_add(1);
                 }
@@ -1009,7 +1013,7 @@ impl UnifiedAgent {
                 format!("trial {trial} explicit step"),
             );
             outcome.envelopes.push(trial_op);
-            let pending = self.prepare_step_inputs_with_interconnect(
+            let prepared = self.prepare_step_inputs_raw(
                 input.stage,
                 trial,
                 0,
@@ -1017,10 +1021,11 @@ impl UnifiedAgent {
                 Some(input.observation),
                 Some(input.world_outcome),
                 Some(input.context.to_be_bytes().to_vec()),
-                &mut interconnect,
             )?;
-            let mut report = pending.step;
+            let mut report = prepared.pending.step.clone();
             let delta = self.signal_teacher(input.teacher_signal, &report)?;
+            let teacher_record = self.metacognition.take_teacher_record();
+            self.feed_interconnect(&mut interconnect, &prepared, teacher_record)?;
             report.teacher = Some(input.teacher_signal);
             report.reinforcement = Some(delta);
             outcome.reinforcements = outcome.reinforcements.saturating_add(1);
@@ -1169,23 +1174,16 @@ impl UnifiedAgent {
         let mut interconnect = Interconnect::new()
             .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
         for step in 0..steps {
-            let pending = self.prepare_step_inputs_with_interconnect(
-                stage,
-                trial,
-                step,
-                true,
-                None,
-                None,
-                None,
-                &mut interconnect,
-            )?;
+            let prepared =
+                self.prepare_step_inputs_raw(stage, trial, step, true, None, None, None)?;
+            self.feed_interconnect(&mut interconnect, &prepared, None)?;
             // No teacher callback is ever invoked here: the probe's signal is
             // zero, its episode is flagged, and `signal_teacher` is not called.
-            first_observation.get_or_insert(pending.step.observation);
-            if let Some(slot) = tally.get_mut(usize::from(pending.step.action)) {
+            first_observation.get_or_insert(prepared.pending.step.observation);
+            if let Some(slot) = tally.get_mut(usize::from(prepared.pending.step.action)) {
                 *slot = slot.saturating_add(1);
             }
-            episodes.push(pending.step.episode_key.clone());
+            episodes.push(prepared.pending.step.episode_key.clone());
         }
         self.metacognition
             .check_clamp_burst(self.report.clamp_events.saturating_sub(clamp_before_trial))?;
@@ -1245,7 +1243,7 @@ impl UnifiedAgent {
     ) -> AgentResult<PendingStep> {
         let mut interconnect = Interconnect::new()
             .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
-        self.prepare_step_inputs_with_interconnect(
+        let prepared = self.prepare_step_inputs_raw(
             stage,
             trial,
             step,
@@ -1253,12 +1251,14 @@ impl UnifiedAgent {
             observation_override,
             world_outcome_override,
             context_override,
-            &mut interconnect,
-        )
+        )?;
+        let teacher_record = self.metacognition.take_teacher_record();
+        self.feed_interconnect(&mut interconnect, &prepared, teacher_record)?;
+        Ok(prepared.pending)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn prepare_step_inputs_with_interconnect(
+    fn prepare_step_inputs_raw(
         &mut self,
         stage: u8,
         trial: u32,
@@ -1267,8 +1267,7 @@ impl UnifiedAgent {
         observation_override: Option<u16>,
         world_outcome_override: Option<u16>,
         context_override: Option<Vec<u8>>,
-        interconnect: &mut Interconnect,
-    ) -> AgentResult<PendingStep> {
+    ) -> AgentResult<PreparedLessonStep> {
         self.metacognition.ensure_running()?;
         let previous_precision = self.affect.expected;
         let config = self.config.engine_config();
@@ -1315,49 +1314,6 @@ impl UnifiedAgent {
             .as_ref()
             .map(LearningEvidence::total_mass)
             .unwrap_or(0.0);
-        let meta_step = interconnect
-            .step(&step_report, observation, previous_precision, evidence_mass)
-            .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
-        self.metacognition.note_engine_step();
-        let meta_at = self.memory.now_ns();
-        let telemetry = &meta_step.telemetry;
-        let action_report = &meta_step.action;
-        let operations = &meta_step.operations;
-        let meta_detail = format!(
-            "C1-C9 epoch={} continue={} alarm={} change={} confidence={:.3} alarm_rate={:.3} glr={:.3} lambda={:.4} ece={:.3} effort={:.3}/{:.3}/stop={} ops={}/{}/{}",
-            action_report.epoch,
-            action_report.continue_work,
-            action_report.alarmed,
-            action_report.change_point,
-            action_report.reported_confidence,
-            telemetry.alarm_rate,
-            telemetry.glr_statistic,
-            telemetry.tempo_lambda,
-            telemetry.ece,
-            action_report.effort.u,
-            action_report.effort.cost,
-            action_report.effort.stop,
-            operations.temper_flops,
-            operations.estimator_sample_visits,
-            operations.effort_scalar_ops,
-        );
-        self.metacognition.emit(
-            Actor::Metacognition,
-            "run_lesson",
-            meta_at,
-            None,
-            None,
-            meta_detail.clone(),
-        );
-        Metacognition::journal_marker(
-            self.memory.journal_mut(),
-            OpMarkerKind::Tool,
-            Actor::Metacognition,
-            meta_at,
-            None,
-            meta_detail,
-        )?;
-
         let action = step_report.action as u16;
         let world_outcome =
             world_outcome_override.unwrap_or_else(|| self.lesson_world(stage, action, step));
@@ -1396,7 +1352,7 @@ impl UnifiedAgent {
         let _ = self
             .layers
             .remember_episodic(&key, &episode.world_outcome, at_ns);
-        Ok(PendingStep {
+        let pending = PendingStep {
             step: StepReport {
                 stage,
                 trial,
@@ -1421,7 +1377,78 @@ impl UnifiedAgent {
             inferred_precision: step_report.inferred_precision,
             belief_mode: step_report.belief.argmax().0 as u16,
             candidates: step_report.g.len(),
+        };
+        Ok(PreparedLessonStep {
+            pending,
+            engine_step: step_report,
+            previous_precision,
+            evidence_mass,
         })
+    }
+
+    /// Forward the committed AI result (and any same-step judgement) into C1–C9.
+    fn feed_interconnect(
+        &mut self,
+        interconnect: &mut Interconnect,
+        prepared: &PreparedLessonStep,
+        teacher: Option<crate::meta_cognition::teacher::TeacherRecord>,
+    ) -> AgentResult<()> {
+        let output = interconnect
+            .step(
+                &prepared.engine_step,
+                prepared.pending.step.observation,
+                prepared.previous_precision,
+                prepared.evidence_mass,
+                teacher,
+            )
+            .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
+        self.metacognition.note_engine_step();
+        if let Some(record) = teacher {
+            self.metacognition.note_teacher_record(record);
+        }
+        let at_ns = self.memory.now_ns();
+        let telemetry = &output.telemetry;
+        let action = &output.action;
+        let operations = &output.operations;
+        let detail = format!(
+            "C1-C9 epoch={} continue={} alarm={} change={} confidence={:.3} alarm_rate={:.3} glr={:.3} lambda={:.4} ece={:.3} effort={:.3}/{:.3}/stop={} ops={}/{}/{} teacher={}",
+            action.epoch,
+            action.continue_work,
+            action.alarmed,
+            action.change_point,
+            action.reported_confidence,
+            telemetry.alarm_rate,
+            telemetry.glr_statistic,
+            telemetry.tempo_lambda,
+            telemetry.ece,
+            action.effort.u,
+            action.effort.cost,
+            action.effort.stop,
+            operations.temper_flops,
+            operations.estimator_sample_visits,
+            operations.effort_scalar_ops,
+            teacher.map_or_else(
+                || "none".to_owned(),
+                |record| format!("z={}e={:.2}n={}", record.z, record.e, record.n),
+            ),
+        );
+        self.metacognition.emit(
+            Actor::Metacognition,
+            "run_lesson",
+            at_ns,
+            None,
+            Some(prepared.pending.step.episode_key.clone()),
+            detail.clone(),
+        );
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            Some(prepared.pending.step.episode_key.clone()),
+            detail,
+        )?;
+        Ok(())
     }
 
     /// Carries one engine step's telemetry into the agent's owned affect state
@@ -1550,6 +1577,8 @@ impl UnifiedAgent {
                 .practice(format!("habit/{}", step.action).as_bytes(), at_ns);
         }
         self.memory.commit()?;
+        let record = super::automatic::teacher_judgement_to_record(comfort, at_ns)?;
+        self.metacognition.queue_teacher_record(record);
         Ok(applied)
     }
 

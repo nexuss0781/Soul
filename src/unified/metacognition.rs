@@ -24,6 +24,7 @@
 use std::collections::BTreeMap;
 
 use crate::memory::{Actor, JournalEntry, OpMarkerKind};
+use crate::meta_cognition::teacher::TeacherRecord;
 
 use super::error::{AgentError, AgentResult};
 
@@ -314,6 +315,8 @@ pub struct Metacognition {
     halted: Option<HaltReason>,
     max_envelopes: usize,
     engine_stepped_count: u64,
+    pending_teacher_record: Option<TeacherRecord>,
+    last_teacher_record: Option<TeacherRecord>,
 }
 
 impl Metacognition {
@@ -329,6 +332,8 @@ impl Metacognition {
             halted: None,
             max_envelopes: 4096,
             engine_stepped_count: 0,
+            pending_teacher_record: None,
+            last_teacher_record: None,
         }
     }
 
@@ -345,6 +350,26 @@ impl Metacognition {
     /// Record one successfully processed C1–C9 step.
     pub(crate) fn note_engine_step(&mut self) {
         self.engine_stepped_count = self.engine_stepped_count.saturating_add(1);
+    }
+
+    /// The teacher record most recently delivered to C1–C9.
+    pub const fn last_teacher_record(&self) -> Option<TeacherRecord> {
+        self.last_teacher_record
+    }
+
+    /// Queue a validated teacher record for the corresponding interconnect step.
+    pub(crate) fn queue_teacher_record(&mut self, record: TeacherRecord) {
+        self.pending_teacher_record = Some(record);
+    }
+
+    /// Consume a queued teacher record at the corresponding C1–C9 boundary.
+    pub(crate) fn take_teacher_record(&mut self) -> Option<TeacherRecord> {
+        self.pending_teacher_record.take()
+    }
+
+    /// Record the teacher record passed to the C1–C9 input.
+    pub(crate) fn note_teacher_record(&mut self, record: TeacherRecord) {
+        self.last_teacher_record = Some(record);
     }
 
     /// Every envelope emitted so far, oldest first.

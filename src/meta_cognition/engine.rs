@@ -163,9 +163,27 @@ impl<const K: usize> Engine<K> {
         })
     }
 
+    /// Execute one epoch with the strict C7 validation policy.
+    pub fn step(&mut self, input: StepInput<K>) -> Result<StepOutput, MetaError> {
+        self.step_inner(input, false)
+    }
+
+    /// Execute one epoch while explicitly opting into C7's declared default-τ
+    /// path for records that do not supply confidence.
+    pub fn step_with_default_tau_opt_in(
+        &mut self,
+        input: StepInput<K>,
+    ) -> Result<StepOutput, MetaError> {
+        self.step_inner(input, true)
+    }
+
     /// Execute one epoch in Engineering §4 order and return its evidence alongside
     /// the action. C2 receives increments, never the C5 innovation residual.
-    pub fn step(&mut self, input: StepInput<K>) -> Result<StepOutput, MetaError> {
+    fn step_inner(
+        &mut self,
+        input: StepInput<K>,
+        default_tau_opt_in: bool,
+    ) -> Result<StepOutput, MetaError> {
         // 1–2: evidence was produced by the body; residual is explicitly supplied.
         if !input.residual.is_finite()
             || !input.observation.is_finite()
@@ -298,7 +316,7 @@ impl<const K: usize> Engine<K> {
         self.margins.push(margin);
         let reported_confidence = 1.0 / (1.0 + (-self.calibrator.tau() * margin).exp());
         if let Some(record) = input.teacher {
-            record.validate()?;
+            record.validate_with_opt_in(default_tau_opt_in)?;
             self.teacher.observe(record.z)?;
             self.labels.push(record.z);
             self.confidence_labels.push((reported_confidence, record.z));
