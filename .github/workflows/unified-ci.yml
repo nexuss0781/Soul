@@ -39,9 +39,17 @@ jobs:
           set -e
           printf '%s\n' "$output"
           if [ "$status" -ne 0 ]; then
+            in_failure=0
             while IFS= read -r line; do
-              echo "::error title=Test failure::$line"
-            done < <(printf '%s\n' "$output" | grep -E '^    [[:alnum:]_:]+$|^---- .* stdout ----$|^thread .* panicked at|^assertion .* failed|^  left:|^ right:' || true)
+              if [[ "$line" == ----\ *\ stdout\ ---- ]]; then in_failure=1; fi
+              if [ "$in_failure" -eq 1 ]; then
+                safe_line=${line//'%'/'%25'}
+                safe_line=${safe_line//$'\r'/'%0D'}
+                safe_line=${safe_line//$'\n'/'%0A'}
+                echo "::error title=Test failure::$safe_line"
+              fi
+              if [[ "$line" == test\ result:* ]]; then in_failure=0; fi
+            done <<< "$output"
             exit "$status"
           fi
       - name: Test active-inference
