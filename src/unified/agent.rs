@@ -1490,19 +1490,24 @@ impl UnifiedAgent {
         let ai_action = usize::from(prepared.pending.step.action);
         let ai_allowed = prepared
             .pending
-            .g_values
+            .action_distribution
             .get(ai_action)
-            .is_some_and(|value| value.is_finite())
+            .is_some_and(|probability| probability.is_finite() && *probability > 0.0)
             && prepared
                 .pending
-                .action_distribution
-                .get(ai_action)
-                .is_some_and(|probability| probability.is_finite() && *probability > 0.0);
+                .g_values
+                .iter()
+                .all(|value| value.is_finite());
         let emotion_allowed = prepared.pending.step.expected_precision.is_finite()
             && prepared.pending.step.expected_precision > 0.0
             && prepared.pending.step.valence.is_finite()
             && prepared.pending.step.charge.is_finite();
-        let meta_allowed = action.continue_work && !action.effort.stop;
+        // C9's effort stop is advice about budget, not a veto from the AI or
+        // Emotion channels; gate only malformed metacognitive proposals here.
+        let meta_allowed = action.reported_confidence.is_finite()
+            && (0.0..=1.0).contains(&action.reported_confidence)
+            && action.effort.u.is_finite()
+            && action.effort.cost.is_finite();
         self.action_gate_open = ai_allowed && emotion_allowed && meta_allowed;
         let detail = format!(
             "C1-C9 epoch={} gate={}/{}/{}/{} continue={} alarm={} change={} confidence={:.3} alarm_rate={:.3} glr={:.3} lambda={:.4} ece={:.3} effort={:.3}/{:.3}/stop={} ops={}/{}/{} teacher={}",
