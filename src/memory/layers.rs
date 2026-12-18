@@ -118,9 +118,9 @@ impl MemoryLayers {
         self.root.as_deref()
     }
 
-    /// Move the layer state to a checkpoint root. Volatile teacher-placement
-    /// writes are replayed through this same façade; persistent state is copied
-    /// as its four native stores and reopened at the destination.
+    /// Move the layer state to a persistent root. Volatile placement writes are
+    /// replayed through this façade; persistent state is copied as its four
+    /// native stores and reopened at the destination.
     pub fn persist_to(&mut self, dir: &std::path::Path) -> MemoryResult<()> {
         if self.root.as_deref() == Some(dir) {
             self.commit()?;
@@ -161,6 +161,61 @@ impl MemoryLayers {
                 LayerWrite::Episodic { key, value, at_ns } => {
                     persisted.remember_episodic(key, value, *at_ns)?;
                 }
+                LayerWrite::Practice { key, at_ns } => persisted.practice(key, *at_ns)?,
+                LayerWrite::ShortTerm { items, at_ns } => {
+                    let refs = items.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                    persisted.short_term_push(&refs, *at_ns)?;
+                }
+                LayerWrite::WorkingSpeak { items, at_ns } => {
+                    let refs = items.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                    persisted.working_speak(&refs, *at_ns)?;
+                }
+            }
+        }
+        persisted.commit()?;
+        *self = persisted;
+        Ok(())
+    }
+
+    /// Export the current layer image to a checkpoint root without moving this
+    /// runtime's ownership. Volatile placement writes are replayed through the
+    /// same façade into a short-lived persistent instance; existing checkpoint
+    /// layer files are replaced as one layer image.
+    pub fn export_to(&mut self, dir: &std::path::Path) -> MemoryResult<()> {
+        if self.root.as_deref() == Some(dir) {
+            self.commit()?;
+            return Ok(());
+        }
+        if self.persistent {
+            self.commit()?;
+            std::fs::create_dir_all(dir)
+                .map_err(|source| LessonError::io("creating checkpoint layer root", source))?;
+            if let Some(root) = &self.root {
+                for name in ["memory.smem", "memory.stmem", "memory.wmem", "memory.ltm"] {
+                    let source = root.join(name);
+                    if source.is_file() {
+                        std::fs::copy(&source, dir.join(name)).map_err(|source| {
+                            LessonError::io("copying checkpoint layer store", source)
+                        })?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+
+        if dir.exists() {
+            std::fs::remove_dir_all(dir)
+                .map_err(|source| LessonError::io("replacing checkpoint layer root", source))?;
+        }
+        let mut persisted = Self::open(dir)?;
+        for write in &self.pending_writes {
+            match write {
+                LayerWrite::Semantic { key, value, at_ns } => {
+                    persisted.remember_semantic(key, value, *at_ns)?;
+                }
+                LayerWrite::Episodic { key, value, at_ns } => {
+                    persisted.remember_episodic(key, value, *at_ns)?;
+                }
                 LayerWrite::Practice { key, at_ns } => {
                     persisted.practice(key, *at_ns)?;
                 }
@@ -175,7 +230,6 @@ impl MemoryLayers {
             }
         }
         persisted.commit()?;
-        *self = persisted;
         Ok(())
     }
 

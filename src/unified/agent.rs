@@ -1993,7 +1993,7 @@ impl UnifiedAgent {
     pub fn checkpoint(&mut self, dir: &Path, actor: Actor) -> AgentResult<UnifiedCheckpoint> {
         self.authorize(actor, "checkpoint")?;
         let at_ns = self.memory.tick();
-        self.layers.persist_to(&dir.join("layers"))?;
+        self.layers.export_to(&dir.join("layers"))?;
         let emotion = Some(self.affect.snapshot(self.config.eta, self.config.coupling));
         let snapshot = self.snapshot_now();
         let checkpoint = UnifiedCheckpoint::capture(
