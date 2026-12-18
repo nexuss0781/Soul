@@ -540,10 +540,10 @@ impl Journal {
         if self.created_ns == 0 {
             self.created_ns = self.updated_ns;
         }
+        self.payload
+            .extend_from_slice(&(encoded.len() as u32).to_be_bytes());
+        self.payload.extend_from_slice(&encoded);
         if self.path.is_some() {
-            self.payload
-                .extend_from_slice(&(encoded.len() as u32).to_be_bytes());
-            self.payload.extend_from_slice(&encoded);
             self.dirty = true;
             self.commit()?;
         }
@@ -950,6 +950,20 @@ mod tests {
         assert_eq!(reopened.tombstones().count(), 1);
         assert_eq!(reopened.external_recalls().count(), 2);
         assert_eq!(reopened.markers().count(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn volatile_journal_image_preserves_all_entries() {
+        let dir = scratch("volatile-image");
+        let path = dir.join("journal.jrn");
+        let mut journal = Journal::volatile();
+        for entry in sample_entries() {
+            journal.append(entry).unwrap();
+        }
+        journal.write_image(&path).unwrap();
+        let reopened = Journal::open(&path).unwrap();
+        assert_eq!(reopened.entries(), sample_entries().as_slice());
         let _ = fs::remove_dir_all(&dir);
     }
 
