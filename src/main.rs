@@ -92,7 +92,7 @@ fn demo(episodes: u32, steps: u32, artifacts: &Path) -> Result<(), Box<dyn std::
 /// Reopen the whole mind, verify stores, then continue from the restored state.
 fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = UnifiedConfig::default();
-    let mut before = UnifiedAgent::resume(artifacts, config, false)?;
+    let before = UnifiedAgent::resume(artifacts, config, false)?;
     let exact = before.open_report().exact;
     let before_stats = before.memory().stats();
     before.memory().verify_manifest()?;
