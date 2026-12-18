@@ -1,8 +1,13 @@
-//! Integration host for the repository's existing pre-linguistic reward/penalty lesson.
+//! Public library APIs for the Soul model.
 //!
-//! The active-inference crate already cross-connects its C6 affect loop to the continuous
-//! `emotion-engine`. This crate adds the shipped memory façade around the existing Lesson L
-//! challenge; it introduces no new curriculum or subsystem.
+//! The executable and teacher-facing integration use [`unified::UnifiedAgent`] as
+//! the single production runtime. [`SoulModel`] is retained as a source-compatible
+//! Lesson L API for existing callers and contract tests; its legacy outcome-feedback
+//! semantics are not used by the CLI or the frozen teacher-tool surface.
+//!
+//! The active-inference crate already cross-connects its C6 affect loop to the
+//! continuous `emotion-engine`. This crate adds the shipped memory façade around
+//! the existing Lesson L challenge; it introduces no new curriculum or subsystem.
 //!
 //! # Lesson memory
 //!
@@ -229,7 +234,14 @@ pub struct SoulCheckpoint {
     pub emotion: Option<EmotionSnapshot>,
 }
 
-/// Unified runtime over the pre-existing active-inference, Emotion, and memory crates.
+/// Source-compatible Lesson L integration API retained for existing library users.
+///
+/// Production lessons run through [`unified::UnifiedAgent`], which owns the
+/// canonical teacher → Emotion → active-inference → metacognition path and the
+/// whole-mind checkpoint. This compatibility API preserves the historical Lesson
+/// L contract (including its simulated outcome-feedback field) for callers that
+/// depend on [`PracticeOptions`] and [`LessonReport`]; it is not a second CLI host
+/// or an alternate teacher-tool implementation.
 pub struct SoulModel {
     world: SparseGenerativeModel,
     memory: LessonMemory,

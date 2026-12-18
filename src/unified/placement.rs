@@ -49,7 +49,13 @@ pub(crate) fn recall_explicit(
     match kind {
         PlacementKind::Fact => layers.recall(ExplicitKind::Semantic, key),
         PlacementKind::Event => layers.recall(ExplicitKind::Episodic, key),
-        PlacementKind::Skill | PlacementKind::Temporary | PlacementKind::CurrentTask => Ok(None),
+        // Procedural memory's durable value is its strength, not arbitrary
+        // descriptive bytes; return the exact f64 bit pattern in little-endian.
+        PlacementKind::Skill => Ok(layers
+            .procedure_strength(key)?
+            .map(|strength| strength.to_bits().to_le_bytes().to_vec())),
+        PlacementKind::Temporary => layers.short_term_recall(key),
+        PlacementKind::CurrentTask => Ok(layers.working_recall(key)),
     }
 }
 

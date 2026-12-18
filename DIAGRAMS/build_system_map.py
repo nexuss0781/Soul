@@ -368,8 +368,8 @@ def p8():
 # ---------------------------------------------------------------- panel 9
 def p9():
     b = []
-    b.append(box(40, 26, 600, 92, "TEACHER PLACES KNOWLEDGE BY HAND",
-                 ["the 13 tools give one named door per kind of memory"], "teacher", ts=17, ls=14))
+    b.append(box(40, 26, 600, 92, "TYPED HOST PLACEMENT ONLY",
+                 ["trusted host API, not a JSON tool"], "teacher", ts=17, ls=14))
     b.append(arrow(640, 72, 760, 72, "a"))
     b.append(box(760, 26, 800, 92, "HIERARCHICAL MEMORY",
                  ["one format and one owner per store"], "memory", ts=17, ls=14))
@@ -384,8 +384,8 @@ def p9():
         y = 150 + i * 78
         b.append(box(760, y, 230, 62, kind, [], "data", ts=14))
         b.append(box(1010, y, 550, 62, where, [], "memory", ts=14))
-    b.append(box(40, 150, 600, 190, "WHAT TEACHER MAY DO",
-                 ["judge a specific action", "write knowledge to a named layer",
+    b.append(box(40, 150, 600, 190, "TEACHER + HOST BOUNDARIES",
+                 ["teacher judges one action through the frozen tool surface", "host routes placement through MemoryLayers",
                   "never write drives, precision or raw habit values"], "teacher", ts=16, ls=14, lh=28))
     b.append(box(40, 370, 600, 130, "WHAT COMES LATER",
                  ["metacognition learns where to put knowledge", "then takes over placement and action"],
@@ -409,8 +409,8 @@ def agi_system():
     b.append(box(80, 30, 800, 100, "TEACHER  ·  external  ·  not part of the architecture",
                  ["judges one action: reward / punish", "never writes A / B / C / D / E or precision"],
                  "teacher", ts=16, ls=14, lh=26))
-    b.append(box(1050, 30, 480, 100, "TEACHER PLACES KNOWLEDGE",
-                 ["facts · skills · events", "temporary · current task"],
+    b.append(box(1050, 30, 480, 100, "HOST-SIDE PLACEMENT",
+                 ["typed API · no new JSON tool", "facts · skills · events · task"],
                  "teacher", ts=16, ls=14, lh=26))
 
     # ---- the one child system
@@ -461,7 +461,7 @@ def agi_system():
     b.append(arrow(480, 130, 480, 230, "a", "judgement of one action", ldy=-14))
     b.append(arrow(480, 400, 480, 480, "a", "shaped precision", ldy=-14))
     b.append(arrow(480, 670, 480, 750, "a", "shaped actions", ldy=-14))
-    b.append(arrow(1290, 130, 1290, 230, "a", "named layer", ldy=-14))
+    b.append(arrow(1290, 130, 1290, 230, "a", "host placement API", ldy=-14))
     b.append(arrow(880, 575, 1050, 575, "a", "lived experience", size=13, ldy=-10))
     b.append(poly([(80, 1215), (20, 1215), (20, 575), (80, 575)], "a", C["arrow"], 1.6))
     b.append(text(24, 565, "bytes in", 12.5, C["muted"], mono=True))
@@ -544,7 +544,7 @@ def agi_page():
             "plain-language topology · DIAGRAMS/build_system_map.py</div>"
             f'<div class="legend">{AGI_LEGEND}</div></header>')
     foot = ("<footer>One child system, built from its real subsystems. The teacher is outside: it judges "
-            "one action and places knowledge into named memory layers; it cannot write drives or precision. "
+            "one action; typed placement stays behind the MemoryLayers host door; it cannot write drives or precision. "
             "Emotion drives active inference, which stays automatic; active inference shapes metacognition. "
             "Direct teacher access to metacognition is latched until 90–100% accuracy.</footer>")
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"

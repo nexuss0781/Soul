@@ -1,6 +1,13 @@
-use soul_model::memory::MemoryOpenOptions;
-use soul_model::{PracticeOptions, SoulCheckpoint, SoulModel};
-use std::path::PathBuf;
+//! Production CLI for the single unified runtime.
+//!
+//! `SoulModel` remains available as a source-compatible Lesson L API, but the
+//! executable routes every command through `UnifiedAgent`, the owning runtime
+//! for lessons, teacher judgements, metacognition, memory layers, and checkpoints.
+
+use std::path::{Path, PathBuf};
+
+use soul_model::memory::Actor;
+use soul_model::unified::{UnifiedAgent, UnifiedConfig};
 
 const USAGE: &str =
     "usage: soul-model <demo|resume|recall> [episodes] [steps-per-episode] [artifacts-dir]";
@@ -13,12 +20,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "demo" => {
             let episodes = args
                 .next()
-                .map(|s| s.parse::<usize>())
+                .map(|value| value.parse::<u32>())
                 .transpose()?
                 .unwrap_or(40);
             let steps = args
                 .next()
-                .map(|s| s.parse::<usize>())
+                .map(|value| value.parse::<u32>())
                 .transpose()?
                 .unwrap_or(8);
             let artifacts = args.next().map(PathBuf::from).unwrap_or(artifacts);
@@ -36,157 +43,113 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-/// Train lesson L from scratch, then export every artifact.
-fn demo(
-    episodes: usize,
-    steps: usize,
-    artifacts: &std::path::Path,
-) -> Result<(), Box<dyn std::error::Error>> {
-    std::fs::create_dir_all(artifacts)?;
-    let mut model =
-        SoulModel::open_with(artifacts, MemoryOpenOptions::default().with_trace_store())?;
-    let options = PracticeOptions::default()
-        .with_stage_cap(4096)
-        .with_semantics();
-    let report = model.practice_with(episodes, steps, options)?;
-    println!("Pre-linguistic Lesson L: reward and penalty");
-    println!("learned P(good | lean) = {:.3}", report.p_reward_lean);
-    println!("learned P(good | rich) = {:.3}", report.p_reward_rich);
+/// Train through the canonical runtime and write its complete checkpoint.
+fn demo(episodes: u32, steps: u32, artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    if episodes == 0 || steps == 0 {
+        return Err("episodes and steps-per-episode must both be positive".into());
+    }
+    let mut agent = UnifiedAgent::open(artifacts, UnifiedConfig::default())?;
+    // This CLI demonstration has no external LLM attached. The deterministic
+    // toy teacher judges the observed consequence, and the judgment enters the
+    // same Emotion-first adapter as a real `signal_teacher` call.
+    let outcome = agent.run_lesson_with(0, episodes, steps, |_, pending, _| {
+        Some(if pending.step.rewarded { 1 } else { -1 })
+    })?;
+    let judged = outcome.steps.len();
+    let good = outcome.steps.iter().filter(|step| step.rewarded).count();
+    let rate = if judged == 0 {
+        0.0
+    } else {
+        good as f64 / judged as f64
+    };
+    println!("UnifiedAgent Lesson L: {episodes} trials × {steps} steps");
     println!(
-        "reward rate early = {:.1}% | late = {:.1}%",
-        report.early_reward_rate * 100.0,
-        report.late_reward_rate * 100.0
+        "judged steps = {judged} | observed preferred outcomes = {:.1}% | Emotion/habit updates = {}",
+        rate * 100.0,
+        outcome.reinforcements
     );
-    println!(
-        "memory: {} episodes, {} recalls, clock {} ns",
-        report.memory_episodes,
-        report.recalled_events(),
-        report.memory_clock_ns
-    );
-    if let Some(last) = report.events.last() {
+    if let Some(last) = outcome.steps.last() {
         println!(
-            "emotion coupling precision: expected {:.3}, inferred {:.3}",
-            last.expected_precision, last.inferred_precision
+            "affect after final judgment: expected precision {:.3}, inferred {:.3}, valence {:.3}",
+            last.expected_precision, last.inferred_precision, last.valence
         );
     }
-    model.memory_mut().checkpoint()?;
-    model.export_knowledge(&report, artifacts)?;
-    println!("artifacts written to {}", artifacts.display());
+    let checkpoint = agent.checkpoint(artifacts, Actor::Metacognition)?;
+    let stats = agent.memory().stats();
     println!(
-        "  {}/soul-model.aiwm, lesson-knowledge.json, memory/MANIFEST.json, memory/episodes.lep",
-        artifacts.display()
+        "checkpoint exact = {} | memory episodes = {} | journal entries = {}",
+        checkpoint.is_exact(),
+        stats.episodes,
+        stats.journal_entries
     );
+    println!("complete unified checkpoint written to {}", artifacts.display());
     Ok(())
 }
 
-/// Reopen the shipped artifacts, continue training from them, and report what
-/// survived the restart.
-fn resume(artifacts: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-    let checkpoint = load_checkpoint(artifacts)?;
-    let before = SoulModel::from_soul_checkpoint(&checkpoint)?;
-    let stats = before.memory_stats();
-    println!("reopened {}", artifacts.display());
-    println!(
-        "memory: {} episodes, {} retrievable traces, {} stored traces, {} checkpoints",
-        stats.episodes, stats.retrievable_traces, stats.stored_traces, stats.checkpoints
-    );
-    println!("memory summary: {}", before.memory_summary());
+/// Reopen the whole mind, verify stores, then continue from the restored state.
+fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let config = UnifiedConfig::default();
+    let mut before = UnifiedAgent::resume(artifacts, config, false)?;
+    let exact = before.open_report().exact;
+    let before_stats = before.memory().stats();
     before.memory().verify_manifest()?;
+    println!("reopened unified checkpoint at {}", artifacts.display());
+    println!(
+        "exact restore = {exact} | memory episodes = {} | journal entries = {}",
+        before_stats.episodes, before_stats.journal_entries
+    );
     println!("manifest agrees with stores: yes");
-    match checkpoint.emotion {
-        Some(emotion) => println!(
-            "affect loop: t={:.3} m=({:.4}, {:.4}) γ̄={:.4} γ̂={:.4}",
-            emotion.engine.t,
-            emotion.engine.m[0],
-            emotion.engine.m[1],
-            emotion.expected_precision,
-            emotion.inferred_precision
-        ),
-        None => println!("affect loop: no checkpointed state"),
-    }
     println!(
         "evidence: {}",
-        match checkpoint.evidence.as_deref() {
-            Some(bytes) => {
-                let evidence = soul_model::memory::decode_evidence(bytes)?;
-                format!(
-                    "{} rows, mass {:.4}",
-                    evidence.rows(),
-                    evidence.total_mass()
-                )
-            }
-            None => "no checkpointed evidence".to_owned(),
-        }
+        before.evidence().map_or_else(
+            || "no checkpointed learner evidence".to_owned(),
+            |evidence| format!("{} rows, mass {:.4}", evidence.rows(), evidence.total_mass())
+        )
     );
     drop(before);
 
-    // A resume is a continuation: train one more trial from the restored state
-    // and show that the evidence mass and the episode log grew from the
-    // checkpoint rather than restarting.
-    let mut resumed = SoulModel::from_soul_checkpoint(&checkpoint)?;
-    let carried = resumed
-        .evidence()
-        .map(soul_model::memory::LearningEvidence::total_mass);
-    let episodes = resumed.memory_stats().episodes;
-    let report = resumed.practice_with(1, 8, PracticeOptions::default().with_semantics())?;
-    let grown = report
-        .evidence
-        .as_ref()
-        .map(soul_model::memory::LearningEvidence::total_mass);
-    resumed.memory_mut().checkpoint()?;
-    resumed.export_knowledge(&report, artifacts)?;
+    // The new owner is opened through the same whole-mind restore path; the
+    // following lesson starts from its factors, evidence, Emotion state, memory,
+    // and saved episode snapshot rather than from a second CLI-specific model.
+    let mut agent = UnifiedAgent::resume(artifacts, config, false)?;
+    let episodes_before = agent.memory().stats().episodes;
+    let evidence_before = agent.evidence().map_or(0.0, |value| value.total_mass());
+    let continued = agent.run_lesson_with(0, 1, 8, |_, pending, _| {
+        Some(if pending.step.rewarded { 1 } else { -1 })
+    })?;
+    let checkpoint = agent.checkpoint(artifacts, Actor::Metacognition)?;
+    let episodes_after = agent.memory().stats().episodes;
+    let evidence_after = agent.evidence().map_or(0.0, |value| value.total_mass());
     println!(
-        "continuation: evidence {:.4} -> {:.4}, episodes {} -> {}",
-        carried.unwrap_or(0.0),
-        grown.unwrap_or(0.0),
-        episodes,
-        report.memory_episodes
+        "continuation: evidence {:.4} -> {:.4}, episodes {} -> {}, judged steps = {}",
+        evidence_before,
+        evidence_after,
+        episodes_before,
+        episodes_after,
+        continued.steps.len()
     );
-    println!("artifacts updated in {}", artifacts.display());
+    println!("updated unified checkpoint (exact = {})", checkpoint.is_exact());
     Ok(())
 }
 
-/// Rebuilds the full checkpoint from the artifact directory.
-fn load_checkpoint(
-    artifacts: &std::path::Path,
-) -> Result<SoulCheckpoint, Box<dyn std::error::Error>> {
-    let factors = std::fs::read(artifacts.join(soul_model::MODEL_FACTORS_FILE))
-        .map_err(|error| format!("reading {}: {error}", soul_model::MODEL_FACTORS_FILE))?;
-    let evidence =
-        soul_model::memory::read_evidence(&artifacts.join(soul_model::MODEL_EVIDENCE_FILE))?;
-    let emotion =
-        soul_model::memory::EmotionSnapshot::read(&artifacts.join(soul_model::MODEL_EMOTION_FILE))?;
-    Ok(SoulCheckpoint {
-        factors,
-        evidence: evidence
-            .as_ref()
-            .map(soul_model::memory::encode_evidence)
-            .transpose()?,
-        memory_dir: Some(artifacts.to_path_buf()),
-        emotion,
-    })
-}
-
-/// Print the newest remembered episodes of the lesson.
-fn recall(artifacts: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-    let model = SoulModel::open_with(artifacts, MemoryOpenOptions::default().with_trace_store())?;
-    let episodes = model.memory().recall_recent(0, 5)?;
+/// Print recent lesson episodes from the unified checkpoint's notebook.
+fn recall(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let agent = UnifiedAgent::resume(artifacts, UnifiedConfig::default(), false)?;
+    let episodes = agent.memory().recall_recent(0, 5)?;
     println!("newest {} remembered episodes:", episodes.len());
     for episode in &episodes {
-        let outcome = String::from_utf8_lossy(&episode.world_outcome);
-        let key_bytes = episode.key();
-        let key = String::from_utf8_lossy(&key_bytes);
-        let retention = model.memory().retention(&key_bytes)?;
+        let key = episode.key();
+        let retention = agent.memory().retention(&key)?;
         println!(
             "  t={} ns trial={} step={} action={} outcome={} teacher={:+} retention={:.4} key={}",
             episode.at_ns,
             episode.trial,
             episode.step,
             episode.action,
-            outcome,
+            String::from_utf8_lossy(&episode.world_outcome),
             episode.teacher_signal,
             retention,
-            key
+            String::from_utf8_lossy(&key)
         );
     }
     Ok(())

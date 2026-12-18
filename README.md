@@ -1,6 +1,10 @@
-# Soul unified model — pre-linguistic reward / penalty lesson with lesson memory
+# Soul unified model — one production runtime
 
-This root crate connects the repository's **already shipped** systems; it does not replace or redesign them:
+The `soul-model` executable and frozen teacher-tool surface use `unified::UnifiedAgent` as the single production runtime. Lesson steps, teacher feedback, Emotion, active inference, C1–C9, the supervisor, MemoryLayers, and whole-mind checkpoint/resume all run through that owner.
+
+`SoulModel` remains as a source-compatible Lesson L library API for existing callers and contract tests. Its legacy simulated feedback semantics are not used by the executable or teacher tools.
+
+The root crate connects the repository's **already shipped** systems; it does not replace or redesign them:
 
 - `active_inference`: perception → planning → affect → action → model learning;
 - `Emotion`: already cross-connected inside active inference's C6 loop, supplying the continuous-state affect estimate;
@@ -18,7 +22,7 @@ cargo run --release -- resume artifacts      # reopen and verify the stores
 cargo run --release -- recall artifacts      # newest remembered steps
 ```
 
-`demo` runs 40 episodes × 8 decisions, reports the learned good-outcome likelihoods and early/late reward rates, uses the existing Engine → Emotion integration for every decision, and **writes one typed memory episode per decision step**. `resume` reopens the artifacts and checks that `MANIFEST.json` still agrees with the stores.
+`demo` runs 40 trials × 8 decisions through `UnifiedAgent::run_lesson_with`, sends each simulated teacher judgement through the canonical Emotion-first path, and writes a whole-mind checkpoint (AIWM, evidence, EMST, ESNP, config, notebook, symbols, and MemoryLayers). `resume` reopens that checkpoint through `UnifiedAgent::resume`, verifies the memory manifest, continues training, and reports evidence and episode growth. The CLI therefore exercises the same host and checkpoint implementation used by the frozen teacher tools.
 
 ## Lesson memory contract
 
@@ -41,64 +45,47 @@ newest-first stage scan (`recall_recent`). Retention is the shipped long-term
 engine's power law, `R = (1 + days)^(-0.5 · 0.7^reviews)`, so it decays with time
 and a review slows the decay.
 
-### One format per store
+### Unified checkpoint format and resume
 
-| File | Magic | Role |
+The executable uses the whole-mind `UnifiedAgent` checkpoint. Its files include:
+
+| File | Format | Role |
 | --- | --- | --- |
-| `artifacts/memory/episodes.lep` | `LEP1` | required episodic append log, checksummed, fsync on commit |
-| `artifacts/memory/traces.ltr` | `LTR1` | **optional** raw-trace ring (off by default; declared `present: false` when off) |
-| `artifacts/memory/MANIFEST.json` | — | store index, clock cursor, generation, record/byte/checksum per store |
-| `artifacts/memory/checkpoints/episodes.stage{N}.{seq}.lep` | `LEP1` | compacted stage-boundary checkpoint |
-| `artifacts/soul-model.aiwm` | `AIWM` v1 | learned generative factors `A/B/C/D/E` |
-| `artifacts/soul-model.alpha` | `ALPH1` | Dirichlet evidence mass `α_a`, `α_b[u]` (training-resumable half of the checkpoint) |
-| `artifacts/soul-model.emotion` | `EMST` | the continuous emotion loop: `(t, u, m, P, ℓ)` plus both discrete precisions `γ̄`, `γ̂` |
-| `artifacts/lesson-knowledge.json` | — | readable lesson summary |
+| `soul-model.aiwm` | `AIWM` | generative factors |
+| `soul-model.alpha` | `ALPH1` | training-resumable learner evidence |
+| `soul-model.emotion` | `EMST` | continuous and discrete affect state |
+| `soul-model.snapshot` | `ESNP` | episode belief and continuation state |
+| `soul-model.config` | versioned text | exact unified configuration identity |
+| `memory/episodes.lep`, `journal.jrn`, `MANIFEST.json` | `LEP1`, `JRN1`, manifest | lesson records, audit trail, and cursors |
+| `memory/traces.ltr` | `LTR1` | optional trace store |
+| `layers/memory.smem`, `.stmem`, `.wmem`, `.ltm` | native MemoryLayers stores | sensory, short-term, working, and long-term state |
+| `symbols.sym` | `SYM1` | symbol table when text perception has been used |
 
-Every store is independent: bad magic, an unknown major version, or a checksum
-mismatch fails closed rather than silently truncating. Only an incomplete *final*
-record is repaired, and the repair is reported. Lesson data never depends on the
-façade's `.smem` / `.stm` / `.wmem` / `.ltm` files.
-
-### Resume
+Each artifact is validated before restore; corruption fails closed with the
+failing store named. The CLI resume command restores the complete agent, verifies
+the manifest, runs another judged lesson, and checkpoints the continued state.
 
 ```rust
-use soul_model::{SoulModel, SoulCheckpoint};
+use soul_model::memory::Actor;
+use soul_model::unified::{UnifiedAgent, UnifiedConfig};
 
-let checkpoint = SoulCheckpoint {
-    factors: std::fs::read("artifacts/soul-model.aiwm")?.into(),
-    evidence: Some(std::fs::read("artifacts/soul-model.alpha")?),
-    memory_dir: Some("artifacts".into()),
-};
-let mut model = SoulModel::from_soul_checkpoint(&checkpoint)?;
+let mut agent = UnifiedAgent::resume("artifacts".as_ref(), UnifiedConfig::default(), false)?;
+let continuation = agent.run_lesson(0, 1, 8)?;
+agent.checkpoint("artifacts".as_ref(), Actor::Metacognition)?;
+# Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-`AIWM` restores the model probabilities; `ALPH1` restores the concentrations, so
-training continues instead of restarting from flat priors; `EMST` restores the
-continuous affective loop; `memory/` restores the episode log and the lesson
-clock. `cargo run --release -- resume artifacts` proves it end to end: it reports
-the restored evidence and affect state, then trains one more trial and prints the
-mass and episode count *growing* from the checkpoint (for example
-`evidence 308.0 -> 323.0, episodes 160 -> 168`).
+A pre-unification `SoulModel` artifact directory can still be read through the
+legacy checkpoint reader and is marked non-exact when it lacks the unified
+snapshot/config stores; the next CLI checkpoint writes the complete format.
 
-The continuous engine gained `Engine::with_state` specifically for this: it
-re-validates the restored covariance against the declared tolerance, so a
-corrupted `EMST` is a reported failure rather than a fabricated posterior.
+### Source-compatible Lesson L API
 
-### Memory on vs off
-
-`PracticeOptions::memory_off()` runs the identical environment and learning with
-every memory operation suppressed (no tick, no sense, no recall, no write). The
-reports differ in `memory_episodes`, `recalled_events`, `memory_clock_ns`, and
-per-event `trace_id` / `recalled_*` fields, while the learned policy is unchanged:
-memory changes what is *carried*, not what is *learned from* the immediate
-consequence. `PracticeOptions::default()` is memory on.
-
-P1 additions behind `PracticeOptions`: `with_replay(n)` (re-learn the newest `n`
-episodes at trial boundaries), `with_stage_cap(n)` (bounded growth), and
-`with_recall_modulation(gain)` (the recalled valence scales the expected precision,
-`γ̄ ← γ̄ · exp(κ·v)`). Semantic contingencies and procedural strengths are derived
-from the episodes into the shipped long-term engine's semantic/procedural
-branches, so disabling them changes speed of access, never the record.
+The older `SoulModel` and `PracticeOptions` library surface remains supported for
+existing integrations and its contract tests. Its memory-on/off ablations,
+replay, stage cap, and recall-modulation options describe that compatibility
+surface; production CLI commands and teacher tools use `UnifiedAgent` and its
+single checkpoint/feedback path.
 
 ## Verify
 
