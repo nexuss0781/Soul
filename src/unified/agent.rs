@@ -2038,6 +2038,7 @@ impl UnifiedAgent {
         let mut replacement = match Self::resume(dir, config, allow_config_change) {
             Ok(agent) => agent,
             Err(error) => {
+                eprintln!("temporary resume diagnostic: {error:?}");
                 if !matches!(error, AgentError::ConfigMismatch { .. }) {
                     self.metacognition
                         .halt_corruption("checkpoint", error.code());
