@@ -949,6 +949,65 @@ Every gate must pass. Existing tests that encode the old direct-write path are
 rewritten to assert the canonical path with the same external outcome, and named
 in the PR body.
 
+### 7.1 Temporary local Rust toolchain from npm
+
+If the sandbox blocks `rustup`, apt, or a system Rust install, **do not install
+into the repo and do not add Cargo dependencies**. npm is allowed. Download these
+exact prebuilt Linux x64 packages with `npm pack` (or `npm install` into a scratch
+prefix) and assemble the toolchain **only under `/tmp/rust-toolchain`**:
+
+| Binary | npm package | Package version | Binary must report |
+|---|---|---|---|
+| `rustc` | `@toolchain-bin/rustc-1.99.0-x86_64-unknown-linux-gnu` | `1.99.0` | `rustc 1.99.0` |
+| stdlib | `@toolchain-bin/rust-std-1.99.0-x86_64-unknown-linux-gnu` | `1.99.0-1` | used by `rustc`/`cargo` |
+| `cargo` | `@toolchain-bin/cargo-1.99.0-x86_64-unknown-linux-gnu` | `0.100.0` | `cargo 1.99.0` |
+| `rustfmt` | `@toolchain-bin/rustfmt-1.99.0-x86_64-unknown-linux-gnu` | `1.10.0` | `rustfmt 1.10.0` |
+| `clippy` | `@toolchain-bin/clippy-1.99.0-x86_64-unknown-linux-gnu` | `0.1.99` | `clippy 0.1.99` |
+
+Do **not** use the generic `rust`/`rustup` npm installers here — they do not pin
+these versions. Extract the tarballs into the normal Rust toolchain layout under
+`/tmp/rust-toolchain` (`bin/`, `lib/rustlib/`, `libexec/` as applicable). Then run:
+
+```bash
+export PATH=/tmp/rust-toolchain/bin:$PATH
+export CARGO_HOME=/tmp/rust-toolchain/cargo
+export RUSTUP_HOME=/tmp/rust-toolchain/rustup
+
+rustc --version          # rustc 1.99.0 (...)
+cargo --version          # cargo 1.99.0 (...)
+rustfmt --version        # rustfmt 1.10.0 (...)
+cargo clippy --version   # clippy 0.1.99 (...)
+```
+
+The `cargo` npm **package** version is `0.100.0`, but the `cargo` **binary**
+must report `1.99.0` — do not treat that as a mismatch. If any version check
+fails, stop and report the exact error in the PR body; do not silently use a
+different toolchain.
+
+Use this temporary toolchain to run the §7 gates locally. If assembly is not
+possible in the sandbox, say exactly why in the PR body and let GitHub Actions
+verify — the tests remain mandatory. Never commit the toolchain, tarballs, or
+`/tmp/rust-toolchain` paths into the repository.
+
+### 7.2 GitHub Actions verification (required)
+
+Add `.github/workflows/unified-ci.yml` in the implementation branch. It must:
+
+- Run on `push` and `pull_request` for `main` and all feature branches.
+- Use `ubuntu-latest`.
+- Install Rust `1.99.0` with components `rustfmt` and `clippy` (e.g.
+  `dtolnay/rust-toolchain@master` with `toolchain: 1.99.0` and
+  `components: rustfmt, clippy`).
+- Assert the exact binary versions shown in §7.1 before running gates.
+- Run every §7 gate, including all five manifest-scoped test commands and the
+  `fmt`/`clippy -D warnings` checks.
+- Fail the job on any gate failure; no `continue-on-error` for these gates.
+- Keep the workflow dependency-free at the Cargo level — this is CI tooling,
+  not a new Rust dependency.
+
+The PR body must paste the CI run link and confirm the four version lines. CI
+is the authority even when the temporary local toolchain succeeds.
+
 ---
 
 ## 8. Execution protocol (git / cloud)
@@ -959,12 +1018,14 @@ in the PR body.
 2. Create a new branch from current `main` (name it however your environment
    requires, e.g. `feat/unified-teacher-tools`). Do not commit to `main`.
 3. Implement §6 in order. Commit per phase with a plain message.
-4. Run §7. Fix failures on the branch. Do not merge your own PR.
+4. Run §7. Use §7.1 for the temporary npm toolchain when the agent sandbox has no
+   Rust toolchain; add the §7.2 workflow in the same branch. Fix failures on the
+   branch. Do not merge your own PR.
 5. Push the branch and open **one PR** titled
    `feat(unified): one child system with teacher tool schemas`, base `main`, with
-   the §9 checklist filled in.
-6. If the sandbox lacks a Rust toolchain, say so in the PR body and let CI verify —
-   tests are still required, not optional.
+   the §9 checklist filled in, the four toolchain version lines, and the CI link.
+6. If the temporary toolchain cannot be assembled, say exactly why in the PR body
+   and let CI verify — tests are still required, not optional.
 
 ---
 
@@ -982,7 +1043,10 @@ in the PR body.
       placement, handover all pass in `tests/teacher_end_to_end.rs` using tools only.
 - [ ] `Emotion/**` and the active-inference algorithm files were not edited.
 - [ ] No new dependencies.
-- [ ] fmt / clippy / all crate tests green in CI.
+- [ ] `.github/workflows/unified-ci.yml` exists, pins Rust 1.99.0 with rustfmt
+      1.10.0 and clippy 0.1.99, asserts the four version lines, and is green.
+- [ ] fmt / clippy / all crate tests green in CI; local temporary toolchain result
+      or exact blocker recorded in the PR body.
 - [ ] Ownership rule holds: no stored `Engine`/`Learner` fields in `UnifiedAgent`.
 - [ ] Deviations and blockers listed explicitly with file/symbol and reason.
 
