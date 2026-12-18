@@ -313,6 +313,7 @@ pub struct Metacognition {
     clamp_burst_threshold: u64,
     halted: Option<HaltReason>,
     max_envelopes: usize,
+    engine_stepped_count: u64,
 }
 
 impl Metacognition {
@@ -327,12 +328,23 @@ impl Metacognition {
             clamp_burst_threshold,
             halted: None,
             max_envelopes: 4096,
+            engine_stepped_count: 0,
         }
     }
 
     /// The next operation id that will be emitted.
     pub const fn next_op_id(&self) -> u64 {
         self.next_op_id
+    }
+
+    /// Number of active-inference lesson steps forwarded through C1–C9.
+    pub const fn engine_stepped_count(&self) -> u64 {
+        self.engine_stepped_count
+    }
+
+    /// Record one successfully processed C1–C9 step.
+    pub(crate) fn note_engine_step(&mut self) {
+        self.engine_stepped_count = self.engine_stepped_count.saturating_add(1);
     }
 
     /// Every envelope emitted so far, oldest first.
