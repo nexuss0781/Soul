@@ -123,10 +123,12 @@ fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
             .unwrap(),
         Some(b"sorting".to_vec())
     );
-    assert!(resumed
-        .recall_teacher_placement(PlacementKind::Skill, b"skill:reach")
-        .unwrap()
-        .is_some());
+    assert!(
+        resumed
+            .recall_teacher_placement(PlacementKind::Skill, b"skill:reach")
+            .unwrap()
+            .is_some()
+    );
     let digest = resumed.layers().digest();
     assert!(digest.short_term_chunks > 0);
     assert!(digest.working_items > 0);
@@ -167,10 +169,8 @@ fn interconnect_step_wakes_metacognition_and_resumes_from_its_journal() {
         JournalEntry::OpMarker { summary, .. } if summary.starts_with("c1-input:v1;")
     )));
 
-    let root = std::env::temp_dir().join(format!(
-        "soul-interconnect-resume-{}",
-        std::process::id()
-    ));
+    let root =
+        std::env::temp_dir().join(format!("soul-interconnect-resume-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     agent
         .checkpoint(&root, Actor::Metacognition)

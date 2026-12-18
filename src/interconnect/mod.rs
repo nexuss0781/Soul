@@ -164,9 +164,8 @@ impl Interconnect {
         } else {
             1.0
         };
-        let evidence_logits = std::array::from_fn(|index| {
-            posterior[index].max(f64::MIN_POSITIVE).ln() * strength
-        });
+        let evidence_logits =
+            std::array::from_fn(|index| posterior[index].max(f64::MIN_POSITIVE).ln() * strength);
         let predicted_state = posterior
             .iter()
             .enumerate()

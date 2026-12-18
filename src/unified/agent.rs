@@ -590,10 +590,11 @@ impl UnifiedAgent {
                 metacognition.note_teacher_record(record);
             }
         }
-        let interconnect = Interconnect::restore(interconnect_frames)
-            .map_err(|error| AgentError::RestoreMismatch {
+        let interconnect = Interconnect::restore(interconnect_frames).map_err(|error| {
+            AgentError::RestoreMismatch {
                 detail: format!("could not replay C1–C9 journal state: {error:?}"),
-            })?;
+            }
+        })?;
         Ok(Self {
             config,
             model,

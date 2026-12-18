@@ -82,7 +82,10 @@ fn demo(episodes: u32, steps: u32, artifacts: &Path) -> Result<(), Box<dyn std::
         stats.episodes,
         stats.journal_entries
     );
-    println!("complete unified checkpoint written to {}", artifacts.display());
+    println!(
+        "complete unified checkpoint written to {}",
+        artifacts.display()
+    );
     Ok(())
 }
 
@@ -103,7 +106,11 @@ fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
         "evidence: {}",
         before.evidence().map_or_else(
             || "no checkpointed learner evidence".to_owned(),
-            |evidence| format!("{} rows, mass {:.4}", evidence.rows(), evidence.total_mass())
+            |evidence| format!(
+                "{} rows, mass {:.4}",
+                evidence.rows(),
+                evidence.total_mass()
+            )
         )
     );
     drop(before);
@@ -128,7 +135,10 @@ fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
         episodes_after,
         continued.steps.len()
     );
-    println!("updated unified checkpoint (exact = {})", checkpoint.is_exact());
+    println!(
+        "updated unified checkpoint (exact = {})",
+        checkpoint.is_exact()
+    );
     Ok(())
 }
 
