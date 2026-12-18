@@ -10,8 +10,9 @@ fn teacher_signal_produces_teacher_record() {
     let judged = lesson.steps.first().expect("lesson step").clone();
 
     agent.signal_teacher(1, &judged).expect("teacher judgement");
+    let next_trial = agent.next_trial();
     agent
-        .prepare_step(0, agent.next_trial(), 0)
+        .prepare_step(0, next_trial, 0)
         .expect("next active step consumes the teacher record");
 
     let record = agent

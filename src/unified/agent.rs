@@ -842,7 +842,7 @@ impl UnifiedAgent {
                 // compared with its realised tally below. This is not the §5.3
                 // gate (which needs a probe block) and it is never reported as one.
                 planning_marginal.get_or_insert_with(|| pending.action_distribution.clone());
-                let judgement = teacher(&self.memory, &pending, &self.metacognition);
+                let judgement = teacher(&self.memory, pending, &self.metacognition);
                 let mut report = pending.step.clone();
                 if let Some(comfort) = judgement {
                     let delta = self.signal_teacher(comfort, &report)?;
