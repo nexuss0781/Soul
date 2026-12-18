@@ -23,6 +23,8 @@ pub mod config;
 pub mod error;
 pub mod metacognition;
 pub mod passive;
+mod placement;
+pub use placement::PlacementKind;
 pub mod tools;
 
 pub use agent::{

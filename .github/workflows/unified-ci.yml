@@ -31,7 +31,27 @@ jobs:
       - name: Strict Clippy — root package
         run: cargo clippy --package soul-model --all-targets -- -D warnings
       - name: Test soul-model
-        run: cargo test --package soul-model
+        shell: bash
+        run: |
+          set +e
+          output="$(cargo test --package soul-model 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -ne 0 ]; then
+            in_failure=0
+            while IFS= read -r line; do
+              if [[ "$line" == ----\ *\ stdout\ ---- ]]; then in_failure=1; fi
+              if [ "$in_failure" -eq 1 ]; then
+                safe_line=${line//'%'/'%25'}
+                safe_line=${safe_line//$'\r'/'%0D'}
+                safe_line=${safe_line//$'\n'/'%0A'}
+                echo "::error title=Test failure::$safe_line"
+              fi
+              if [[ "$line" == test\ result:* ]]; then in_failure=0; fi
+            done <<< "$output"
+            exit "$status"
+          fi
       - name: Test active-inference
         run: cargo test --package active-inference
       - name: Test Emotion

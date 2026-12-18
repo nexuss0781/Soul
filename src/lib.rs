@@ -31,6 +31,7 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod interconnect;
 pub mod memory;
 pub mod meta_cognition;
 pub mod unified;

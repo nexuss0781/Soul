@@ -21,11 +21,18 @@
 //!   structured error returned to the caller — never a panic and never silent
 //!   corruption.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::memory::{Actor, JournalEntry, OpMarkerKind};
+use crate::meta_cognition::teacher::TeacherRecord;
 
 use super::error::{AgentError, AgentResult};
+
+/// Operational D-4 window: the latest 64 teacher-labelled confidence
+/// predictions, with 58 correct required (90.625%, the first whole count at or
+/// above 90%). Neutral judgements are not binary labels and are excluded.
+pub const HANDOVER_WINDOW: usize = 64;
+pub const HANDOVER_REQUIRED_CORRECT: usize = 58;
 
 /// One operation the agent performed on behalf of an actor (design §7).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,6 +320,11 @@ pub struct Metacognition {
     clamp_burst_threshold: u64,
     halted: Option<HaltReason>,
     max_envelopes: usize,
+    engine_stepped_count: u64,
+    pending_teacher_record: Option<TeacherRecord>,
+    last_teacher_record: Option<TeacherRecord>,
+    handover_samples: VecDeque<bool>,
+    handover_latched: bool,
 }
 
 impl Metacognition {
@@ -327,12 +339,96 @@ impl Metacognition {
             clamp_burst_threshold,
             halted: None,
             max_envelopes: 4096,
+            engine_stepped_count: 0,
+            pending_teacher_record: None,
+            last_teacher_record: None,
+            handover_samples: VecDeque::with_capacity(HANDOVER_WINDOW),
+            handover_latched: false,
         }
     }
 
     /// The next operation id that will be emitted.
     pub const fn next_op_id(&self) -> u64 {
         self.next_op_id
+    }
+
+    /// Number of active-inference lesson steps forwarded through C1–C9.
+    pub const fn engine_stepped_count(&self) -> u64 {
+        self.engine_stepped_count
+    }
+
+    /// Record one successfully processed C1–C9 step.
+    pub(crate) fn note_engine_step(&mut self) {
+        self.engine_stepped_count = self.engine_stepped_count.saturating_add(1);
+    }
+
+    /// The teacher record most recently delivered to C1–C9.
+    pub const fn last_teacher_record(&self) -> Option<TeacherRecord> {
+        self.last_teacher_record
+    }
+
+    /// Queue a validated teacher record for the corresponding interconnect step.
+    pub(crate) fn queue_teacher_record(&mut self, record: TeacherRecord) {
+        self.pending_teacher_record = Some(record);
+    }
+
+    /// Consume a queued teacher record at the corresponding C1–C9 boundary.
+    pub(crate) fn take_teacher_record(&mut self) -> Option<TeacherRecord> {
+        self.pending_teacher_record.take()
+    }
+
+    /// Record the teacher record passed to the C1–C9 input.
+    pub(crate) fn note_teacher_record(&mut self, record: TeacherRecord) {
+        self.last_teacher_record = Some(record);
+    }
+
+    /// Compare one C6 confidence classification against a non-neutral teacher
+    /// label. Returns the just-completed window only at the one-way transition.
+    pub(crate) fn observe_handover_prediction(
+        &mut self,
+        prediction: bool,
+        teacher_label: bool,
+    ) -> Option<(usize, usize)> {
+        if self.handover_latched {
+            return None;
+        }
+        if self.handover_samples.len() == HANDOVER_WINDOW {
+            self.handover_samples.pop_front();
+        }
+        self.handover_samples.push_back(prediction == teacher_label);
+        if self.handover_samples.len() != HANDOVER_WINDOW {
+            return None;
+        }
+        let correct = self
+            .handover_samples
+            .iter()
+            .filter(|sample| **sample)
+            .count();
+        (correct >= HANDOVER_REQUIRED_CORRECT).then(|| {
+            self.handover_latched = true;
+            (self.handover_samples.len(), correct)
+        })
+    }
+
+    /// Restore the rolling accuracy window and one-way latch from journal data.
+    pub(crate) fn restore_handover(
+        &mut self,
+        samples: impl IntoIterator<Item = bool>,
+        latched: bool,
+    ) {
+        self.handover_samples.clear();
+        for sample in samples {
+            if self.handover_samples.len() == HANDOVER_WINDOW {
+                self.handover_samples.pop_front();
+            }
+            self.handover_samples.push_back(sample);
+        }
+        self.handover_latched = latched;
+    }
+
+    /// Whether the handover transition has already been durably recorded.
+    pub const fn handover_latched(&self) -> bool {
+        self.handover_latched
     }
 
     /// Every envelope emitted so far, oldest first.
@@ -787,6 +883,31 @@ mod tests {
         // No change at all never passes.
         let flat = Metacognition::probe_gate(0, &[0.5, 0.5], &[0.5, 0.5], 0.0);
         assert!(!flat.passed);
+    }
+
+    #[test]
+    fn handover_latches_once_at_the_sixty_four_sample_ninety_percent_threshold() {
+        let mut supervisor = Metacognition::new(4.0, 0.25, 4);
+        for _ in 0..58 {
+            assert_eq!(supervisor.observe_handover_prediction(true, true), None);
+        }
+        for index in 0..6 {
+            let transition = supervisor.observe_handover_prediction(false, true);
+            if index < 5 {
+                assert_eq!(transition, None);
+            } else {
+                assert_eq!(
+                    transition,
+                    Some((HANDOVER_WINDOW, HANDOVER_REQUIRED_CORRECT))
+                );
+            }
+        }
+        assert!(supervisor.handover_latched());
+        assert_eq!(supervisor.observe_handover_prediction(false, false), None);
+
+        let mut restored = Metacognition::new(4.0, 0.25, 4);
+        restored.restore_handover([true; HANDOVER_WINDOW], true);
+        assert!(restored.handover_latched());
     }
 
     #[test]
