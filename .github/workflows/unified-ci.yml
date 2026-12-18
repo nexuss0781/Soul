@@ -1,0 +1,42 @@
+name: unified-teacher-tools
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  unified:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+          components: rustfmt, clippy
+      - name: Assert pinned toolchain versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustc --version | grep -E '^rustc 1\.99\.0 '
+          cargo --version | grep -E '^cargo 1\.99\.0 '
+          rustfmt --version | grep -E '^rustfmt 1\.10\.0'
+          cargo clippy --version | grep -E '^clippy 0\.1\.99'
+      - name: Formatting
+        run: cargo fmt --package soul-model -- --check
+      - name: Strict Clippy — root package
+        run: cargo clippy --package soul-model --all-targets -- -D warnings
+      - name: Test soul-model
+        run: cargo test --package soul-model
+      - name: Test active-inference
+        run: cargo test --package active-inference
+      - name: Test Emotion
+        run: cargo test --manifest-path Emotion/Cargo.toml
+      - name: Test memory workspace
+        run: cargo test --manifest-path memory/Cargo.toml
+      - name: Test text perception
+        run: cargo test --manifest-path Perception/Text/Cargo.toml

@@ -745,7 +745,7 @@ fn the_probe_gate_can_fail_when_the_teaching_block_says_the_opposite() {
 }
 
 #[test]
-fn teacher_calls_never_touch_c_or_the_expected_precision() {
+fn teacher_judgements_preserve_c_and_flow_through_emotion_before_habit() {
     let mut agent = UnifiedAgent::new().unwrap();
     let c_before = agent.model().factor_c().logits().to_vec();
     let d_before = agent.model().factor_d().distribution().clone();
@@ -756,6 +756,7 @@ fn teacher_calls_never_touch_c_or_the_expected_precision() {
     // lesson and *before* any judgement, so the comparison isolates reinforcing.
     let a_after_lesson = agent.model().factor_a().matrix().clone();
     let b_after_lesson = agent.model().factor_b().kernels().to_vec();
+    let expected_before_teaching = agent.affect().expected.to_bits();
     for step in &outcome.steps {
         // The teacher's channel is E only, and only through metacognition.
         let delta = agent
@@ -783,17 +784,18 @@ fn teacher_calls_never_touch_c_or_the_expected_precision() {
         b_after_lesson.as_slice(),
         "B untouched by reinforcement"
     );
-    // γ̄ moved only because the lesson's own loop ran, never by the teacher: a
-    // reinforcement on its own leaves it bit-identical.
-    let affect_after = *agent.affect();
+    // The teacher signal is observed by the Emotion core; its posterior shapes
+    // the next active-inference precision before metacognition applies the habit.
+    assert_ne!(expected_before_teaching, agent.affect().expected.to_bits());
+    let affect_after = agent.affect().expected.to_bits();
     let single = agent
         .reinforce(&outcome.episodes[0], -1, Actor::Metacognition)
         .unwrap();
     assert!((single + 0.25).abs() < 1e-12);
-    assert_eq!(
-        affect_after.expected.to_bits(),
+    assert_ne!(
+        affect_after,
         agent.affect().expected.to_bits(),
-        "reinforce never writes γ̄"
+        "the Emotion observation shapes expected precision"
     );
     assert_ne!(affect_before.coupled, agent.affect().coupled);
     // Every reinforcement is journaled with causation.

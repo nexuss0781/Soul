@@ -17,15 +17,17 @@
 //! (§4.1) and its re-export.
 
 pub mod agent;
+mod automatic;
 pub mod checkpoint;
 pub mod config;
 pub mod error;
 pub mod metacognition;
 pub mod passive;
+pub mod tools;
 
 pub use agent::{
-    AffectState, HealthReport, LESSON_ENV_SEED, LESSON_STAGES, LessonOutcome, PendingStep,
-    StepReport, UnifiedAgent,
+    AffectState, HealthReport, LESSON_ENV_SEED, LESSON_STAGES, LessonOutcome, LessonToolStep,
+    PendingStep, StepReport, UnifiedAgent,
 };
 pub use checkpoint::{MODEL_SNAPSHOT_FILE, MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint};
 pub use config::UnifiedConfig;
@@ -35,3 +37,4 @@ pub use metacognition::{
     TOOL_NAMES,
 };
 pub use passive::{PASSIVE_STAGE, Percept, TextChannel, passive_episode};
+pub use tools::{TOOL_CATALOG, dispatch};

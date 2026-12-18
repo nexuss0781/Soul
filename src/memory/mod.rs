@@ -621,6 +621,15 @@ impl LessonMemory {
         Ok(self.episodes.recall(key).cloned())
     }
 
+    /// Store a teacher judgement on the exact live episode. The record file is
+    /// atomically rewritten on commit so the judgement survives restart.
+    pub fn update_teacher_signal(&mut self, key: &[u8], comfort: i16) -> MemoryResult<()> {
+        if !self.enabled || self.tombstones.contains(key) {
+            return Err(MemoryError::Key("unknown episode key".to_owned()));
+        }
+        self.episodes.update_teacher_signal(key, comfort)
+    }
+
     /// The `limit` oldest episodes of one context, in key (time) order.
     pub fn recall_context(
         &self,

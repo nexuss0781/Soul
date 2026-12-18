@@ -115,6 +115,22 @@ fn initial_continuous() -> active_inference::continuous::EngineState {
     }
 }
 
+/// One bounded tool-requested lesson step, matching the frozen `run_lesson`
+/// schema's input fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LessonToolStep {
+    /// Lesson stage.
+    pub stage: u8,
+    /// Opaque context identifier supplied by the caller.
+    pub context: u32,
+    /// Observation emitted by the channel/world.
+    pub observation: u16,
+    /// World outcome, kept independent from the teacher signal.
+    pub world_outcome: u16,
+    /// Teacher judgement attached to this step.
+    pub teacher_signal: i16,
+}
+
 /// One step of a lesson, as the caller sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepReport {
@@ -805,6 +821,7 @@ impl UnifiedAgent {
             outcome.envelopes.push(trial_op.clone());
             let mut planning_marginal: Option<Vec<f64>> = None;
             let mut tally = [0u64; 8];
+            let clamp_before_trial = self.report.clamp_events;
             for step in 0..steps {
                 let pending = self.prepare_step(stage, trial, step)?;
                 // Telemetry only: the trial's first-step planning marginal is
@@ -825,6 +842,8 @@ impl UnifiedAgent {
                 outcome.steps.push(report.clone());
                 outcome.episodes.push(report.episode_key.clone());
             }
+            self.metacognition
+                .check_clamp_burst(self.report.clamp_events.saturating_sub(clamp_before_trial))?;
             if let Some(marginal) = planning_marginal {
                 let realised = normalise_tally(&tally);
                 let forwards = realised
@@ -904,6 +923,146 @@ impl UnifiedAgent {
         Ok(outcome)
     }
 
+    /// Execute the exact step records supplied through the frozen schema. Each
+    /// step is an independent trial boundary, preserving its own stage/context,
+    /// observation, world outcome, and judgement; the latter is routed through
+    /// `signal_teacher` and never used as a world outcome.
+    pub fn run_lesson_steps(
+        &mut self,
+        inputs: &[LessonToolStep],
+        actor: Actor,
+    ) -> AgentResult<LessonOutcome> {
+        self.authorize(actor, "run_lesson")?;
+        self.metacognition.ensure_running()?;
+        if inputs.len() > 256 {
+            return Err(AgentError::Model("lesson block exceeds 256 steps".into()));
+        }
+        let run_at = self.at_ns();
+        let run = self.metacognition.emit(
+            actor,
+            "run_lesson",
+            run_at,
+            None,
+            None,
+            format!("{} explicit lesson step(s)", inputs.len()),
+        );
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
+            run_at,
+            None,
+            format!("run_lesson explicit block {}", inputs.len()),
+        )?;
+        let mut outcome = LessonOutcome {
+            stage: inputs.first().map_or(0, |input| input.stage),
+            steps: Vec::new(),
+            probe_blocks: Vec::new(),
+            probes: Vec::new(),
+            trial_gate: Vec::new(),
+            reinforcements: 0,
+            episodes: Vec::new(),
+            envelopes: vec![run.clone()],
+        };
+        let first_stage = inputs.first().map_or(0, |input| input.stage);
+        let mut reference = self.probe_reference_profile();
+        let baseline = self.run_probe_block(first_stage, self.config.probe_steps)?;
+        combine_probe_profile(&mut reference, &baseline.rates, 1);
+        outcome.probe_blocks.push(baseline.clone());
+        outcome.envelopes.push(self.metacognition.emit(
+            Actor::Metacognition,
+            "request_probe",
+            self.at_ns(),
+            Some(run.op_id),
+            None,
+            format!("schema lesson baseline {}", baseline.summary()),
+        ));
+        for input in inputs {
+            let clamp_before_trial = self.report.clamp_events;
+            if !(-1..=1).contains(&input.teacher_signal) {
+                return Err(AgentError::InvalidTeacherSignal {
+                    comfort: input.teacher_signal,
+                });
+            }
+            let trial = u32::try_from(self.memory.next_trial()).unwrap_or(u32::MAX);
+            self.sync_trial_cursor();
+            let trial_op = self.metacognition.emit(
+                Actor::Metacognition,
+                "run_lesson",
+                self.at_ns(),
+                Some(run.op_id),
+                None,
+                format!("trial {trial} explicit step"),
+            );
+            outcome.envelopes.push(trial_op);
+            let pending = self.prepare_step_inputs(
+                input.stage,
+                trial,
+                0,
+                false,
+                Some(input.observation),
+                Some(input.world_outcome),
+                Some(input.context.to_be_bytes().to_vec()),
+            )?;
+            let mut report = pending.step;
+            let delta = self.signal_teacher(input.teacher_signal, &report)?;
+            report.teacher = Some(input.teacher_signal);
+            report.reinforcement = Some(delta);
+            outcome.reinforcements = outcome.reinforcements.saturating_add(1);
+            outcome.episodes.push(report.episode_key.clone());
+            outcome.steps.push(report);
+            self.metacognition
+                .check_clamp_burst(self.report.clamp_events.saturating_sub(clamp_before_trial))?;
+            self.memory.enforce_stage_cap(input.stage, self.at_ns())?;
+            self.memory.commit()?;
+        }
+        if let Some(taught_step) = outcome.steps.iter().find(|step| step.teacher == Some(1)) {
+            let after = self.run_probe_block(taught_step.stage, self.config.probe_steps)?;
+            let gate = Metacognition::probe_gate(
+                taught_step.action,
+                &reference,
+                &after.rates,
+                self.config.probe_gate_margin,
+            );
+            let at_ns = self.at_ns();
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Probe,
+                Actor::Metacognition,
+                at_ns,
+                Some(taught_step.episode_key.clone()),
+                format!("tool run_lesson probe gate: {}", gate.summary()),
+            )?;
+            outcome.envelopes.push(self.metacognition.emit(
+                Actor::Metacognition,
+                "request_probe",
+                at_ns,
+                Some(run.op_id),
+                Some(taught_step.episode_key.clone()),
+                format!(
+                    "schema lesson post-teaching {}; {}",
+                    after.summary(),
+                    gate.summary()
+                ),
+            ));
+            outcome.probe_blocks.push(after);
+            outcome.probes.push(gate);
+        }
+        outcome.envelopes.push(self.metacognition.emit(
+            actor,
+            "run_lesson",
+            self.at_ns(),
+            Some(run.op_id),
+            None,
+            format!(
+                "{} explicit step(s), {} reinforcement(s)",
+                outcome.steps.len(),
+                outcome.reinforcements
+            ),
+        ));
+        Ok(outcome)
+    }
+
     /// `request_probe(count)` (§8): runs a real teacher-off probe block and
     /// reports it.
     ///
@@ -954,7 +1113,7 @@ impl UnifiedAgent {
     /// runs before the baseline block), so the profile is a genuine
     /// teacher-off, pre-teaching measurement. A run with no history uses the
     /// lesson's own baseline block alone, which is §5.3's minimal reading.
-    fn probe_reference_profile(&self) -> Vec<f64> {
+    pub(crate) fn probe_reference_profile(&self) -> Vec<f64> {
         let mut tally = vec![0u64; self.model.n_actions()];
         for episode in self.memory.all_episodes() {
             if !episode.is_probe() {
@@ -991,6 +1150,7 @@ impl UnifiedAgent {
         let mut tally: Vec<u64> = vec![0; self.model.n_actions()];
         let mut episodes = Vec::with_capacity(steps as usize);
         let mut first_observation = None;
+        let clamp_before_trial = self.report.clamp_events;
         for step in 0..steps {
             let pending = self.prepare_step_flags(stage, trial, step, true)?;
             // No teacher callback is ever invoked here: the probe's signal is
@@ -1001,6 +1161,8 @@ impl UnifiedAgent {
             }
             episodes.push(pending.step.episode_key.clone());
         }
+        self.metacognition
+            .check_clamp_burst(self.report.clamp_events.saturating_sub(clamp_before_trial))?;
         let habit_logits_after = self.model.factor_e().action_logits().to_vec();
         let rates = normalise_tally(&tally);
         let block = ProbeBlock {
@@ -1041,9 +1203,24 @@ impl UnifiedAgent {
         step: u32,
         probe: bool,
     ) -> AgentResult<PendingStep> {
+        self.prepare_step_inputs(stage, trial, step, probe, None, None, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_step_inputs(
+        &mut self,
+        stage: u8,
+        trial: u32,
+        step: u32,
+        probe: bool,
+        observation_override: Option<u16>,
+        world_outcome_override: Option<u16>,
+        context_override: Option<Vec<u8>>,
+    ) -> AgentResult<PendingStep> {
         self.metacognition.ensure_running()?;
         let config = self.config.engine_config();
-        let observation = self.environment_observation(stage, step);
+        let observation =
+            observation_override.unwrap_or_else(|| self.environment_observation(stage, step));
         let step_report = {
             // The engine lives inside this block only (§1 R1). Continuity across
             // steps is carried by **data** — the previous engine's snapshot — not
@@ -1082,10 +1259,11 @@ impl UnifiedAgent {
         self.apply_engine_step(&step_report);
 
         let action = step_report.action as u16;
-        let world_outcome = self.lesson_world(stage, action, step);
+        let world_outcome =
+            world_outcome_override.unwrap_or_else(|| self.lesson_world(stage, action, step));
         let rewarded = world_outcome == correct_outcome(stage);
         let at_ns = self.memory.tick();
-        let context = context_bytes(stage);
+        let context = context_override.unwrap_or_else(|| context_bytes(stage));
         let mut episode = Episode::new(stage, trial, step, at_ns, context);
         episode.actor = Actor::Baby;
         episode.op = EpisodeOp::ObserveStep;
@@ -1152,6 +1330,11 @@ impl UnifiedAgent {
         self.affect.expected = step.expected_precision;
         self.affect.inferred = step.inferred_precision;
         self.affect.coupled = true;
+        if step.inferred_precision <= self.config.coupling.precision_floor
+            || step.inferred_precision >= self.config.coupling.precision_cap
+        {
+            self.report.clamp_events = self.report.clamp_events.saturating_add(1);
+        }
         // A non-finite scalar halts the supervisor; the step is still recorded
         // (the episode is evidence), and the next operation refuses.
         let _ = self.metacognition.check_finite(&[
@@ -1163,13 +1346,13 @@ impl UnifiedAgent {
         ]);
     }
 
-    /// `signal_teacher` (§5.1/§5.2): journal the judgement and apply its habit
-    /// delta to factor `E`.
+    /// `signal_teacher` (§4): record the judgement, deliver its scalar to the
+    /// Emotion core, and let the resulting affect shape the next automatic
+    /// active-inference step before metacognition applies the habit delta.
     ///
-    /// The teacher's signal is `{-1, 0, +1}` — a *judgement*, not a preference.
-    /// It never reaches `C` and never writes `γ̄`; it becomes a habit delta on
-    /// `E`, clamped to `[−4, +4]`, journaled as `OpMarker/Reinforcement` with
-    /// `caused_by` pointing at the judged episode.
+    /// The teacher supplies only `{-1, 0, +1}`. It cannot write model factors,
+    /// precision, or a raw habit value; the E update is derived from the
+    /// Emotion posterior and journaled with the judged episode as its cause.
     pub fn signal_teacher(&mut self, comfort: i16, step: &StepReport) -> AgentResult<f64> {
         if !(-1..=1).contains(&comfort) {
             return Err(AgentError::InvalidTeacherSignal { comfort });
@@ -1195,10 +1378,43 @@ impl UnifiedAgent {
                 step.action, step.stage
             ),
         })?;
-        // §5.2: metacognition owns the delta table and the clamp.
+        // The judgment is persisted on the judged record before the automatic
+        // core consumes it, so reads and checkpoint/resume see the same event.
+        self.memory
+            .update_teacher_signal(&step.episode_key, comfort)?;
+        let emotion =
+            super::automatic::observe_teacher_signal(&mut self.affect, &self.config, comfort)?;
+        self.report.clamp_events = self
+            .report
+            .clamp_events
+            .saturating_add(emotion.clamp_events);
+        let charge = emotion.charge;
+        // The emotion-shaped snapshot is the input to the next active-inference
+        // cycle. Engine/Learner remain per-operation values, never agent fields.
+        if let Some(snapshot) = &mut self.pending_snapshot {
+            snapshot.continuous = self.affect.continuous;
+            snapshot.expected_precision = self.affect.expected;
+            snapshot.inferred_precision = self.affect.inferred;
+        }
+        let _ = self.metacognition.check_finite(&[
+            ("teacher_emotion_charge", charge),
+            ("teacher_expected_precision", self.affect.expected),
+            ("teacher_inferred_precision", self.affect.inferred),
+        ]);
+        // §5.2: the delta is derived from the Emotion-shaped charge, never
+        // supplied by the teacher as a habit value.
+        let shaped_comfort = if comfort == 0 {
+            0
+        } else if charge > 0.0 {
+            1
+        } else if charge < 0.0 {
+            -1
+        } else {
+            0
+        };
         let applied = self
             .metacognition
-            .plan_reinforcement(step.action, comfort)?;
+            .plan_reinforcement(step.action, shaped_comfort)?;
         if applied != 0.0 {
             let mut habits = self.model.factor_e().action_logits().to_vec();
             if let Some(slot) = habits.get_mut(usize::from(step.action)) {
@@ -1233,6 +1449,7 @@ impl UnifiedAgent {
                 .layers
                 .practice(format!("habit/{}", step.action).as_bytes(), at_ns);
         }
+        self.memory.commit()?;
         Ok(applied)
     }
 
@@ -1273,6 +1490,10 @@ impl UnifiedAgent {
                 format!("perceive_text symbol {}", perceived.symbol),
             )?;
         }
+        if let Some(root) = self.opened_from.clone() {
+            self.text.save(&root.join(MODEL_SYMBOLS_FILE), at_ns)?;
+        }
+        self.memory.commit()?;
         Ok(Percept {
             symbol: perceived.symbol,
             novel: perceived.novel,
@@ -1358,6 +1579,9 @@ impl UnifiedAgent {
             Some(percept.episode_key.clone()),
             format!("observe_passive symbol {}", percept.symbol),
         )?;
+        if let Some(root) = self.opened_from.clone() {
+            self.text.save(&root.join(MODEL_SYMBOLS_FILE), at_ns)?;
+        }
         self.memory.commit()?;
         Ok(percept)
     }
@@ -1543,6 +1767,41 @@ impl UnifiedAgent {
         Ok(checkpoint)
     }
 
+    /// Restores this runtime in place through the frozen `resume` tool door.
+    pub fn resume_in_place(
+        &mut self,
+        dir: &Path,
+        allow_config_change: bool,
+        actor: Actor,
+    ) -> AgentResult<bool> {
+        self.authorize(actor, "resume")?;
+        let config = self.config;
+        let mut replacement = match Self::resume(dir, config, allow_config_change) {
+            Ok(agent) => agent,
+            Err(error) => {
+                if !matches!(error, AgentError::ConfigMismatch { .. }) {
+                    self.metacognition
+                        .halt_corruption("checkpoint", error.code());
+                }
+                return Err(error);
+            }
+        };
+        let exact = replacement.open_report().exact;
+        let _ = replacement.resume_report(actor)?;
+        let at_ns = replacement.memory.now_ns();
+        Metacognition::journal_marker(
+            replacement.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
+            at_ns,
+            None,
+            format!("resume exact={exact}"),
+        )?;
+        replacement.memory.commit()?;
+        *self = replacement;
+        Ok(exact)
+    }
+
     /// `resume`: reports what the lazy restore will apply at the first step.
     pub fn resume_report(&mut self, actor: Actor) -> AgentResult<bool> {
         self.authorize(actor, "resume")?;
@@ -1594,6 +1853,34 @@ impl UnifiedAgent {
             episode_key: key.to_vec(),
         };
         self.signal_teacher(comfort, &step)
+    }
+
+    /// Schema adapter for `forget`: the tombstone reason enum stays unchanged
+    /// while the tool's requested reason is retained in an attributable marker.
+    pub fn forget_with_reason(
+        &mut self,
+        key: &[u8],
+        reason: &str,
+        actor: Actor,
+    ) -> AgentResult<bool> {
+        if !matches!(reason, "User" | "Cap" | "TeacherRequest") {
+            return Err(AgentError::Model("invalid forget reason".into()));
+        }
+        self.authorize(actor, "forget")?;
+        let removed = self.forget(key, actor)?;
+        if removed {
+            let at_ns = self.memory.now_ns();
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Tool,
+                actor,
+                at_ns,
+                Some(key.to_vec()),
+                format!("forget reason={reason}; tombstone reason remains User"),
+            )?;
+            self.memory.commit()?;
+        }
+        Ok(removed)
     }
 
     /// `forget` (metacognition only): journaled tombstone (§3.3).
@@ -1688,7 +1975,37 @@ impl UnifiedAgent {
         error: &AgentError,
     ) -> AgentResult<()> {
         let at_ns = self.memory.now_ns();
-        Metacognition::journal_denied(self.memory.journal_mut(), at_ns, actor, tool, error.code())
+        let operation = match tool {
+            "perceive_text" => "perceive_text",
+            "observe_passive" => "observe_passive",
+            "run_lesson" => "run_lesson",
+            "signal_teacher" => "signal_teacher",
+            "request_probe" => "request_probe",
+            "recall_context" => "recall_context",
+            "recall_by_key" => "recall_by_key",
+            "memory_health" => "memory_health",
+            "checkpoint" => "checkpoint",
+            "resume" => "resume",
+            "reinforce" => "reinforce",
+            "forget" => "forget",
+            "replay" => "replay",
+            _ => "unknown_tool",
+        };
+        let envelope = self.metacognition.emit(
+            actor,
+            operation,
+            at_ns,
+            None,
+            None,
+            format!("permission denied ({})", error.code()),
+        );
+        Metacognition::journal_denied(
+            self.memory.journal_mut(),
+            at_ns,
+            actor,
+            tool,
+            &format!("{} op {}", error.code(), envelope.op_id),
+        )
     }
 
     /// Enforces the §8 table.

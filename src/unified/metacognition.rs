@@ -131,7 +131,21 @@ pub fn effect_of(tool: &str) -> Option<Effect> {
 
 /// Tools that must never hand a raw belief, matrix or evidence payload to the
 /// teacher (design §8 "explicitly not exposed"). Used by the schema test.
-pub const FORBIDDEN_TOOLS: [&str; 3] = ["set_preference", "set_precision", "query_belief"];
+pub const FORBIDDEN_TOOLS: [&str; 13] = [
+    "set_precision",
+    "set_preference",
+    "set_inferred_precision",
+    "commit_charge",
+    "query_belief",
+    "query_affect",
+    "export_evidence",
+    "import_evidence",
+    "observe",
+    "step_emotion",
+    "learn",
+    "act",
+    "reset_episode",
+];
 
 /// The §5.3 probe gate verdict.
 #[derive(Clone, Debug, PartialEq)]

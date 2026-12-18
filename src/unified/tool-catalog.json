@@ -1,0 +1,700 @@
+[
+  {
+    "name": "perceive_text",
+    "description": "Turn one channel signal (raw bytes) into a permanent discovered symbol id. No tokenizer, no alphabet.",
+    "actor": [
+      "teacher",
+      "baby"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "description": "Exactly one channel signal, as delivered by the channel"
+        },
+        "at_ns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Optional channel timestamp"
+        }
+      },
+      "required": [
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "integer"
+        },
+        "novel": {
+          "type": "boolean"
+        },
+        "exposures": {
+          "type": "integer"
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "TEXT_CAPACITY",
+      "SAMPLE_TOO_LARGE"
+    ],
+    "side_effects": [
+      "memory/symbols.sym on commit",
+      "OpMarker when called by Teacher"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "observe_passive",
+    "description": "Filter one symbol as a passive observation; no action is selected and the affect loop is not advanced.",
+    "actor": [
+      "teacher",
+      "baby"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "bytes": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "minItems": 0,
+          "maxItems": 64,
+          "description": "Exactly one channel signal, as delivered by the channel"
+        },
+        "at_ns": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "symbol": {
+          "type": "integer"
+        },
+        "novel": {
+          "type": "boolean"
+        },
+        "surprise": {
+          "type": "number"
+        },
+        "predicted_next": {
+          "type": "integer"
+        },
+        "correct": {
+          "type": "boolean"
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "TEXT_CAPACITY",
+      "BELIEF_DIMENSION"
+    ],
+    "side_effects": [
+      "stage-2 EP02 episode with FLAG_PASSIVE",
+      "A likelihood evidence only"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "run_lesson",
+    "description": "Run a bounded block of active-inference trials; each step is recorded with full provenance.",
+    "actor": [
+      "teacher",
+      "baby",
+      "metacognition",
+      "anyone"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "context": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "observation": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "world_outcome": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "teacher_signal": {
+                "type": "integer",
+                "enum": [
+                  -1,
+                  0,
+                  1
+                ]
+              }
+            },
+            "required": [
+              "stage",
+              "context",
+              "observation",
+              "world_outcome",
+              "teacher_signal"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "episode_keys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "affect_summary": {
+          "type": "object"
+        },
+        "trial": {
+          "type": "integer"
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "NON_FINITE_TELEMETRY",
+      "CLAMP_SATURATION",
+      "STORE_CORRUPT"
+    ],
+    "side_effects": [
+      "EP02 episodes",
+      "Emotion-shaped active-inference steps",
+      "evidence update",
+      "journaled reinforcement at trial boundary"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "signal_teacher",
+    "description": "Judge one specific action as comfort/neutral/discomfort. The only teacher write into affect; never writes precision or drives directly.",
+    "actor": [
+      "teacher",
+      "baby",
+      "metacognition",
+      "anyone"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "comfort": {
+          "type": "integer",
+          "enum": [
+            -1,
+            0,
+            1
+          ],
+          "description": "+1 reward, 0 neutral, -1 punishment"
+        },
+        "episode_key": {
+          "type": "string",
+          "description": "Optional target episode; defaults to the pending step"
+        }
+      },
+      "required": [
+        "comfort"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "op_id": {
+          "type": "integer"
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "NO_PENDING_STEP",
+      "UNKNOWN_EPISODE"
+    ],
+    "side_effects": [
+      "teacher_signal on episode",
+      "Emotion scalar observation → shaped precision",
+      "OpMarker/Teaching"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "request_probe",
+    "description": "Run teacher-off probe steps and compare against the pre-teaching baseline.",
+    "actor": [
+      "teacher",
+      "baby",
+      "metacognition",
+      "anyone"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "stage": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "count",
+        "stage"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "gate": {
+          "type": "string",
+          "enum": [
+            "pass",
+            "fail"
+          ]
+        },
+        "baseline": {
+          "type": "object"
+        },
+        "probe": {
+          "type": "object"
+        },
+        "samples": {
+          "type": "integer"
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "NO_BASELINE"
+    ],
+    "side_effects": [
+      "FLAG_PROBE episodes with teacher_signal=0, actor=Baby, never reinforced"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "recall_context",
+    "description": "Read-only recall of episodes for a stage and context, oldest first. Journaled as an external recall.",
+    "actor": [
+      "teacher",
+      "metacognition"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "stage": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "context": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        }
+      },
+      "required": [
+        "stage",
+        "context",
+        "limit"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "episodes": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "STORE_CORRUPT"
+    ],
+    "side_effects": [
+      "JRN1 RecallExternal entry"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "recall_by_key",
+    "description": "Read-only exact episode lookup by key. Journaled as an external recall.",
+    "actor": [
+      "teacher",
+      "metacognition"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "episode": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "STORE_CORRUPT"
+    ],
+    "side_effects": [
+      "JRN1 RecallExternal entry"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "memory_health",
+    "description": "Read-only counts, clock, store presence, clamp events, config digest and evidence digest. No raw matrices or hidden state.",
+    "actor": [
+      "anyone"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "counts": {
+          "type": "object"
+        },
+        "clock_ns": {
+          "type": "integer"
+        },
+        "stores": {
+          "type": "object"
+        },
+        "clamp_events": {
+          "type": "integer"
+        },
+        "config_digest": {
+          "type": "string"
+        },
+        "evidence_digest": {
+          "type": "object",
+          "properties": {
+            "total_mass": {
+              "type": "number"
+            },
+            "rows": {
+              "type": "integer"
+            },
+            "nnz": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "STORE_CORRUPT"
+    ],
+    "side_effects": [],
+    "enveloped": true
+  },
+  {
+    "name": "checkpoint",
+    "description": "Save the whole mind: factors, evidence, emotion, snapshot, memory and manifest.",
+    "actor": [
+      "teacher",
+      "metacognition"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string",
+          "description": "Artifact root"
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "dir"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "checkpoint_id": {
+          "type": "string"
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "exact": {
+          "type": "boolean"
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "STORE_CORRUPT",
+      "NON_FINITE_TELEMETRY"
+    ],
+    "side_effects": [
+      "AIWM",
+      "ALPH1",
+      "EMST v2",
+      "ESNP",
+      "MANIFEST",
+      "OpMarker/Checkpoint"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "resume",
+    "description": "Reopen a checkpoint; refuses a config mismatch unless explicitly allowed, and never fabricates v2 fields.",
+    "actor": [
+      "teacher",
+      "metacognition"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "allow_config_change": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "dir"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "exact": {
+          "type": "boolean"
+        },
+        "open_report": {
+          "type": "object"
+        }
+      }
+    },
+    "errors": [
+      "HALTED",
+      "STORE_CORRUPT",
+      "CONFIG_MISMATCH",
+      "ARTIFACT_MISSING"
+    ],
+    "side_effects": [
+      "agent state replaced",
+      "OpMarker/Resume"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "reinforce",
+    "description": "Apply one metacognition-owned habit delta at a trial boundary. The delta is derived from comfort by the canonical config, never supplied raw. Teacher calls are denied and journaled.",
+    "actor": [
+      "metacognition"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "episode_key": {
+          "type": "string"
+        },
+        "comfort": {
+          "type": "integer",
+          "enum": [
+            -1,
+            0,
+            1
+          ]
+        }
+      },
+      "required": [
+        "episode_key",
+        "comfort"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "habit_delta_applied": {
+          "type": "number"
+        },
+        "op_id": {
+          "type": "integer"
+        }
+      }
+    },
+    "errors": [
+      "PERMISSION_DENIED",
+      "HALTED",
+      "UNKNOWN_EPISODE"
+    ],
+    "side_effects": [
+      "habit logit clamped to [-4, +4]",
+      "JRN1 OpMarker/Reinforcement caused_by episode"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "forget",
+    "description": "Tombstone one episode with actor and reason. Reads exclude it; audit still lists it.",
+    "actor": [
+      "metacognition"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "User",
+            "Cap",
+            "TeacherRequest"
+          ]
+        }
+      },
+      "required": [
+        "key",
+        "reason"
+      ],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "tombstoned": {
+          "type": "boolean"
+        },
+        "op_id": {
+          "type": "integer"
+        }
+      }
+    },
+    "errors": [
+      "PERMISSION_DENIED",
+      "HALTED",
+      "UNKNOWN_EPISODE"
+    ],
+    "side_effects": [
+      "JRN1 Tombstone entry",
+      "episode excluded from all reads"
+    ],
+    "enveloped": true
+  },
+  {
+    "name": "replay",
+    "description": "Re-experience the configured stage's bounded episode block; mutates the world model and review counters, journaled.",
+    "actor": [
+      "metacognition"
+    ],
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "returns": {
+      "type": "object",
+      "properties": {
+        "replayed": {
+          "type": "integer"
+        },
+        "op_id": {
+          "type": "integer"
+        }
+      }
+    },
+    "errors": [
+      "PERMISSION_DENIED",
+      "HALTED",
+      "STORE_CORRUPT"
+    ],
+    "side_effects": [
+      "world-model and review-counter mutation",
+      "JRN1 OpMarker/Replay"
+    ],
+    "enveloped": true
+  }
+]

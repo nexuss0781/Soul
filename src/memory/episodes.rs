@@ -256,6 +256,33 @@ impl EpisodeStore {
         self.records.get(key)
     }
 
+    /// Attach a teacher judgement to an existing record, preserving its key and
+    /// review index. The next commit atomically rewrites the compacted record log.
+    pub fn update_teacher_signal(&mut self, key: &[u8], comfort: i16) -> MemoryResult<()> {
+        if !(-1..=1).contains(&comfort) {
+            return Err(MemoryError::Invalid("teacher signal must be -1, 0 or 1"));
+        }
+        let mut updated = self
+            .records
+            .get(key)
+            .cloned()
+            .ok_or_else(|| MemoryError::Key("unknown episode key".to_owned()))?;
+        updated.teacher_signal = comfort;
+        updated.actor = super::episode::Actor::Teacher;
+        updated.op = super::episode::EpisodeOp::TaughtStep;
+        if updated.key() != key {
+            return Err(MemoryError::Invalid(
+                "teacher update changed episode identity",
+            ));
+        }
+        updated.to_bytes()?;
+        self.records.insert(key.to_vec(), updated);
+        self.rebuild_payload();
+        self.rewrite_needed = true;
+        self.dirty = true;
+        Ok(())
+    }
+
     /// Every episode of `stage` in `context`, oldest first, at most `limit`.
     pub fn recall_context(&self, stage: u8, context: &[u8], limit: usize) -> Vec<&Episode> {
         if limit == 0 {
