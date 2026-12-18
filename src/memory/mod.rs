@@ -870,6 +870,12 @@ impl LessonMemory {
         self.enforce_cap(stage, self.stage_cap, at_ns)
     }
 
+    /// The journal's live entries, oldest first (used to restore one-way
+    /// supervisor state from auditable markers).
+    pub fn journal_entries(&self) -> &[JournalEntry] {
+        self.journal.entries()
+    }
+
     /// Whether the journal recovered a torn tail on the last open.
     pub fn journal_recovered(&self) -> bool {
         self.journal.truncated_bytes() != 0 || self.journal.header_rebuilt()

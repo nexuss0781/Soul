@@ -393,6 +393,14 @@ fn dispatch_inner(
             if cp.evidence.is_some() {
                 artifacts.push("soul-model.alpha");
             }
+            if agent.layers().is_persistent() {
+                artifacts.extend([
+                    "layers/memory.smem",
+                    "layers/memory.stmem",
+                    "layers/memory.wmem",
+                    "layers/memory.ltm",
+                ]);
+            }
             if agent.text().symbol_count() > 0 {
                 artifacts.push("symbols.sym");
             }
@@ -560,6 +568,7 @@ fn error_json(error: &AgentError, actor: Actor, operation: &str, op_id: u64) -> 
         "agent.text_capacity" => "TEXT_CAPACITY",
         "agent.text_disabled" => "BELIEF_DIMENSION",
         "agent.invalid_teacher_signal" => "INVALID_ARGUMENTS",
+        "agent.action_gated" => "ACTION_GATED",
         "agent.config_mismatch" => "CONFIG_MISMATCH",
         "agent.halt.corruption" => "STORE_CORRUPT",
         "agent.halt.clamp_burst" => "CLAMP_SATURATION",

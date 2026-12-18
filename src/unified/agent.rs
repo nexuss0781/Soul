@@ -256,6 +256,8 @@ pub struct UnifiedAgent {
     affect: AffectState,
     text: TextChannel,
     metacognition: Metacognition,
+    /// Whether the previous C1–C9 proposal passed the combined action gate.
+    action_gate_open: bool,
     passive: PassiveState,
     passive_trial: u32,
     passive_step: u32,
@@ -551,6 +553,27 @@ impl UnifiedAgent {
         {
             passive.belief = snapshot.belief.clone();
         }
+        let mut metacognition = Metacognition::new(
+            config.habit_clamp,
+            config.reinforcement_delta,
+            config.clamp_burst_threshold,
+        );
+        let mut handover_samples = Vec::new();
+        let mut handover_latched = false;
+        for entry in memory.journal_entries() {
+            if let JournalEntry::OpMarker { summary, .. } = entry {
+                if let Some(value) = summary.strip_prefix("handover-sample:") {
+                    match value {
+                        "1" => handover_samples.push(true),
+                        "0" => handover_samples.push(false),
+                        _ => {}
+                    }
+                } else if summary.starts_with("handover-latched:") {
+                    handover_latched = true;
+                }
+            }
+        }
+        metacognition.restore_handover(handover_samples, handover_latched);
         Ok(Self {
             config,
             model,
@@ -559,11 +582,8 @@ impl UnifiedAgent {
             layers,
             affect: state,
             text: TextChannel::new(config.text_alphabet_capacity),
-            metacognition: Metacognition::new(
-                config.habit_clamp,
-                config.reinforcement_delta,
-                config.clamp_burst_threshold,
-            ),
+            metacognition,
+            action_gate_open: true,
             passive,
             passive_trial,
             passive_step,
@@ -635,6 +655,37 @@ impl UnifiedAgent {
     /// The layer kinds, mutably — how an on-demand caller uses them.
     pub const fn layers_mut(&mut self) -> &mut MemoryLayers {
         &mut self.layers
+    }
+
+    /// Internal typed placement door reserved for the future teacher adapter.
+    /// The JSON teacher surface intentionally remains unchanged.
+    pub fn place_teacher_knowledge(
+        &mut self,
+        kind: super::placement::PlacementKind,
+        key: &[u8],
+        value: &[u8],
+    ) -> AgentResult<()> {
+        let at_ns = self.memory.tick();
+        super::placement::place(&mut self.layers, kind, key, value, at_ns)?;
+        self.memory.journal_mut().append(JournalEntry::OpMarker {
+            kind: OpMarkerKind::Tool,
+            actor: Actor::Teacher,
+            at_ns,
+            caused_by: None,
+            summary: format!("placement {:?} key_bytes={}", kind, key.len()),
+        })?;
+        self.memory.commit()?;
+        self.layers.commit()?;
+        Ok(())
+    }
+
+    /// Read explicit teacher placements through the same MemoryLayers door.
+    pub fn recall_teacher_placement(
+        &self,
+        kind: super::placement::PlacementKind,
+        key: &[u8],
+    ) -> AgentResult<Option<Vec<u8>>> {
+        Ok(super::placement::recall_explicit(&self.layers, kind, key)?)
     }
 
     /// The text channel.
@@ -1269,7 +1320,30 @@ impl UnifiedAgent {
         context_override: Option<Vec<u8>>,
     ) -> AgentResult<PreparedLessonStep> {
         self.metacognition.ensure_running()?;
+        let at_ns = self.memory.tick();
+        if !self.action_gate_open {
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Tool,
+                Actor::Metacognition,
+                at_ns,
+                None,
+                "action gate refused proposed step",
+            )?;
+            self.memory.commit()?;
+            return Err(AgentError::ActionGated);
+        }
+        let context = context_override.unwrap_or_else(|| context_bytes(stage));
+        // Recall the newest same-context lesson before this active-inference
+        // decision. Its recorded valence gently shapes expected precision, the
+        // same M-14 modulation used by the SoulModel host.
+        let recalled = self.memory.recall_latest(stage, &context)?;
         let previous_precision = self.affect.expected;
+        const RECALL_GAIN: f64 = 0.1;
+        let recall_precision = recalled.as_ref().and_then(|episode| {
+            let modulated = previous_precision * (RECALL_GAIN * episode.valence).exp();
+            (modulated.is_finite() && modulated > 0.0).then_some(modulated)
+        });
         let config = self.config.engine_config();
         let observation =
             observation_override.unwrap_or_else(|| self.environment_observation(stage, step));
@@ -1287,6 +1361,9 @@ impl UnifiedAgent {
             self.restore_pending = false;
             if let Some(evidence) = &self.evidence {
                 engine.learner_mut().restore_evidence(evidence)?;
+            }
+            if let Some(precision) = recall_precision {
+                engine.coupling_mut().set_expected_precision(precision)?;
             }
             let step_report = engine.step(usize::from(observation))?;
             let evidence = engine.learner().export_evidence();
@@ -1318,9 +1395,10 @@ impl UnifiedAgent {
         let world_outcome =
             world_outcome_override.unwrap_or_else(|| self.lesson_world(stage, action, step));
         let rewarded = world_outcome == correct_outcome(stage);
-        let at_ns = self.memory.tick();
-        let context = context_override.unwrap_or_else(|| context_bytes(stage));
         let mut episode = Episode::new(stage, trial, step, at_ns, context);
+        if let Some(previous) = &recalled {
+            episode.recalled_key = previous.key();
+        }
         episode.actor = Actor::Baby;
         episode.op = EpisodeOp::ObserveStep;
         episode.action = action;
@@ -1349,9 +1427,8 @@ impl UnifiedAgent {
 
         // The layer kinds stay in step with the lesson (on demand, not
         // critical path): the outcome lands in the long-term episodic layer.
-        let _ = self
-            .layers
-            .remember_episodic(&key, &episode.world_outcome, at_ns);
+        self.layers
+            .remember_episodic(&key, &episode.world_outcome, at_ns)?;
         let pending = PendingStep {
             step: StepReport {
                 stage,
@@ -1410,9 +1487,30 @@ impl UnifiedAgent {
         let telemetry = &output.telemetry;
         let action = &output.action;
         let operations = &output.operations;
+        let ai_action = usize::from(prepared.pending.step.action);
+        let ai_allowed = prepared
+            .pending
+            .g_values
+            .get(ai_action)
+            .is_some_and(|value| value.is_finite())
+            && prepared
+                .pending
+                .action_distribution
+                .get(ai_action)
+                .is_some_and(|probability| probability.is_finite() && *probability > 0.0);
+        let emotion_allowed = prepared.pending.step.expected_precision.is_finite()
+            && prepared.pending.step.expected_precision > 0.0
+            && prepared.pending.step.valence.is_finite()
+            && prepared.pending.step.charge.is_finite();
+        let meta_allowed = action.continue_work && !action.effort.stop;
+        self.action_gate_open = ai_allowed && emotion_allowed && meta_allowed;
         let detail = format!(
-            "C1-C9 epoch={} continue={} alarm={} change={} confidence={:.3} alarm_rate={:.3} glr={:.3} lambda={:.4} ece={:.3} effort={:.3}/{:.3}/stop={} ops={}/{}/{} teacher={}",
+            "C1-C9 epoch={} gate={}/{}/{}/{} continue={} alarm={} change={} confidence={:.3} alarm_rate={:.3} glr={:.3} lambda={:.4} ece={:.3} effort={:.3}/{:.3}/stop={} ops={}/{}/{} teacher={}",
             action.epoch,
+            ai_allowed,
+            emotion_allowed,
+            meta_allowed,
+            self.action_gate_open,
             action.continue_work,
             action.alarmed,
             action.change_point,
@@ -1440,6 +1538,31 @@ impl UnifiedAgent {
             Some(prepared.pending.step.episode_key.clone()),
             detail.clone(),
         );
+        if let Some(record) = teacher {
+            let prediction = action.reported_confidence >= 0.5;
+            let correct = prediction == record.z;
+            self.memory.journal_mut().append(JournalEntry::OpMarker {
+                kind: OpMarkerKind::Tool,
+                actor: Actor::Metacognition,
+                at_ns,
+                caused_by: Some(prepared.pending.step.episode_key.clone()),
+                summary: format!("handover-sample:{}", u8::from(correct)),
+            })?;
+            if let Some((samples, correct)) = self
+                .metacognition
+                .observe_handover_prediction(prediction, record.z)
+            {
+                let summary = format!("handover-latched:{correct}/{samples}");
+                Metacognition::journal_marker(
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Metacognition,
+                    at_ns,
+                    Some(prepared.pending.step.episode_key.clone()),
+                    summary,
+                )?;
+            }
+        }
         Metacognition::journal_marker(
             self.memory.journal_mut(),
             OpMarkerKind::Tool,
@@ -1572,13 +1695,14 @@ impl UnifiedAgent {
         if applied != 0.0 {
             // The procedural layer mirrors the habit channel (the skill is
             // "perform this action when comforted"), on demand.
-            let _ = self
-                .layers
-                .practice(format!("habit/{}", step.action).as_bytes(), at_ns);
+            self.layers
+                .practice(format!("habit/{}", step.action).as_bytes(), at_ns)?;
         }
         self.memory.commit()?;
-        let record = super::automatic::teacher_judgement_to_record(comfort, at_ns)?;
-        self.metacognition.queue_teacher_record(record);
+        if comfort != 0 {
+            let record = super::automatic::teacher_judgement_to_record(comfort, at_ns)?;
+            self.metacognition.queue_teacher_record(record);
+        }
         Ok(applied)
     }
 
@@ -1864,6 +1988,7 @@ impl UnifiedAgent {
     pub fn checkpoint(&mut self, dir: &Path, actor: Actor) -> AgentResult<UnifiedCheckpoint> {
         self.authorize(actor, "checkpoint")?;
         let at_ns = self.memory.tick();
+        self.layers.persist_to(&dir.join("layers"))?;
         let emotion = Some(self.affect.snapshot(self.config.eta, self.config.coupling));
         let snapshot = self.snapshot_now();
         let checkpoint = UnifiedCheckpoint::capture(

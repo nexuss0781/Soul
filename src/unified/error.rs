@@ -47,6 +47,8 @@ pub enum AgentError {
         /// Digest of the opening configuration.
         opening: u64,
     },
+    /// C1–C9, active inference, or Emotion refused a proposed next action.
+    ActionGated,
     /// A halt condition fired (§7).
     Halted(Box<HaltReason>),
     /// An actor tried to signal a teacher value outside `{-1, 0, +1}`.
@@ -74,6 +76,7 @@ impl AgentError {
             Self::TextCapacity { .. } => "agent.text_capacity",
             Self::TextDisabled => "agent.text_disabled",
             Self::ConfigMismatch { .. } => "agent.config_mismatch",
+            Self::ActionGated => "agent.action_gated",
             Self::Halted(reason) => reason.code(),
             Self::InvalidTeacherSignal { .. } => "agent.invalid_teacher_signal",
             Self::RestoreMismatch { .. } => "agent.restore_mismatch",
@@ -112,6 +115,9 @@ impl fmt::Display for AgentError {
             Self::ConfigMismatch { recorded, opening } => write!(
                 f,
                 "checkpoint config digest {recorded:016x} differs from the opening config {opening:016x}"
+            ),
+            Self::ActionGated => f.write_str(
+                "proposed action refused by the active-inference, Emotion, or metacognition gate",
             ),
             Self::Halted(reason) => match reason.as_ref() {
                 HaltReason::Corruption { store, detail } => {

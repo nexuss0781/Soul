@@ -216,8 +216,8 @@ Per instruction, the teacher surface is **not modified** by this audit. State fo
 
 - **D-1 (one host):** Make `UnifiedAgent` the lesson host (bridge `SoulModel` → `UnifiedAgent`, keep `SoulModel` paths green as regression), or formally keep two hosts with separate contracts. *Recommendation: `UnifiedAgent` as host; `SoulModel` becomes a thin CLI over it.*
 - **D-2 (reward path):** Confirm the canonical Emotion-first path (`INTERCONNECTION.md` decision (a): keep habit E + add Emotion shaping) is locked, and `SoulModel`'s `teacher_signal == outcome` is retired or explicitly scoped to Lesson L only.
-- **D-3 (placement):** May the placement router write semantic/procedural stores directly, or only through `MemoryLayers`? *Recommendation: only through the door (as `INTERCONNECTION.md` suggests).*
-- **D-4 (handover metric):** Define "≥90% correct metacognition predictions" operationally (which probe, which window) before building the latch.
+- **D-3 (placement): RESOLVED.** The follow-up authorizes completing the integration while leaving the teacher's full external interface for later implementation. The router is therefore a typed host-side API only, and all placement writes go through `MemoryLayers`; the frozen 13-tool JSON surface remains unchanged.
+- **D-4 (handover metric): RESOLVED for this implementation.** A sample is one non-neutral teacher-labelled C1–C9 prediction. C6 `reported_confidence >= 0.5` predicts `z=true`; lower confidence predicts `z=false`. Use the latest 64 samples, excluding neutral teacher judgements; latch once at least 58/64 (90.625%) agree. The transition is journaled once and restored from the journal.
 
 ---
 

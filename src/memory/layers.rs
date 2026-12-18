@@ -35,6 +35,36 @@ use super::error::{MemoryError as LessonError, MemoryResult};
 pub struct MemoryLayers {
     system: MemorySystems,
     persistent: bool,
+    root: Option<std::path::PathBuf>,
+    /// Replayable writes accumulated while volatile, so checkpoint can move
+    /// placement state behind the durable layer door without flattening it.
+    pending_writes: Vec<LayerWrite>,
+}
+
+#[derive(Clone, Debug)]
+enum LayerWrite {
+    Semantic {
+        key: Vec<u8>,
+        value: Vec<u8>,
+        at_ns: u64,
+    },
+    Episodic {
+        key: Vec<u8>,
+        value: Vec<u8>,
+        at_ns: u64,
+    },
+    Practice {
+        key: Vec<u8>,
+        at_ns: u64,
+    },
+    ShortTerm {
+        items: Vec<Vec<u8>>,
+        at_ns: u64,
+    },
+    WorkingSpeak {
+        items: Vec<Vec<u8>>,
+        at_ns: u64,
+    },
 }
 
 impl std::fmt::Debug for MemoryLayers {
@@ -54,6 +84,8 @@ impl MemoryLayers {
         Ok(Self {
             system,
             persistent: false,
+            root: None,
+            pending_writes: Vec::new(),
         })
     }
 
@@ -71,12 +103,81 @@ impl MemoryLayers {
         Ok(Self {
             system,
             persistent: true,
+            root: Some(dir.to_path_buf()),
+            pending_writes: Vec::new(),
         })
     }
 
     /// Whether the four native files are in use.
     pub const fn is_persistent(&self) -> bool {
         self.persistent
+    }
+
+    /// Move the layer state to a checkpoint root. Volatile teacher-placement
+    /// writes are replayed through this same façade; persistent state is copied
+    /// as its four native stores and reopened at the destination.
+    pub fn persist_to(&mut self, dir: &std::path::Path) -> MemoryResult<()> {
+        if self.root.as_deref() == Some(dir) {
+            self.commit()?;
+            return Ok(());
+        }
+        if self.persistent {
+            self.commit()?;
+            std::fs::create_dir_all(dir)
+                .map_err(|source| LessonError::io("creating checkpoint layer root", source))?;
+            if let Some(root) = &self.root {
+                for name in ["memory.smem", "memory.stmem", "memory.wmem", "memory.ltm"] {
+                    let source = root.join(name);
+                    if source.is_file() {
+                        std::fs::copy(&source, dir.join(name)).map_err(|source| {
+                            LessonError::io("copying checkpoint layer store", source)
+                        })?;
+                    }
+                }
+            }
+            *self = Self::open(dir)?;
+            return Ok(());
+        }
+
+        if ["memory.smem", "memory.stmem", "memory.wmem", "memory.ltm"]
+            .iter()
+            .any(|name| dir.join(name).exists())
+        {
+            return Err(LessonError::Sensory(
+                "checkpoint layer files already exist without an attached layer owner".into(),
+            ));
+        }
+        let mut persisted = Self::open(dir)?;
+        for write in &self.pending_writes {
+            match write {
+                LayerWrite::Semantic { key, value, at_ns } => {
+                    persisted.remember_semantic(key, value, *at_ns)?;
+                }
+                LayerWrite::Episodic { key, value, at_ns } => {
+                    persisted.remember_episodic(key, value, *at_ns)?;
+                }
+                LayerWrite::Practice { key, at_ns } => {
+                    persisted.practice(key, *at_ns)?;
+                }
+                LayerWrite::ShortTerm { items, at_ns } => {
+                    let refs = items.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                    persisted.short_term_push(&refs, *at_ns)?;
+                }
+                LayerWrite::WorkingSpeak { items, at_ns } => {
+                    let refs = items.iter().map(Vec::as_slice).collect::<Vec<_>>();
+                    persisted.working_speak(&refs, *at_ns)?;
+                }
+            }
+        }
+        persisted.commit()?;
+        *self = persisted;
+        Ok(())
+    }
+
+    fn remember_volatile_write(&mut self, write: LayerWrite) {
+        if !self.persistent {
+            self.pending_writes.push(write);
+        }
     }
 
     /// The façade (read-only): every operation not wrapped here stays reachable.
@@ -117,7 +218,12 @@ impl MemoryLayers {
     /// Binds `items` into one chunk and enqueues it in **short-term** memory.
     pub fn short_term_push(&mut self, items: &[&[u8]], at_ns: u64) -> MemoryResult<u64> {
         self.advance_to(at_ns);
-        self.system.enqueue_at(items, 0, at_ns).map_err(facade)
+        let id = self.system.enqueue_at(items, 0, at_ns).map_err(facade)?;
+        self.remember_volatile_write(LayerWrite::ShortTerm {
+            items: items.iter().map(|item| item.to_vec()).collect(),
+            at_ns,
+        });
+        Ok(id)
     }
 
     /// Pops the oldest **short-term** chunk's payload.
@@ -140,6 +246,10 @@ impl MemoryLayers {
     pub fn working_speak(&mut self, atoms: &[&[u8]], at_ns: u64) -> MemoryResult<u64> {
         self.advance_to(at_ns);
         let report = self.system.speak(atoms, 1, 0).map_err(facade)?;
+        self.remember_volatile_write(LayerWrite::WorkingSpeak {
+            items: atoms.iter().map(|atom| atom.to_vec()).collect(),
+            at_ns,
+        });
         Ok(report.id)
     }
 
@@ -194,7 +304,13 @@ impl MemoryLayers {
         self.advance_to(at_ns);
         self.system
             .remember_semantic(key, value, Some(at_ns))
-            .map_err(facade)
+            .map_err(facade)?;
+        self.remember_volatile_write(LayerWrite::Semantic {
+            key: key.to_vec(),
+            value: value.to_vec(),
+            at_ns,
+        });
+        Ok(())
     }
 
     /// Stores a **long-term episodic** record outside the lesson notebook.
@@ -202,7 +318,13 @@ impl MemoryLayers {
         self.advance_to(at_ns);
         self.system
             .remember_episodic(key, value, Some(at_ns))
-            .map_err(facade)
+            .map_err(facade)?;
+        self.remember_volatile_write(LayerWrite::Episodic {
+            key: key.to_vec(),
+            value: value.to_vec(),
+            at_ns,
+        });
+        Ok(())
     }
 
     /// Recalls one long-term explicit record's value.
@@ -243,7 +365,12 @@ impl MemoryLayers {
     /// Records one repetition of a **procedural skill**.
     pub fn practice(&mut self, key: &[u8], at_ns: u64) -> MemoryResult<()> {
         self.advance_to(at_ns);
-        self.system.practice(key, Some(at_ns)).map_err(facade)
+        self.system.practice(key, Some(at_ns)).map_err(facade)?;
+        self.remember_volatile_write(LayerWrite::Practice {
+            key: key.to_vec(),
+            at_ns,
+        });
+        Ok(())
     }
 
     /// The current procedural strength of a skill, in `[0, 1)`.
