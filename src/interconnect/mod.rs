@@ -38,7 +38,10 @@ impl Interconnect {
                 alpha: 0.05,
                 lambda_e: 0.05,
                 s2: 1.0,
-                effort: (1.0, 1.0, 1.0),
+                // Keep the default C9 budget above its break-even floor from
+                // the first labelled epoch, so a fresh host can take its
+                // initial steps before evidence accumulates.
+                effort: (2.0, 1.0, 1.0),
                 delta: 0.1,
             },
         )?;
