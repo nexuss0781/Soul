@@ -352,6 +352,19 @@ impl Metacognition {
         self.next_op_id
     }
 
+    /// Restore the next externally visible operation id from a committed host
+    /// runtime-state marker. Existing envelopes are intentionally transient.
+    pub(crate) fn restore_next_op_id(&mut self, next_op_id: u64) {
+        self.next_op_id = self.next_op_id.max(next_op_id.max(1));
+    }
+
+    /// Rebuild the supervisor's arithmetic view from authoritative factor E.
+    pub(crate) fn restore_habit(&mut self, action: u16, value: f64) {
+        if value.is_finite() {
+            self.habits.insert(action, value);
+        }
+    }
+
     /// Number of active-inference lesson steps forwarded through C1–C9.
     pub const fn engine_stepped_count(&self) -> u64 {
         self.engine_stepped_count

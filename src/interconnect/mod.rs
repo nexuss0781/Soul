@@ -115,6 +115,7 @@ impl InterconnectFrame {
 /// Stateful C1–C9 engine and its deterministic replay support.
 pub struct Interconnect {
     engine: Engine<META_STATES>,
+    frames: Vec<InterconnectFrame>,
 }
 
 impl Interconnect {
@@ -136,7 +137,10 @@ impl Interconnect {
                 delta: 0.1,
             },
         )?;
-        Ok(Self { engine })
+        Ok(Self {
+            engine,
+            frames: Vec::new(),
+        })
     }
 
     /// Rebuild the engine from ordered, journal-restored frames.
@@ -182,6 +186,20 @@ impl Interconnect {
         Ok((output, frame))
     }
 
+    /// Evaluate one frame against a replayed copy of current state without
+    /// advancing this interconnect. Hosts use this for pre-commit validation.
+    pub fn preview(
+        &self,
+        ai_step: &EngineStep,
+        observation: u16,
+        previous_precision: f64,
+        evidence_mass: f64,
+        teacher: Option<TeacherRecord>,
+    ) -> Result<(StepOutput, InterconnectFrame), MetaError> {
+        let mut staged = Self::restore(self.frames.iter().copied())?;
+        staged.step(ai_step, observation, previous_precision, evidence_mass, teacher)
+    }
+
     /// Replay one exact C1–C9 input frame.
     pub fn step_frame(&mut self, frame: InterconnectFrame) -> Result<StepOutput, MetaError> {
         let input = StepInput {
@@ -191,11 +209,13 @@ impl Interconnect {
             increment: frame.increment,
             teacher: frame.teacher,
         };
-        if input.teacher.is_some() {
-            self.engine.step_with_default_tau_opt_in(input)
+        let output = if input.teacher.is_some() {
+            self.engine.step_with_default_tau_opt_in(input)?
         } else {
-            self.engine.step(input)
-        }
+            self.engine.step(input)?
+        };
+        self.frames.push(frame);
+        Ok(output)
     }
 }
 

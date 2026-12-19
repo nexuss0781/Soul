@@ -35,6 +35,8 @@ use super::error::{AgentError, AgentResult};
 pub const MODEL_SNAPSHOT_FILE: &str = "soul-model.snapshot";
 /// Symbol-store file name (`SYM1`) inside the memory directory.
 pub const MODEL_SYMBOLS_FILE: &str = "symbols.sym";
+/// Whole-checkpoint commit marker. A missing marker is a legacy/non-exact restore.
+pub const CHECKPOINT_MANIFEST_FILE: &str = "UNIFIED-CHECKPOINT.v1";
 
 /// What a resume loaded, and how exact it is (design §6.1/§6.2).
 #[derive(Clone, Debug, PartialEq)]
@@ -102,7 +104,7 @@ pub struct UnifiedCheckpoint {
     pub emotion: Option<EmotionSnapshot>,
     /// `ESNP` v1 episode snapshot, when a step has been taken.
     pub snapshot: Option<EpisodeSnapshot>,
-    /// The memory root to reopen.
+    /// Checkpoint root used to validate the whole-directory manifest for exactness.
     pub memory_dir: Option<PathBuf>,
     /// The canonical config digest this checkpoint was taken under (§2).
     pub config_digest: u64,
@@ -149,9 +151,15 @@ impl UnifiedCheckpoint {
         })
     }
 
-    /// Whether this checkpoint is a whole-mind (v2) checkpoint.
+    /// Whether this checkpoint has a whole-mind payload and a valid committed
+    /// directory manifest. In-memory capture alone is never exact.
     pub fn is_exact(&self) -> bool {
-        self.snapshot.is_some() && self.emotion.is_some_and(|emotion| emotion.exact)
+        self.snapshot.is_some()
+            && self.emotion.is_some_and(|emotion| emotion.exact)
+            && self
+                .memory_dir
+                .as_deref()
+                .is_some_and(|directory| validate_checkpoint_manifest(directory).unwrap_or(false))
     }
 
     /// Writes every artifact under `directory` (§6.1 composition).
@@ -173,12 +181,18 @@ impl UnifiedCheckpoint {
             // can never become a file that fails at resume time.
             let decoded = decode_evidence(evidence)?;
             write_evidence(&directory.join(MODEL_EVIDENCE_FILE), &decoded)?;
+        } else {
+            remove_if_present(&directory.join(MODEL_EVIDENCE_FILE))?;
         }
         if let Some(emotion) = &self.emotion {
             emotion.write(&directory.join(MODEL_EMOTION_FILE))?;
+        } else {
+            remove_if_present(&directory.join(MODEL_EMOTION_FILE))?;
         }
         if let Some(snapshot) = &self.snapshot {
             snapshot.write(&directory.join(MODEL_SNAPSHOT_FILE))?;
+        } else {
+            remove_if_present(&directory.join(MODEL_SNAPSHOT_FILE))?;
         }
         // The config artifact is the §2 contract made checkable.
         crate::memory::write_atomic(
@@ -309,6 +323,87 @@ pub fn read_journal(memory_dir: &Path) -> MemoryResult<Journal> {
     )
 }
 
+fn remove_if_present(path: &Path) -> AgentResult<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Write the versioned commit marker after every checkpoint artifact has been
+/// exported. A missing or interrupted marker never qualifies as an exact resume.
+pub fn write_checkpoint_manifest(directory: &Path) -> AgentResult<()> {
+    let manifest = directory.join(CHECKPOINT_MANIFEST_FILE);
+    let mut entries = Vec::new();
+    collect_manifest_entries(directory, directory, &mut entries)?;
+    entries.sort();
+    let mut body = String::from("soul-unified-checkpoint-v1\n");
+    for entry in entries {
+        body.push_str(&entry);
+        body.push('\n');
+    }
+    crate::memory::write_atomic(&manifest, body.as_bytes())?;
+    Ok(())
+}
+
+/// Validate a checkpoint commit marker. `Ok(false)` means a legacy checkpoint
+/// without whole-directory integrity metadata; it may open, but is not exact.
+pub fn validate_checkpoint_manifest(directory: &Path) -> AgentResult<bool> {
+    let manifest = directory.join(CHECKPOINT_MANIFEST_FILE);
+    if !manifest.exists() {
+        return Ok(false);
+    }
+    let recorded = std::fs::read_to_string(&manifest).map_err(|error| store_error(CHECKPOINT_MANIFEST_FILE, error))?;
+    let mut entries = Vec::new();
+    collect_manifest_entries(directory, directory, &mut entries)?;
+    entries.sort();
+    let mut expected = String::from("soul-unified-checkpoint-v1\n");
+    for entry in entries {
+        expected.push_str(&entry);
+        expected.push('\n');
+    }
+    if recorded != expected {
+        return Err(AgentError::RestoreMismatch {
+            detail: "whole-checkpoint manifest mismatch: artifact set, size, or checksum changed".to_owned(),
+        });
+    }
+    Ok(true)
+}
+
+fn collect_manifest_entries(root: &Path, current: &Path, entries: &mut Vec<String>) -> AgentResult<()> {
+    for entry in std::fs::read_dir(current)? {
+        let entry = entry?;
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            return Err(AgentError::RestoreMismatch {
+                detail: format!("checkpoint contains a symlink: {}", path.display()),
+            });
+        }
+        if kind.is_dir() {
+            collect_manifest_entries(root, &path, entries)?;
+            continue;
+        }
+        if !kind.is_file() || path.file_name().is_some_and(|name| name == CHECKPOINT_MANIFEST_FILE) {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(root)
+            .map_err(|error| AgentError::RestoreMismatch { detail: error.to_string() })?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let bytes = std::fs::read(&path)?;
+        entries.push(format!(
+            "{:016x} {} {}",
+            crate::memory::fnv1a64(&bytes),
+            bytes.len(),
+            relative
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,6 +461,20 @@ mod tests {
     }
 
     #[test]
+    fn whole_checkpoint_manifest_detects_changed_or_missing_artifacts() {
+        let dir = scratch("manifest");
+        std::fs::write(dir.join("one.bin"), b"one").unwrap();
+        std::fs::create_dir_all(dir.join("layers")).unwrap();
+        std::fs::write(dir.join("layers/two.bin"), b"two").unwrap();
+        assert!(!validate_checkpoint_manifest(&dir).unwrap());
+        write_checkpoint_manifest(&dir).unwrap();
+        assert!(validate_checkpoint_manifest(&dir).unwrap());
+        std::fs::write(dir.join("layers/two.bin"), b"changed").unwrap();
+        assert!(validate_checkpoint_manifest(&dir).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_whole_mind_checkpoint_writes_and_reads_every_artifact() {
         let dir = scratch("roundtrip");
         let config = UnifiedConfig::default();
@@ -378,8 +487,10 @@ mod tests {
             &config,
         )
         .unwrap();
-        assert!(checkpoint.is_exact());
+        assert!(!checkpoint.is_exact(), "an in-memory capture is not committed");
         checkpoint.write(&dir, None).unwrap();
+        write_checkpoint_manifest(&dir).unwrap();
+        assert!(checkpoint.is_exact());
         for name in [
             MODEL_FACTORS_FILE,
             MODEL_EMOTION_FILE,

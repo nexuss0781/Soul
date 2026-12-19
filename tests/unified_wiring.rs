@@ -1,47 +1,80 @@
 use soul_model::{
     memory::{Actor, JournalEntry, OpMarkerKind},
-    unified::{PlacementKind, UnifiedAgent, UnifiedConfig},
+    unified::{PlacementKind, TeacherPlacementRequest, UnifiedAgent, UnifiedConfig},
 };
 
+fn placement(kind: PlacementKind, key: &[u8], value: &[u8]) -> TeacherPlacementRequest {
+    TeacherPlacementRequest {
+        kind,
+        key: key.to_vec(),
+        value: value.to_vec(),
+    }
+}
+
 #[test]
-fn teacher_signal_produces_teacher_record() {
+fn teacher_signal_does_not_fabricate_c7_reliability_or_attach_to_a_later_step() {
     let mut agent = UnifiedAgent::new().expect("agent");
     let lesson = agent.run_lesson(0, 1, 1).expect("one-step lesson");
     let judged = lesson.steps.first().expect("lesson step").clone();
 
-    agent.signal_teacher(1, &judged).expect("teacher judgement");
+    let first_delta = agent.signal_teacher(1, &judged).expect("teacher judgement");
+    assert_eq!(
+        agent.signal_teacher(1, &judged).expect("idempotent retry"),
+        first_delta
+    );
+    assert!(matches!(
+        agent.signal_teacher(-1, &judged),
+        Err(soul_model::unified::AgentError::TeacherEventConflict { .. })
+    ));
     let next_trial = agent.next_trial();
     agent
         .prepare_step(0, next_trial, 0)
-        .expect("next active step consumes the teacher record");
+        .expect("next active step remains independent");
 
-    let record = agent
-        .metacognition()
-        .last_teacher_record()
-        .expect("record reached C1-C9");
-    assert!(record.z);
-    assert_eq!(record.e, 0.0);
-    assert_eq!(record.n, 1);
-    assert!(!record.supplies_confidence);
+    assert!(agent.metacognition().last_teacher_record().is_none());
+    assert!(!agent.metacognition().handover_latched());
+    assert!(agent
+        .handover_readiness()
+        .starts_with("not_ready:"));
 }
 
 #[test]
 fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
     let mut agent = UnifiedAgent::new().expect("agent");
+    assert!(matches!(
+        agent.place_teacher_knowledge(Actor::Baby, placement(PlacementKind::Fact, b"x", b"y")),
+        Err(soul_model::unified::AgentError::Permission { .. })
+    ));
+    assert!(agent
+        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Skill, b"skill:invalid", b"procedure"))
+        .is_err());
+    assert!(agent
+        .place_teacher_knowledge(
+            Actor::Teacher,
+            placement(
+                PlacementKind::Fact,
+                b"x",
+                &[0; soul_model::unified::MAX_PLACEMENT_FIELD_BYTES + 1],
+            ),
+        )
+        .is_err());
     agent
-        .place_teacher_knowledge(PlacementKind::Fact, b"fact:sky", b"blue")
+        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Fact, b"fact:sky", b"blue"))
         .expect("semantic placement");
     agent
-        .place_teacher_knowledge(PlacementKind::Skill, b"skill:reach", b"practice")
+        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Fact, b"fact:sky", b"blue"))
+        .expect("repeated identical placement has a distinct transaction id");
+    agent
+        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Skill, b"skill:reach", b""))
         .expect("procedural placement");
     agent
-        .place_teacher_knowledge(PlacementKind::Event, b"event:bell", b"bell rang")
+        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Event, b"event:bell", b"bell rang"))
         .expect("episodic placement");
     agent
-        .place_teacher_knowledge(PlacementKind::Temporary, b"item", b"temporary")
+        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Temporary, b"item", b"temporary"))
         .expect("short-term placement");
     agent
-        .place_teacher_knowledge(PlacementKind::CurrentTask, b"task", b"sorting")
+        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::CurrentTask, b"task", b"sorting"))
         .expect("working-memory placement");
 
     assert_eq!(
@@ -132,6 +165,86 @@ fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
     let digest = resumed.layers().digest();
     assert!(digest.short_term_chunks > 0);
     assert!(digest.working_items > 0);
+    std::fs::remove_dir_all(root).expect("remove temporary checkpoint");
+}
+
+#[test]
+fn unresolved_teacher_intent_is_rejected_on_checkpoint_resume() {
+    let mut agent = UnifiedAgent::new().expect("agent");
+    let pending = agent.prepare_step(0, 0, 0).expect("prepared step");
+    let mut identity = pending.episode_key.clone();
+    identity.push(1_u8);
+    let event_id = soul_model::memory::fnv1a64(&identity);
+    let at_ns = agent.memory_mut().tick();
+    agent
+        .memory_mut()
+        .journal_mut()
+        .append(JournalEntry::OpMarker {
+            kind: OpMarkerKind::Tool,
+            actor: Actor::Teacher,
+            at_ns,
+            caused_by: Some(pending.episode_key),
+            summary: format!("teacher-event:v1:intent:{event_id:016x}:1"),
+        })
+        .expect("durable event intent");
+    agent.memory_mut().commit().expect("commit event intent");
+
+    let root = std::env::temp_dir().join(format!(
+        "soul-unresolved-teacher-intent-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    agent
+        .checkpoint(&root, Actor::Metacognition)
+        .expect("checkpoint interrupted event");
+    drop(agent);
+
+    assert!(matches!(
+        UnifiedAgent::resume(&root, UnifiedConfig::default(), false),
+        Err(soul_model::unified::AgentError::RestoreMismatch { .. })
+    ));
+    std::fs::remove_dir_all(root).expect("remove temporary checkpoint");
+}
+
+#[test]
+fn unresolved_placement_intent_is_rejected_on_checkpoint_resume() {
+    let mut agent = UnifiedAgent::new().expect("agent");
+    let key = b"fact:interrupted";
+    let value = b"partially written value";
+    let digest = soul_model::memory::fnv1a64(&[key.as_slice(), value.as_slice()].concat());
+    let at_ns = agent.memory_mut().tick();
+    let transaction_id = soul_model::memory::fnv1a64(format!("{at_ns}:{digest:016x}").as_bytes());
+    agent
+        .memory_mut()
+        .journal_mut()
+        .append(JournalEntry::OpMarker {
+            kind: OpMarkerKind::Tool,
+            actor: Actor::Teacher,
+            at_ns,
+            caused_by: None,
+            summary: format!(
+                "placement-intent:v1:{transaction_id:016x}:Fact:key_bytes={}:value_bytes={}:digest={digest:016x}",
+                key.len(),
+                value.len()
+            ),
+        })
+        .expect("durable placement intent");
+    agent.memory_mut().commit().expect("commit placement intent");
+
+    let root = std::env::temp_dir().join(format!(
+        "soul-unresolved-placement-intent-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    agent
+        .checkpoint(&root, Actor::Metacognition)
+        .expect("checkpoint interrupted placement");
+    drop(agent);
+
+    assert!(matches!(
+        UnifiedAgent::resume(&root, UnifiedConfig::default(), false),
+        Err(soul_model::unified::AgentError::RestoreMismatch { .. })
+    ));
     std::fs::remove_dir_all(root).expect("remove temporary checkpoint");
 }
 

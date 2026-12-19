@@ -1,5 +1,7 @@
 # HARTNESS — Unified Model / Teacher-Ready Interconnection Prompt
 
+> **Status disclaimer (2026-12-18):** This is a historical target/design prompt, not a statement of current runtime behavior. The external teacher LLM is not attached; C7 reliability admission is withheld without calibrated inputs; the binary handover predictor/latch is disabled (`not_ready`); learned metacognitive placement does not exist. The 13-tool JSON catalog remains frozen. See `AUDIT.md` and `SPECS/INTERCONNECTION.md` for implementation evidence and deferred work.
+>
 > **Paste this entire file into a cloud coding agent that has git access.** It is a
 > self-contained execution prompt. Do not ask the designer to restate anything in
 > this document; everything needed to execute is here, with source citations.

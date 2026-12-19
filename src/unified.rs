@@ -24,7 +24,7 @@ pub mod error;
 pub mod metacognition;
 pub mod passive;
 mod placement;
-pub use placement::PlacementKind;
+pub use placement::{MAX_PLACEMENT_FIELD_BYTES, PlacementKind, TeacherPlacementRequest};
 pub mod tools;
 
 pub use agent::{
