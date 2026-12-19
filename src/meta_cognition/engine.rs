@@ -411,8 +411,8 @@ impl<const K: usize> Engine<K> {
             let label_visits = labels
                 .len()
                 .saturating_mul(self.calibrator.iterations() as usize);
-            let copy_items = usize::from(!discarded_preview)
-                * (increments.len() + labels.len() + margins.len());
+            let copy_items =
+                usize::from(!discarded_preview) * (increments.len() + labels.len() + margins.len());
             self.increments.clear();
             (tempo_visits, label_visits, copy_items)
         } else {
