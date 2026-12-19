@@ -22,9 +22,11 @@ jobs:
           git diff --binary > rustfmt.patch
           python3 - <<'PY'
           import base64
+          import gzip
           from pathlib import Path
 
-          encoded = base64.b64encode(Path("rustfmt.patch").read_bytes()).decode()
+          compressed = gzip.compress(Path("rustfmt.patch").read_bytes(), mtime=0)
+          encoded = base64.b64encode(compressed).decode()
           for index, offset in enumerate(range(0, len(encoded), 2500)):
               chunk = encoded[offset : offset + 2500]
               print(f"::notice title=RUSTFMT_PATCH_{index:03d}::{chunk}")
