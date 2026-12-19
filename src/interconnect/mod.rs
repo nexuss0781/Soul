@@ -444,13 +444,28 @@ mod tests {
 
     #[test]
     fn detached_teacher_arrivals_replay_without_c1_decision_epochs() {
-        let first = TeacherRecord { z: true, e: 0.07, n: 128, timing: Timestamp::new(1), supplies_confidence: true };
+        let first = TeacherRecord {
+            z: true,
+            e: 0.07,
+            n: 128,
+            timing: Timestamp::new(1),
+            supplies_confidence: true,
+        };
         let second = TeacherRecord { timing: Timestamp::new(2), z: false, ..first };
         let restored = Interconnect::restore_events([
-            InterconnectEvent::TeacherLabel { record: first, c6_margin: 0.2, default_tau_opt_in: false },
+            InterconnectEvent::TeacherLabel {
+                record: first,
+                c6_margin: 0.2,
+                default_tau_opt_in: false,
+            },
             InterconnectEvent::Frame(test_frame(0)),
-            InterconnectEvent::TeacherLabel { record: second, c6_margin: 0.3, default_tau_opt_in: false },
-        ]).unwrap();
+            InterconnectEvent::TeacherLabel {
+                record: second,
+                c6_margin: 0.3,
+                default_tau_opt_in: false,
+            },
+        ])
+        .unwrap();
         assert_eq!(restored.epoch(), 1);
         assert_eq!(restored.teacher_sample_count(), 2);
         assert_eq!(restored.next_teacher_arrival_epoch(), 3);
