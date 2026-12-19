@@ -469,9 +469,8 @@ impl UnifiedAgent {
             );
         }
         let layers = MemoryLayers::open(&dir.join("layers"))?;
-        let exact = checkpoint.is_exact()
-            && checkpoint.config_digest == config.digest()
-            && manifest_valid;
+        let exact =
+            checkpoint.is_exact() && checkpoint.config_digest == config.digest() && manifest_valid;
         let mut report = OpenReport {
             exact,
             legacy_emotion: checkpoint
