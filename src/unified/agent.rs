@@ -3715,12 +3715,7 @@ fn decode_prediction_marker(rest: &str) -> AgentResult<super::readiness::Predict
         ordinal,
     })
 }
-fn encode_c7_arrival_marker(
-    event_id: u64,
-    positive: bool,
-    margin: f64,
-    epoch: u64,
-) -> String {
+fn encode_c7_arrival_marker(event_id: u64, positive: bool, margin: f64, epoch: u64) -> String {
     format!(
         "teacher-c7-arrival:v2:{event_id:016x}:{}:{:016x}:{epoch:016x}",
         u8::from(positive),
