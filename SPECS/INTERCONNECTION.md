@@ -1,6 +1,6 @@
 # Unified runtime interconnection — current implementation and boundaries
 
-**Status:** mixed: the production `UnifiedAgent` lesson path, staged action validation, journaled C1–C9 replay, and typed host-side placement are implemented. This is not evidence that every subsystem edge is live. The external teacher LLM is not attached; C7 reliability admission and learned metacognitive placement are deferred; handover readiness is `not_ready` until a valid signed pre-label predictor exists.
+**Status:** the production `UnifiedAgent` lesson path, staged action validation, ordered C1/C7 journal replay, typed host-side placement, and bounded readiness-only predictor are implemented. C7 is available only after explicit embedding-host registration of caller-supplied calibration data; the default remains visibly unavailable. The readiness latch is operational telemetry and never transfers authority. The external teacher LLM and learned metacognitive placement remain out of scope.
 
 The teacher-facing catalog stays exactly 13 tools. No JSON name, argument, or schema is added or repurposed here.
 
@@ -27,7 +27,7 @@ The CLI's teacher is a deterministic toy-environment callback. No external LLM i
 
 ### Staged action validation
 
-The candidate active-inference step runs on a detached model copy with copied learner evidence and the saved episode snapshot (including its RNG). C1–C9 is previewed from the current replayed frame history. The agent checks:
+The candidate active-inference step runs on a detached model copy with copied learner evidence and the saved episode snapshot (including its RNG). C1–C9 is previewed from a clone of the current validated engine state (semantically equivalent to replaying the journaled frames, without replaying historical frames for each proposal). The agent checks:
 
 - nonempty action marginal with finite values in `[0,1]`, sum within `1e-9` of one, and a positive probability for the selected in-range action;
 - finite G values;
@@ -42,11 +42,11 @@ Separate persistent stores are not an all-or-nothing transaction for an already 
 
 A teacher event is keyed by the judged episode and a stable identity derived from episode key plus comfort. The event intent is journaled before applying the Emotion/habit update; completion is recorded afterward. Identical completed retries are idempotent. Conflicting corrections are refused; no silent overwrite or revision policy exists. Separate episodes may be judged out of order. Incomplete intents and legacy unkeyed signal records fail restore closed. Neutral judgments are auditable and do not create a binary C7 label.
 
-The frozen teacher payload does not provide a teacher error-rate estimate, its calibration sample size, or C1 arrival epoch. Therefore comfort polarity is not mapped to C7 error rate, nanoseconds are not mapped to C1 epochs, default-tau is not represented as teacher confidence, and no C7 record is fed into a later unrelated active-inference frame. C7 label admission remains unavailable until an honest reliability and event-arrival contract is defined. The external JSON schema remains unchanged.
+The frozen teacher payload still provides no teacher error-rate estimate or calibration sample size. An embedding host may explicitly register finite `e`, `n >= 100`, bounded provenance, and confidence/default-τ capability; this data is caller-supplied and provenance is not independently verified. Without registration, the ordinary keyed Emotion/habit path runs, a diagnostic records C7 unavailable, and no reliability is inferred or admitted retroactively. Configured non-neutral polarity is used as `z` only as a judgment of the named action; a detached C7 arrival uses that episode's pre-label C6 margin and an ordered C7 arrival sequence without advancing C1 or creating another AI action. Neutral labels are excluded. Configuration, event identity, original episode key and arrival metadata replay from versioned journal entries. The external JSON schema remains unchanged.
 
 ### Handover readiness
 
-The previous rule `reported_confidence >= 0.5` was constant true for normal nonnegative margins and is withdrawn. Production handover samples/latches are disabled; legacy markers are ignored and the host reports `not_ready: no signed pre-label predictor`. There is no automatic takeover of actions or placement. Readiness-only semantics would require a separate permission-gated design even after a predictor exists.
+The previous rule `reported_confidence >= 0.5` is withdrawn. The current transparent predictor keeps positive/negative counts per `(stage, action)` with Laplace `(1,1)`, captures the binary prediction, score, version, episode key and ordering before the label, and scores the captured prediction before updating counts. Neutral and duplicate judgments are excluded; the last 64 unique labeled samples are retained, and the one-way latch opens only at 58/64 correct with at least 16 labels of each class. At most 4096 unlabelled readiness predictions are retained; when full, the oldest pre-label prediction is evicted and a later judgment is visibly excluded from readiness rather than attached elsewhere. The independently keyed pre-label C6 context remains journaled, so the predictor cap does not discard an otherwise configured C7 arrival. Checkpoints persist/replay predictions, pending entries, the window and latch; legacy checkpoints lacking this state are non-exact and unlatched. This is modest operational readiness telemetry, not a calibration/generalization claim. It never transfers action or placement authority.
 
 ### Typed placement API
 
@@ -54,7 +54,7 @@ The previous rule `reported_confidence >= 0.5` was constant true for normal nonn
 
 ## Persistence and exactness
 
-`UNIFIED-CHECKPOINT.v1` is written after the checkpoint artifacts, notebook, symbols, and MemoryLayers stores. It inventories relative paths, sizes, and checksums. Resume parses core stores, validates the inventory, then checks config and reconstructs the agent. A missing marker is legacy/non-exact; a mismatch or symlink is rejected. Versioned journal markers carry gate state, operation id, and clamp count. C1–C9 is rebuilt by exact-bit frame replay. Incomplete teacher events refuse restore. Halted snapshots fail closed rather than silently clearing the halt. Envelope history is transient but future operation ids continue from the checkpoint marker.
+`UNIFIED-CHECKPOINT.v1` is written after the checkpoint artifacts, notebook, symbols, and MemoryLayers stores. It inventories relative paths, sizes, and checksums. Resume parses core stores, validates the inventory, then checks config and reconstructs the agent. A missing marker is legacy/non-exact; a mismatch or symlink is rejected. Versioned journal markers carry gate state, operation id, clamp count, teacher reliability configuration, keyed C7 arrivals, pre-label predictions and readiness labels/latch. C1/C7 is rebuilt in journal order. Preview clones the validated live C1–C9 engine state; a deterministic operation-count test checks stable proposal operations across different history lengths and zero historical frame replay. Incomplete teacher events refuse restore. Halted snapshots fail closed rather than silently clearing the halt. Envelope history is transient but future operation ids continue from the checkpoint marker.
 
 This is an explicit commit-marker scheme, not an atomic multi-file directory swap: the prior generation is not retained, and an interrupted overwrite may require backup restoration or non-exact recovery. Exactness applies to a validated committed inventory and the persisted future-decision state; it is not a guarantee of atomic rollback for an arbitrary crash or external side effect.
 
@@ -64,18 +64,18 @@ This is an explicit commit-marker scheme, not an atomic multi-file directory swa
 |---|---|---|
 | CLI / frozen dispatcher → `UnifiedAgent` | Implemented | external teacher LLM absent |
 | Active-inference action → C1–C9 | Implemented on lesson, explicit-step, and probe paths | passive text is not claimed to feed this bridge |
-| C1–C9 replay after resume | Implemented from exact-bit journal frames | malformed/legacy embedded teacher frames fail closed |
+| C1/C7 replay after resume | Implemented from ordered exact-bit frames and detached keyed label events | malformed/legacy embedded teacher frames fail closed |
 | Current action validation | Staged before publish | alarms advisory; C9 stop/continue veto; no physical actuator |
-| Teacher polarity → Emotion/habit | Implemented for keyed episode | C7 reliability/certificate withheld |
-| Handover accuracy/takeover | Not ready | signed pre-label predictor and separate authorization design missing |
+| Teacher polarity → Emotion/habit | Implemented for keyed episode | ordinary path remains when C7 host configuration is absent |
+| Configured C7 reliability arrival | Implemented with host-supplied validated metadata | provenance is caller-supplied, not verified; frozen JSON unchanged |
+| Readiness prediction/latch | Implemented, bounded, pre-label and readiness-only | no automatic authority transfer or competence claim |
 | Five typed memory placements | Implemented through host API | catalog unchanged; no learned placement policy; bounded retention |
 | Whole-mind resume exactness | Manifest-verified supported state | no previous generation retention or multi-store rollback |
 | Legacy `SoulModel` | Compatibility-only | distinct semantics intentionally preserved |
 
-## Deferred acceptance work
+## Explicitly out of scope
 
-1. Define a signed, observable pre-label predictor for acceptability, capture immutable prediction identity before label arrival, and validate both classes, balanced data, duplicates, sliding window, and 58/64 threshold. Until then, no latch.
-2. Define how teacher reliability and arrival epoch are supplied without fabricating values or changing the frozen JSON contract. Until then, no production C7 teacher record.
-3. Regression coverage now verifies unresolved teacher and placement intents are rejected on checkpoint restore. Add fault-injected crash/retry coverage for every write boundary, and compare uninterrupted vs resumed deterministic outputs across passive text, open/closed gate, teacher events, and all placement kinds.
-4. If whole-directory rollback is required rather than explicit non-exact/error, introduce generation directories and an atomic current-generation pointer while preserving legacy readers.
-5. Integrate an external teacher LLM only as a separately authorized embedding-host project; do not imply that the current toy callback is an LLM.
+- External teacher LLM integration, AGI claims, automatic authority transfer, and learned/autonomous placement.
+- Wiring passive text into C1–C9; passive text remains its own path.
+- Atomic rollback to an older checkpoint generation or arbitrary crash recovery beyond fail-closed/non-exact reporting at the named boundaries.
+- Migration of the distinct compatibility `SoulModel` API into `UnifiedAgent`.

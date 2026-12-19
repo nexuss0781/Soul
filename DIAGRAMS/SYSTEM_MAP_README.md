@@ -2,7 +2,7 @@
 
 A plain-language view of the current codebase. Solid edges are implemented in
 the runtime; dashed edges are absent or deferred. The map does not claim AGI,
-permanent memory, an external teacher LLM, or a functioning handover predictor.
+permanent memory, an external teacher LLM, or automatic authority transfer.
 
 ## View
 
@@ -17,17 +17,19 @@ permanent memory, an external teacher LLM, or a functioning handover predictor.
 | 2 | Active inference and its parts |
 | 3 | Emotion and its active-inference connection |
 | 4 | Memory layers and their bounded retention semantics |
-| 5 | Rule supervisor vs C1–C9 engine and the not-ready handover boundary |
+| 5 | Rule supervisor vs connected C1–C9 engine and readiness-only latch |
 | 6 | Implemented API connections vs absent/deferred paths |
-| 7 | Frozen 13-tool contract and handover not-ready status |
+| 7 | Frozen 13-tool contract and balanced readiness-only status |
 | 8 | Current lesson/probe runtime flow and host-only placement |
 | 9 | Typed host placement and layer-specific retention |
 
 The production CLI and frozen dispatcher use `UnifiedAgent`. `SoulModel` remains
 a legacy/source-compatible library API. Typed placement is an embedding-host API,
-not a JSON tool. C7 reliability is withheld without calibration data; handover is
-not ready without a signed pre-label predictor. No learned placement takeover is
-implemented. Short-term and working-memory contents can be evicted.
+not a JSON tool. Configured C7 requires explicit caller-supplied calibration and
+provenance; the default remains unavailable. A bounded pre-label predictor may
+latch readiness only and never authorizes takeover. No learned placement policy
+or external teacher LLM is implemented. Short-term and working-memory contents
+can be evicted.
 
 ## Regenerate
 

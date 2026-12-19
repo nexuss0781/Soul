@@ -249,18 +249,18 @@ def p5():
                  ["permissions: who may call which tool", "envelopes: who did what and why",
                   "probes: measure before and after teaching", "halts: stop on corruption or bad numbers",
                   "reward journal: comfort → small habit change"], "meta", ts=18, ls=15, lh=28))
-    b.append(box(880, 26, 680, 300, "META-COGNITION ENGINE  ·  built, not connected",
+    b.append(box(880, 26, 680, 300, "META-COGNITION ENGINE  ·  connected to lesson/probe path",
                  ["belief", "speed of change", "robust estimate", "alarm", "change detector",
                   "confidence calibration", "teacher feedback (interface)", "self-report", "effort control"],
                  "meta", ts=18, ls=15, lh=28))
     b.append(arrow(760, 176, 880, 176, "bad", "NO LINK", C["bad"]))
     b.append(box(40, 360, 1520, 110, "THE TWO THINGS BOTH CALLED 'METACOGNITION'",
-                 ["The rule supervisor governs operations. The engine is the thing meant to become self-directing.",
-                  "Your plan needs the engine to be trained through the supervisor — that is the missing bridge."],
+                 ["The rule supervisor governs operations; C1–C9 is connected on lesson and probe paths.",
+                  "The readiness predictor is only a modest measurement; it never transfers authority."],
                  "missing", ts=17, ls=15, lh=26))
     b.append(box(40, 500, 1520, 110, "TEACHER FEEDBACK IS ONLY AN INTERFACE",
-                 ["TeacherRecord holds: correct / wrong, error rate, sample count, timing, confidence feedback.",
-                  "There is no teacher policy, no curriculum and no caller yet."],
+                 ["TeacherRecord carries agreement, caller-supplied reliability, timing and confidence capability.",
+                  "The embedding host registers calibration; frozen JSON still carries only polarity."],
                  "missing", ts=17, ls=15, lh=26))
     b.append(box(40, 640, 1520, 80, "MAIN API", ["Engine::new(belief, config)   Engine::step(StepInput) → StepOutput { action, telemetry }"],
                  "data", ts=15, ls=15))
@@ -275,9 +275,9 @@ def p6():
                  "teacher", dash=True, ts=16, ls=14))
     b.append(box(460, 30, 500, 100, "UNIFIED RUNTIME", ["UnifiedAgent + the 13 tool names"],
                  "runtime", ts=16, ls=14))
-    b.append(box(1060, 30, 500, 100, "LEGACY RUNTIME", ["SoulModel — what the binary runs today"],
+    b.append(box(1060, 30, 500, 100, "COMPATIBILITY API", ["SoulModel — distinct historical semantics"],
                  "data", ts=16, ls=14))
-    b.append(arrow(205, 130, 205, 210, "bad", "learning loop not wired", C["bad"], dash=True))
+    b.append(arrow(205, 130, 205, 210, "bad", "external LLM absent", C["bad"], dash=True))
     b.append(arrow(710, 130, 710, 210, "a"))
     targets = [
         (40, "ACTIVE INFERENCE", "Engine, Learner", "active"),
@@ -294,8 +294,8 @@ def p6():
                  ["runtime → active inference → emotion; runtime → memory; runtime → text; runtime → rule supervisor"],
                  "runtime", ts=16, ls=15))
     b.append(box(40, 456, 1520, 120, "DASHED = ABSENT OR DEFERRED",
-                 ["external teacher LLM and signed pre-label handover predictor are not implemented",
-                  "C7 reliability admission is withheld; passive text is not claimed to feed C1–C9"],
+                 ["external teacher LLM and autonomous handover / placement remain out of scope",
+                  "C7 requires explicit host calibration; passive text remains its own path"],
                  "missing", ts=16, ls=15, lh=27))
     return panel("HOW THE APIs CONNECT", "source-checked edges only", "".join(b), 610, 6)
 
@@ -314,13 +314,13 @@ def p7():
         for i, tool in enumerate(tools):
             b.append(box(x + 16, 100 + i * 54, 318, 46, tool, [], "data", ts=14))
     b.append(box(40, 360, 1520, 78, "THE TEACHER CANNOT WRITE DRIVES DIRECTLY",
-                 ["No set_precision, no set_preference, no query_belief. Reward reaches the child only as comfort → habit change."],
+                 ["No set_precision or factor writes. Emotion/habit remains; configured C7 is host-only and never inferred from polarity."],
                  "missing", ts=16, ls=15))
     stages = [
         ("1  MAP", ["teacher maps every tool", "and memory by hand"]),
         ("2  APPRENTICE", ["engine predicts;", "teacher ignores at first"]),
         ("3  TRAIN", ["correct reinforced,", "wrong corrected"]),
-        ("4  HANDOVER", ["not ready:", "predictor absent"]),
+        ("4  READINESS", ["58 / 64 balanced", "readiness-only latch"]),
         ("5  SCHOOL", ["freeze core, then", "human courses,", "continual learning"]),
     ]
     for i, (t, d) in enumerate(stages):
@@ -328,7 +328,7 @@ def p7():
         b.append(box(x, 470, 286, 130, t, d, "teacher" if i > 2 else "data", ts=15, ls=13, lh=23))
         if i:
             b.append(arrow(x - 20, 535, x, 535, "a"))
-    return panel("TEACHER MAP AND GROWTH PATH", "13 frozen tools · handover not ready",
+    return panel("TEACHER MAP AND GROWTH PATH", "13 frozen tools · readiness-only, no takeover",
                  "".join(b), 640, 7)
 
 
@@ -352,8 +352,8 @@ def p8():
                  ["perceive → plan → score G → select → act → learn", "teacher never writes A / B / C / D / E or γ",
                   "minimises free energy; emotion sets how sharply"], "active", ts=17, ls=14, lh=28))
     b.append(box(1080, 386, 480, 190, "META-COGNITION",
-                 ["lesson/probe C1–C9 is replayed", "pre-commit gate: stop/continue veto",
-                  "handover not ready; no learned placement"], "meta", ts=17, ls=14, lh=28))
+                 ["C1–C9 previews a cloned validated state", "pre-commit gate: stop/continue veto",
+                  "58/64 latch is informational; no learned placement"], "meta", ts=17, ls=14, lh=28))
     b.append(arrow(1040, 480, 1080, 480, "a", "pre-commit gate", C["arrow"]))
     b.append(poly([(1560, 124), (1580, 124), (1580, 560), (1560, 560)], "bad", C["bad"], 1.8, True))
     b.append(text(1180, 548, "teacher ↔ metacognition: after autonomy only", 13, C["muted"], mono=True))
@@ -436,7 +436,7 @@ def agi_system():
                   "its actions are shaped by active inference"],
                  "meta", ts=16, ls=14, lh=30))
     b.append(box(80, 1000, 800, 100, "HANDOVER  ·  NOT READY",
-                 ["no signed pre-label acceptability predictor; no production latch"],
+                 ["pre-label Laplace predictor · balanced 58/64 latch", "readiness only · no authority transfer"],
                  "runtime", ts=15, ls=14, lh=26))
     b.append(box(80, 1160, 800, 110, "INPUT DOOR  ·  text perception",
                  ["opaque bytes → permanent symbol id", "no tokenizer, no alphabet, no images"],
@@ -525,7 +525,7 @@ def page(panels, standalone=False):
                 " · DIAGRAMS/build_system_map.py</div>"
                 f'<div class="legend">{LEGEND}</div></header>')
     foot = ("<footer>Every name here is a real subsystem or part of one, read from source. "
-            "The external teacher LLM, C7 reliability admission, signed handover predictor, and learned placement policy are absent or deferred; dashed edges mark these boundaries.</footer>")
+            "The external teacher LLM and learned placement policy are absent; C7 requires explicit host calibration. The signed readiness latch is informational only; dashed edges mark absent authority-transfer paths.</footer>")
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             f"<title>Soul system map</title><style>{CSS}</style></head><body>{head}{body}{foot}</body></html>")
 
@@ -545,7 +545,7 @@ def agi_page():
     foot = ("<footer>One child system, built from its real subsystems. The teacher is outside: it judges "
             "one action; typed placement stays behind the MemoryLayers host door; it cannot write drives or precision. "
             "Emotion drives active inference, which stays automatic; active inference shapes metacognition. "
-            "C7 reliability is withheld without calibration data, and handover is not ready because no signed pre-label predictor exists. "
+            "C7 is unavailable without explicit host calibration, and the bounded signed predictor only reports readiness; it cannot take over. "
             "Memory retention is layer-bounded, not permanent.</footer>")
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             f"<title>Soul — unified runtime</title><style>{CSS}</style></head>"

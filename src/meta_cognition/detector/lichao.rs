@@ -14,7 +14,7 @@ struct Line {
     t: usize,
     h: f64,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Index {
     a: Min,
     b: Max,
@@ -50,7 +50,7 @@ impl Line {
         slope.mul_add((x - self.p) * 0.5 + (x - other.p) * 0.5, self.h * dt)
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Min {
     line: Option<Line>,
     children: [Option<Box<Min>>; 2],
@@ -139,7 +139,7 @@ impl Line {
         slope.mul_add((x - self.p) * 0.5 + (x - other.p) * 0.5, self.h * dt)
     }
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Max {
     line: Option<Line>,
     children: [Option<Box<Max>>; 2],
