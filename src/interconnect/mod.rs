@@ -1,8 +1,11 @@
 //! Adapter from committed active-inference steps into the C1–C9 engine.
 //!
-//! The adapter stores only replayable input frames, never the borrowed
-//! active-inference engine or learner. `UnifiedAgent` journals each frame and
-//! reconstructs the C1–C9 state by replay when it resumes a checkpoint.
+//! The adapter stores replayable C1 input frames and accepts separately keyed
+//! C7 arrivals, never the borrowed active-inference engine or learner.
+//! `UnifiedAgent` journals both event types in order and reconstructs C1–C9
+//! state on resume; per-proposal preview clones the validated engine instead.
+
+use std::cell::Cell;
 
 use crate::meta_cognition::{
     LogBelief,
@@ -26,6 +29,17 @@ pub struct InterconnectFrame {
     observation: f64,
     increment: f64,
     teacher: Option<TeacherRecord>,
+}
+
+/// Ordered replay unit for active C1 frames and detached, keyed C7 labels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InterconnectEvent {
+    Frame(InterconnectFrame),
+    TeacherLabel {
+        record: TeacherRecord,
+        c6_margin: f64,
+        default_tau_opt_in: bool,
+    },
 }
 
 impl InterconnectFrame {
@@ -113,9 +127,11 @@ impl InterconnectFrame {
 }
 
 /// Stateful C1–C9 engine and its deterministic replay support.
+#[derive(Clone)]
 pub struct Interconnect {
     engine: Engine<META_STATES>,
     frames: Vec<InterconnectFrame>,
+    last_preview_replayed_frames: Cell<usize>,
 }
 
 impl Interconnect {
@@ -143,16 +159,81 @@ impl Interconnect {
         Ok(Self {
             engine,
             frames: Vec::new(),
+            last_preview_replayed_frames: Cell::new(0),
         })
     }
 
     /// Rebuild the engine from ordered, journal-restored frames.
     pub fn restore(frames: impl IntoIterator<Item = InterconnectFrame>) -> Result<Self, MetaError> {
+        Self::restore_events(frames.into_iter().map(InterconnectEvent::Frame))
+    }
+
+    /// Rebuild from the total ordered journal of C1 decisions and detached C7 labels.
+    pub fn restore_events(
+        events: impl IntoIterator<Item = InterconnectEvent>,
+    ) -> Result<Self, MetaError> {
         let mut interconnect = Self::new()?;
-        for frame in frames {
-            interconnect.step_frame(frame)?;
+        for event in events {
+            match event {
+                InterconnectEvent::Frame(frame) => {
+                    interconnect.step_frame(frame)?;
+                }
+                InterconnectEvent::TeacherLabel {
+                    record,
+                    c6_margin,
+                    default_tau_opt_in,
+                } => {
+                    interconnect.observe_teacher_label(record, c6_margin, default_tau_opt_in)?;
+                }
+            }
         }
         Ok(interconnect)
+    }
+
+    /// C1 decision epoch; detached C7 labels do not advance this value.
+    pub fn epoch(&self) -> u64 {
+        self.engine.epoch()
+    }
+
+    /// Historical frames replayed by the most recent preview (zero for staged-state preview).
+    pub fn last_preview_replayed_frames(&self) -> usize {
+        self.last_preview_replayed_frames.get()
+    }
+
+    /// Strictly increasing C7 arrival time independent of AI action creation.
+    pub fn next_teacher_arrival_epoch(&self) -> u64 {
+        let next_c1 = self.engine.epoch().saturating_add(1);
+        let next_c7 = self
+            .engine
+            .last_teacher_timing()
+            .map_or(0, |timestamp| timestamp.epoch().saturating_add(1));
+        next_c1.max(next_c7)
+    }
+
+    pub fn teacher_sample_count(&self) -> u64 {
+        self.engine.teacher_sample_count()
+    }
+
+    /// Admit one C7 arrival without creating a C1 frame or decision epoch.
+    pub fn observe_teacher_label(
+        &mut self,
+        record: TeacherRecord,
+        c6_margin: f64,
+        default_tau_opt_in: bool,
+    ) -> Result<(), MetaError> {
+        self.engine
+            .observe_teacher_label(record, c6_margin, default_tau_opt_in)
+    }
+
+    /// Fail-before-write validation of a detached C7 arrival.
+    pub fn preview_teacher_label(
+        &self,
+        record: TeacherRecord,
+        c6_margin: f64,
+        default_tau_opt_in: bool,
+    ) -> Result<(), MetaError> {
+        let mut staged = self.engine.clone();
+        staged.observe_teacher_label(record, c6_margin, default_tau_opt_in)
     }
 
     /// Feed one committed active-inference result into C1–C9 and return the
@@ -165,6 +246,24 @@ impl Interconnect {
         evidence_mass: f64,
         teacher: Option<TeacherRecord>,
     ) -> Result<(StepOutput, InterconnectFrame), MetaError> {
+        let frame = Self::make_frame(
+            ai_step,
+            observation,
+            previous_precision,
+            evidence_mass,
+            teacher,
+        );
+        let output = self.step_frame(frame)?;
+        Ok((output, frame))
+    }
+
+    fn make_frame(
+        ai_step: &EngineStep,
+        observation: u16,
+        previous_precision: f64,
+        evidence_mass: f64,
+        teacher: Option<TeacherRecord>,
+    ) -> InterconnectFrame {
         let posterior = pooled_belief(ai_step);
         let strength = if evidence_mass.is_finite() && evidence_mass > 0.0 {
             1.0 + evidence_mass / (1.0 + evidence_mass)
@@ -178,18 +277,16 @@ impl Interconnect {
             .enumerate()
             .map(|(state, probability)| state as f64 * probability)
             .sum::<f64>();
-        let frame = InterconnectFrame {
+        InterconnectFrame {
             evidence_logits,
             residual: f64::from(observation) - predicted_state,
             observation: f64::from(observation),
             increment: ai_step.expected_precision - previous_precision,
             teacher,
-        };
-        let output = self.step_frame(frame)?;
-        Ok((output, frame))
+        }
     }
 
-    /// Evaluate one frame against a replayed copy of current state without
+    /// Evaluate one frame against a cloned current engine state without
     /// advancing this interconnect. Hosts use this for pre-commit validation.
     pub fn preview(
         &self,
@@ -199,14 +296,37 @@ impl Interconnect {
         evidence_mass: f64,
         teacher: Option<TeacherRecord>,
     ) -> Result<(StepOutput, InterconnectFrame), MetaError> {
-        let mut staged = Self::restore(self.frames.iter().copied())?;
-        staged.step(
+        // Clone the already validated live engine. Replaying the complete
+        // journal here made every candidate proposal O(number of prior epochs).
+        // The cloned state has identical component state; no frame is committed.
+        let frame = Self::make_frame(
             ai_step,
             observation,
             previous_precision,
             evidence_mass,
             teacher,
-        )
+        );
+        Ok((self.preview_frame(frame)?, frame))
+    }
+
+    /// Evaluate an already formed replay frame on a cloned engine state. This
+    /// is also useful for validating replay equivalence without fabricating an
+    /// active-inference `EngineStep`.
+    pub fn preview_frame(&self, frame: InterconnectFrame) -> Result<StepOutput, MetaError> {
+        self.last_preview_replayed_frames.set(0);
+        let mut engine = self.engine.clone();
+        let input = StepInput {
+            evidence: LogEvidence::new(frame.evidence_logits)?,
+            residual: frame.residual,
+            observation: frame.observation,
+            increment: frame.increment,
+            teacher: frame.teacher,
+        };
+        if input.teacher.is_some() {
+            engine.step_with_default_tau_opt_in(input)
+        } else {
+            engine.step(input)
+        }
     }
 
     /// Replay one exact C1–C9 input frame.
@@ -269,6 +389,91 @@ fn pooled_belief(ai_step: &EngineStep) -> [f64; META_STATES] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_frame(index: u64) -> InterconnectFrame {
+        InterconnectFrame {
+            evidence_logits: [-0.2, 0.0, 0.1, -0.4],
+            residual: (index % 7) as f64 / 10.0,
+            observation: (index % 5) as f64,
+            increment: 0.0,
+            teacher: None,
+        }
+    }
+
+    #[test]
+    fn preview_matches_replay_reference_without_advancing_live_state() {
+        let mut operation_counts = Vec::new();
+        for history_len in [2_u64, 80] {
+            let history: Vec<_> = (0..history_len).map(test_frame).collect();
+            let mut live = Interconnect::restore(history.iter().copied()).unwrap();
+            let candidate = test_frame(history_len + 1);
+
+            let preview = live.preview_frame(candidate).unwrap();
+            assert_eq!(live.last_preview_replayed_frames(), 0);
+            let mut replay_reference = Interconnect::restore(history.iter().copied()).unwrap();
+            let reference = replay_reference.step_frame(candidate).unwrap();
+            assert_eq!(preview.action.epoch, reference.action.epoch);
+            assert_eq!(preview.operations, reference.operations);
+            operation_counts.push(preview.operations);
+            assert_eq!(
+                preview.action.reported_confidence.to_bits(),
+                reference.action.reported_confidence.to_bits()
+            );
+            assert_eq!(preview.action.continue_work, reference.action.continue_work);
+
+            // Repeating a proposal is observationally identical, and the live
+            // state still commits exactly the same next epoch afterwards.
+            let repeated = live.preview_frame(candidate).unwrap();
+            assert_eq!(preview.action.epoch, repeated.action.epoch);
+            assert_eq!(
+                preview.action.reported_confidence.to_bits(),
+                repeated.action.reported_confidence.to_bits()
+            );
+            let committed = live.step_frame(candidate).unwrap();
+            assert_eq!(preview.action.epoch, committed.action.epoch);
+            assert_eq!(
+                preview.action.reported_confidence.to_bits(),
+                committed.action.reported_confidence.to_bits()
+            );
+        }
+        assert_eq!(
+            operation_counts[0], operation_counts[1],
+            "preview component work grew with historical frame count"
+        );
+    }
+
+    #[test]
+    fn detached_teacher_arrivals_replay_without_c1_decision_epochs() {
+        let first = TeacherRecord {
+            z: true,
+            e: 0.07,
+            n: 128,
+            timing: Timestamp::new(1),
+            supplies_confidence: true,
+        };
+        let second = TeacherRecord {
+            timing: Timestamp::new(2),
+            z: false,
+            ..first
+        };
+        let restored = Interconnect::restore_events([
+            InterconnectEvent::TeacherLabel {
+                record: first,
+                c6_margin: 0.2,
+                default_tau_opt_in: false,
+            },
+            InterconnectEvent::Frame(test_frame(0)),
+            InterconnectEvent::TeacherLabel {
+                record: second,
+                c6_margin: 0.3,
+                default_tau_opt_in: false,
+            },
+        ])
+        .unwrap();
+        assert_eq!(restored.epoch(), 1);
+        assert_eq!(restored.teacher_sample_count(), 2);
+        assert_eq!(restored.next_teacher_arrival_epoch(), 3);
+    }
 
     #[test]
     fn journal_frame_roundtrips_exact_floating_point_bits() {

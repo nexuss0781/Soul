@@ -24,12 +24,13 @@ pub mod error;
 pub mod metacognition;
 pub mod passive;
 mod placement;
+pub mod readiness;
 pub use placement::{MAX_PLACEMENT_FIELD_BYTES, PlacementKind, TeacherPlacementRequest};
 pub mod tools;
 
 pub use agent::{
     AffectState, HealthReport, LESSON_ENV_SEED, LESSON_STAGES, LessonOutcome, LessonToolStep,
-    PendingStep, StepReport, UnifiedAgent,
+    PendingStep, StepReport, TeacherReliabilityConfig, UnifiedAgent,
 };
 pub use checkpoint::{MODEL_SNAPSHOT_FILE, MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint};
 pub use config::UnifiedConfig;

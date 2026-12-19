@@ -319,6 +319,7 @@ pub struct Metacognition {
     max_envelopes: usize,
     engine_stepped_count: u64,
     last_teacher_record: Option<TeacherRecord>,
+    handover_latched: bool,
 }
 
 impl Metacognition {
@@ -335,6 +336,7 @@ impl Metacognition {
             max_envelopes: 4096,
             engine_stepped_count: 0,
             last_teacher_record: None,
+            handover_latched: false,
         }
     }
 
@@ -376,11 +378,13 @@ impl Metacognition {
         self.last_teacher_record = Some(record);
     }
 
-    /// Whether the unavailable handover transition has been recorded.
-    ///
-    /// No predictor or production latch exists, so the answer is always false.
+    /// Whether the readiness-only latch has opened. This never transfers authority.
     pub const fn handover_latched(&self) -> bool {
-        false
+        self.handover_latched
+    }
+
+    pub(crate) fn latch_handover_readiness(&mut self) {
+        self.handover_latched = true;
     }
 
     /// Every envelope emitted so far, oldest first.

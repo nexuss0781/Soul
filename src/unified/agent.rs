@@ -35,12 +35,13 @@ use active_inference::model::{
 use active_inference::perceive;
 use active_inference::{EngineConfig, InitialStateFactor};
 
-use crate::interconnect::{Interconnect, InterconnectFrame};
+use crate::interconnect::{Interconnect, InterconnectEvent, InterconnectFrame};
 use crate::memory::{
     Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, FLAG_PROBE,
     Journal, JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
     RecallKind, TombstoneReason,
 };
+use crate::meta_cognition::teacher::{TeacherRecord, Timestamp};
 
 use super::checkpoint::{
     MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint, validate_checkpoint_manifest,
@@ -135,6 +136,39 @@ pub struct LessonToolStep {
     pub teacher_signal: i16,
 }
 
+/// Explicit host-supplied reliability metadata for the C7 interface.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TeacherReliabilityConfig {
+    pub error_rate: f64,
+    pub sample_count: u64,
+    pub provenance: String,
+    pub supplies_confidence: bool,
+    pub default_tau_opt_in: bool,
+}
+
+impl TeacherReliabilityConfig {
+    fn validate(&self) -> AgentResult<()> {
+        if self.provenance.trim().is_empty() || self.provenance.len() > 128 {
+            return Err(AgentError::Model(
+                "C7 provenance must be 1..=128 nonblank bytes".into(),
+            ));
+        }
+        let record = TeacherRecord {
+            z: true,
+            e: self.error_rate,
+            n: self.sample_count,
+            timing: Timestamp::new(0),
+            supplies_confidence: self.supplies_confidence,
+        };
+        record
+            .validate_with_opt_in(self.default_tau_opt_in)
+            .and_then(|()| record.half_width(0.05).map(|_| ()))
+            .map_err(|error| {
+                AgentError::Model(format!("invalid C7 reliability configuration: {error:?}"))
+            })
+    }
+}
+
 /// One step of a lesson, as the caller sees it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StepReport {
@@ -200,6 +234,15 @@ struct PreparedLessonStep {
     evidence_mass: f64,
 }
 
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum ProposalGateFault {
+    Ai,
+    Emotion,
+    C9Stop,
+    C9Continue,
+}
+
 /// Per-trial telemetry: the trial's first-step planning marginal against its
 /// realised action tally.
 ///
@@ -259,8 +302,12 @@ pub struct UnifiedAgent {
     affect: AffectState,
     text: TextChannel,
     metacognition: Metacognition,
-    /// Stateful C1–C9 bridge; restored by replaying its journaled input frames.
+    /// Stateful C1–C9 bridge; restored by ordered journal replay.
     interconnect: Interconnect,
+    /// Explicitly registered host reliability metadata; absent means C7 unavailable.
+    teacher_reliability: Option<TeacherReliabilityConfig>,
+    /// Bounded pre-label signed predictor and its one-way informational latch.
+    predictor: super::readiness::SignedPredictor,
     /// Whether the previous C1–C9 proposal passed the combined action gate.
     action_gate_open: bool,
     passive: PassiveState,
@@ -274,6 +321,10 @@ pub struct UnifiedAgent {
     next_trial: u32,
     opened_from: Option<PathBuf>,
     report: OpenReport,
+    #[cfg(test)]
+    proposal_gate_fault: Option<ProposalGateFault>,
+    #[cfg(test)]
+    proposal_gate_fault_after: usize,
 }
 
 impl std::fmt::Debug for UnifiedAgent {
@@ -573,16 +624,20 @@ impl UnifiedAgent {
         {
             passive.belief = snapshot.belief.clone();
         }
-        // Confidence alone is not a signed acceptance predictor; all legacy
-        // handover accuracy markers are deliberately ignored and readiness stays
-        // disabled until a pre-label predictor is implemented and validated.
-        let mut interconnect_frames = Vec::new();
+        let mut interconnect_events = Vec::new();
+        let mut teacher_reliability = None;
+        let mut predictor = super::readiness::SignedPredictor::default();
+        let mut saw_readiness_state = false;
+        let mut c7_event_ids = std::collections::BTreeSet::new();
         let mut restored_gate = None;
         let mut restored_runtime_state = None;
-        let mut pending_teacher_events = std::collections::BTreeSet::new();
+        let mut pending_teacher_events = std::collections::BTreeMap::new();
         let mut pending_placements = std::collections::BTreeMap::new();
         for entry in memory.journal_entries() {
-            if let JournalEntry::OpMarker { summary, .. } = entry {
+            if let JournalEntry::OpMarker {
+                summary, caused_by, ..
+            } = entry
+            {
                 if summary == "action-gate:v1:open" {
                     restored_gate = Some(true);
                 } else if summary.starts_with("action-gate:v1:closed:") {
@@ -614,27 +669,58 @@ impl UnifiedAgent {
                     };
                     restored_runtime_state = Some((next_op_id, clamp_events, halted));
                 } else if let Some(rest) = summary.strip_prefix("teacher-event:v1:intent:") {
-                    let id = rest.split(':').next().unwrap_or_default();
-                    if id.len() != 16 || u64::from_str_radix(id, 16).is_err() {
+                    let mut fields = rest.split(':');
+                    let id = fields.next().unwrap_or_default();
+                    let comfort = fields.next().and_then(|value| value.parse::<i16>().ok());
+                    let Some(episode_key) = caused_by.as_ref() else {
                         return Err(AgentError::RestoreMismatch {
-                            detail: "malformed teacher event intent".to_owned(),
+                            detail: "teacher intent lacks episode identity".into(),
+                        });
+                    };
+                    if id.len() != 16
+                        || u64::from_str_radix(id, 16).is_err()
+                        || fields.next().is_some()
+                        || comfort.is_none_or(|value| !(-1..=1).contains(&value))
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed teacher event intent".into(),
                         });
                     }
-                    if !pending_teacher_events.insert(id.to_owned()) {
+                    if pending_teacher_events
+                        .insert(id.to_owned(), (episode_key.clone(), comfort.unwrap()))
+                        .is_some()
+                    {
                         return Err(AgentError::RestoreMismatch {
                             detail: "duplicate teacher event intent id in journal".to_owned(),
                         });
                     }
                 } else if let Some(rest) = summary.strip_prefix("teacher-event:v1:committed:") {
-                    let id = rest.split(':').next().unwrap_or_default();
-                    if id.len() != 16 || u64::from_str_radix(id, 16).is_err() {
+                    let mut fields = rest.split(':');
+                    let id = fields.next().unwrap_or_default();
+                    let comfort = fields.next().and_then(|value| value.parse::<i16>().ok());
+                    let delta = fields
+                        .next()
+                        .and_then(|value| u64::from_str_radix(value, 16).ok());
+                    if id.len() != 16
+                        || u64::from_str_radix(id, 16).is_err()
+                        || comfort.is_none()
+                        || delta.is_none()
+                        || fields.next().is_some()
+                    {
                         return Err(AgentError::RestoreMismatch {
                             detail: "malformed teacher event completion".to_owned(),
                         });
                     }
-                    if !pending_teacher_events.remove(id) {
+                    let Some((intent_key, intent_comfort)) = pending_teacher_events.remove(id)
+                    else {
                         return Err(AgentError::RestoreMismatch {
                             detail: "teacher event completion has no matching intent".to_owned(),
+                        });
+                    };
+                    if caused_by.as_ref() != Some(&intent_key) || comfort != Some(intent_comfort) {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "teacher event completion identity conflicts with its intent"
+                                .to_owned(),
                         });
                     }
                 } else if summary.starts_with("teacher-event:")
@@ -697,6 +783,117 @@ impl UnifiedAgent {
                     return Err(AgentError::RestoreMismatch {
                         detail: "unknown placement journal version".to_owned(),
                     });
+                } else if let Some(rest) = summary.strip_prefix("teacher-c7-config:v2:") {
+                    teacher_reliability = Some(decode_c7_config(rest)?);
+                } else if let Some(rest) = summary.strip_prefix("c7-context:v1:") {
+                    let mut fields = rest.split(':');
+                    let key = decode_hex(fields.next().unwrap_or_default())?;
+                    let margin = parse_bits(fields.next().unwrap_or_default())?;
+                    if fields.next().is_some()
+                        || caused_by.as_deref() != Some(key.as_slice())
+                        || !margin.is_finite()
+                        || margin < 0.0
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed or misattributed pre-label C7 context".into(),
+                        });
+                    }
+                } else if let Some(rest) = summary.strip_prefix("readiness-prediction:v2:") {
+                    let key = caused_by
+                        .clone()
+                        .ok_or_else(|| AgentError::RestoreMismatch {
+                            detail: "readiness prediction lacks episode identity".into(),
+                        })?;
+                    let record = decode_prediction_marker(rest)?;
+                    if !predictor.restore_prediction(key, record) {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "duplicate pending prediction key".into(),
+                        });
+                    }
+                    saw_readiness_state = true;
+                } else if let Some(rest) = summary.strip_prefix("readiness-label:v1:") {
+                    let mut fields = rest.split(':');
+                    let event_id = parse_hex_u64(fields.next().unwrap_or_default())?;
+                    let key = decode_hex(fields.next().unwrap_or_default())?;
+                    let positive = parse_bool_digit(fields.next().unwrap_or_default())?;
+                    if fields.next().is_some()
+                        || caused_by.as_deref() != Some(key.as_slice())
+                        || predictor.score_label(event_id, &key, positive).is_none()
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "orphan, duplicate, or malformed readiness label".into(),
+                        });
+                    }
+                    saw_readiness_state = true;
+                } else if summary == "readiness-state:v1:initialized" {
+                    saw_readiness_state = true;
+                } else if summary == "readiness-latched:v1" {
+                    predictor.set_latched();
+                    saw_readiness_state = true;
+                } else if summary.starts_with("readiness-unavailable:v1:") {
+                    validate_event_diagnostic(
+                        summary,
+                        "readiness-unavailable:v1:",
+                        "no-prelabel-prediction",
+                    )?;
+                    saw_readiness_state = true;
+                } else if summary.starts_with("readiness-excluded:v1:") {
+                    validate_event_diagnostic(summary, "readiness-excluded:v1:", "neutral")?;
+                    saw_readiness_state = true;
+                } else if let Some(rest) = summary.strip_prefix("teacher-c7-arrival:v2:") {
+                    let (event_id, positive, c6_margin, epoch) = decode_c7_arrival(rest)?;
+                    let Some(episode_key) = caused_by.clone() else {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "C7 arrival lacks episode identity".into(),
+                        });
+                    };
+                    let config = teacher_reliability.as_ref().ok_or_else(|| {
+                        AgentError::RestoreMismatch {
+                            detail: "C7 arrival has no preceding host reliability config".into(),
+                        }
+                    })?;
+                    let record = TeacherRecord {
+                        z: positive,
+                        e: config.error_rate,
+                        n: config.sample_count,
+                        timing: Timestamp::new(epoch),
+                        supplies_confidence: config.supplies_confidence,
+                    };
+                    let default_tau_opt_in = config.default_tau_opt_in;
+                    let provenance = config.provenance.clone();
+                    if pending_teacher_events.get(&format!("{event_id:016x}"))
+                        != Some(&(episode_key.clone(), if record.z { 1 } else { -1 }))
+                        || !c7_event_ids.insert(event_id)
+                        || teacher_reliability.as_ref().is_none_or(|config| {
+                            config.provenance != provenance
+                                || config.error_rate.to_bits() != record.e.to_bits()
+                                || config.sample_count != record.n
+                                || config.supplies_confidence != record.supplies_confidence
+                                || config.default_tau_opt_in != default_tau_opt_in
+                        })
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "C7 arrival does not match its configured teacher intent"
+                                .into(),
+                        });
+                    }
+                    interconnect_events.push(InterconnectEvent::TeacherLabel {
+                        record,
+                        c6_margin,
+                        default_tau_opt_in,
+                    });
+                } else if summary.starts_with("teacher-c7-unavailable:v1:") {
+                    let reason = summary.split(':').nth(3).unwrap_or_default();
+                    if reason != "host-reliability-unconfigured"
+                        && reason != "missing-prelabel-c6-context"
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed C7-unavailable diagnostic".into(),
+                        });
+                    }
+                    validate_event_diagnostic(summary, "teacher-c7-unavailable:v1:", reason)?;
+                } else if summary.starts_with("teacher-c7-excluded:v1:") {
+                    validate_event_diagnostic(summary, "teacher-c7-excluded:v1:", "neutral")?;
                 } else if summary.starts_with("c1-input:") {
                     let frame = InterconnectFrame::decode(summary).map_err(|error| {
                         AgentError::RestoreMismatch {
@@ -708,7 +905,14 @@ impl UnifiedAgent {
                             detail: "legacy C1 frame embeds a teacher record without event identity; explicit migration is required".to_owned(),
                         });
                     }
-                    interconnect_frames.push(frame);
+                    interconnect_events.push(InterconnectEvent::Frame(frame));
+                } else if summary.starts_with("teacher-c7-")
+                    || summary.starts_with("c7-context:")
+                    || summary.starts_with("readiness-")
+                {
+                    return Err(AgentError::RestoreMismatch {
+                        detail: "unknown or malformed C7/readiness journal marker".into(),
+                    });
                 }
             }
         }
@@ -756,6 +960,9 @@ impl UnifiedAgent {
             metacognition.restore_next_op_id(next_op_id);
             report.clamp_events = clamp_events;
         }
+        if predictor.is_latched() {
+            metacognition.latch_handover_readiness();
+        }
         let action_gate_open = if report.session_only {
             true
         } else if let Some(open) = restored_gate {
@@ -768,17 +975,27 @@ impl UnifiedAgent {
             );
             false
         };
-        for frame in &interconnect_frames {
-            metacognition.note_engine_step();
-            if let Some(record) = frame.teacher_record() {
-                metacognition.note_teacher_record(record);
+        for event in &interconnect_events {
+            match event {
+                InterconnectEvent::Frame(frame) => {
+                    metacognition.note_engine_step();
+                    if let Some(record) = frame.teacher_record() {
+                        metacognition.note_teacher_record(record);
+                    }
+                }
+                InterconnectEvent::TeacherLabel { record, .. } => {
+                    metacognition.note_teacher_record(*record)
+                }
             }
         }
-        let interconnect = Interconnect::restore(interconnect_frames).map_err(|error| {
-            AgentError::RestoreMismatch {
+        if !report.session_only && !saw_readiness_state {
+            report.exact = false;
+            report.notes.push("checkpoint predates pre-label predictor state; readiness restored unlatched and non-exact".to_owned());
+        }
+        let interconnect = Interconnect::restore_events(interconnect_events.iter().copied())
+            .map_err(|error| AgentError::RestoreMismatch {
                 detail: format!("could not replay C1–C9 journal state: {error:?}"),
-            }
-        })?;
+            })?;
         Ok(Self {
             config,
             model,
@@ -789,6 +1006,8 @@ impl UnifiedAgent {
             text: TextChannel::new(config.text_alphabet_capacity),
             metacognition,
             interconnect,
+            teacher_reliability,
+            predictor,
             action_gate_open,
             passive,
             passive_trial,
@@ -799,6 +1018,10 @@ impl UnifiedAgent {
             next_trial,
             opened_from: None,
             report,
+            #[cfg(test)]
+            proposal_gate_fault: None,
+            #[cfg(test)]
+            proposal_gate_fault_after: 0,
         })
     }
 
@@ -982,10 +1205,77 @@ impl UnifiedAgent {
         &mut self.text
     }
 
-    /// Readiness is intentionally unavailable until a validated signed
-    /// pre-label acceptability predictor exists. This is not a learned takeover.
-    pub const fn handover_readiness(&self) -> &'static str {
-        "not_ready: no signed pre-label predictor"
+    /// Register explicitly caller-supplied C7 reliability metadata from an embedding host.
+    /// This API is not exposed in the frozen JSON tool catalog; provenance is
+    /// recorded but is not independently verified by this agent.
+    pub fn configure_teacher_reliability(
+        &mut self,
+        actor: Actor,
+        config: TeacherReliabilityConfig,
+    ) -> AgentResult<()> {
+        if !matches!(actor, Actor::Teacher | Actor::Metacognition) {
+            return Err(AgentError::Permission {
+                actor,
+                tool: "configure_teacher_reliability".into(),
+                permission: "teacher_or_metacognition_host",
+            });
+        }
+        config.validate()?;
+        let marker = encode_c7_config_marker(&config);
+        let at_ns = self.memory.tick();
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
+            at_ns,
+            None,
+            marker,
+        )?;
+        self.memory.commit()?;
+        self.teacher_reliability = Some(config);
+        Ok(())
+    }
+
+    /// C7 availability is explicit; absence never fabricates reliability data.
+    pub fn c7_admission_status(&self) -> &'static str {
+        if self.teacher_reliability.is_some() {
+            "configured: caller-supplied reliability"
+        } else {
+            "unavailable: host reliability not configured"
+        }
+    }
+
+    /// Number of non-neutral C7 arrivals currently admitted.
+    pub fn c7_sample_count(&self) -> u64 {
+        self.interconnect.teacher_sample_count()
+    }
+
+    pub fn last_c7_arrival_epoch(&self) -> Option<u64> {
+        self.metacognition
+            .last_teacher_record()
+            .map(|record| record.timing.epoch())
+    }
+
+    /// Current readiness evidence; the latch is informational only and never transfers authority.
+    pub fn handover_readiness(&self) -> String {
+        self.predictor.readiness()
+    }
+
+    /// Inspect the immutable pre-label prediction retained for an episode.
+    pub fn pending_prediction(
+        &self,
+        episode_key: &[u8],
+    ) -> Option<&super::readiness::PredictionRecord> {
+        self.predictor.prediction(episode_key)
+    }
+
+    pub fn readiness_sample_count(&self) -> usize {
+        self.predictor.window().len()
+    }
+
+    /// The current signed-readiness latch; this does not authorize tool calls.
+    pub const fn handover_latched(&self) -> bool {
+        self.metacognition.handover_latched()
     }
 
     /// The affect state `γ̄`/`γ̂` (design §1 R3).
@@ -1590,6 +1880,37 @@ impl UnifiedAgent {
         Ok(prepared.pending)
     }
 
+    fn captured_c6_margin(&self, episode_key: &[u8]) -> AgentResult<Option<f64>> {
+        if let Some(prediction) = self.predictor.prediction(episode_key) {
+            return Ok(Some(prediction.c6_margin));
+        }
+        for entry in self.memory.journal_entries().iter().rev() {
+            let JournalEntry::OpMarker {
+                summary, caused_by, ..
+            } = entry
+            else {
+                continue;
+            };
+            if caused_by.as_deref() != Some(episode_key) {
+                continue;
+            }
+            let Some(rest) = summary.strip_prefix("c7-context:v1:") else {
+                continue;
+            };
+            let mut fields = rest.split(':');
+            let key = decode_hex(fields.next().unwrap_or_default())?;
+            let margin = parse_bits(fields.next().unwrap_or_default())?;
+            if fields.next().is_some() || key != episode_key || !margin.is_finite() || margin < 0.0
+            {
+                return Err(AgentError::RestoreMismatch {
+                    detail: "invalid persisted pre-label C7 context".into(),
+                });
+            }
+            return Ok(Some(margin));
+        }
+        Ok(None)
+    }
+
     fn require_action_gate(&mut self, operation: &str) -> AgentResult<()> {
         if self.action_gate_open {
             return Ok(());
@@ -1690,7 +2011,25 @@ impl UnifiedAgent {
             && continuous.m.iter().all(|value| value.is_finite())
             && continuous.p.iter().flatten().all(|value| value.is_finite())
             && continuous.log_likelihood.is_finite();
-        let meta_action = &meta_output.action;
+        let meta_action = meta_output.action.clone();
+        #[cfg(test)]
+        let (ai_allowed, emotion_allowed, meta_action) = {
+            let mut ai_allowed = ai_allowed;
+            let mut emotion_allowed = emotion_allowed;
+            let mut meta_action = meta_action;
+            if self.proposal_gate_fault_after > 0 {
+                self.proposal_gate_fault_after -= 1;
+            } else {
+                match self.proposal_gate_fault.take() {
+                    Some(ProposalGateFault::Ai) => ai_allowed = false,
+                    Some(ProposalGateFault::Emotion) => emotion_allowed = false,
+                    Some(ProposalGateFault::C9Stop) => meta_action.continue_work = false,
+                    Some(ProposalGateFault::C9Continue) => meta_action.effort.stop = true,
+                    None => {}
+                }
+            }
+            (ai_allowed, emotion_allowed, meta_action)
+        };
         let meta_allowed = meta_action.reported_confidence.is_finite()
             && (0.0..=1.0).contains(&meta_action.reported_confidence)
             && meta_action.effort.u.is_finite()
@@ -1775,6 +2114,31 @@ impl UnifiedAgent {
         )?;
         episode.trace_ids.push(trace.id);
         let key = self.memory.record(&episode)?;
+        let c6_margin = meta_output.action.c6_margin;
+        let prediction = self
+            .predictor
+            .capture(key.clone(), stage, action, c6_margin);
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            Some(key.clone()),
+            format!(
+                "c7-context:v1:{}:{:016x}",
+                hex_encode(&key),
+                c6_margin.to_bits()
+            ),
+        )?;
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            Some(key.clone()),
+            encode_prediction_marker(&prediction),
+        )?;
+        self.memory.commit()?;
         self.memory.review(&key, at_ns)?;
 
         // The layer kinds stay in step with the lesson (on demand, not
@@ -2096,6 +2460,122 @@ impl UnifiedAgent {
                 .practice(format!("habit/{}", step.action).as_bytes(), at_ns)?;
         }
         self.memory.commit()?;
+
+        // Retain the captured C6 value before scoring consumes the pending prediction.
+        let c6_margin_for_label = self.captured_c6_margin(&step.episode_key)?;
+        // Readiness consumes only the immutable pre-label record. Neutral labels
+        // are not binary outcomes and duplicates already returned above.
+        if comfort != 0 {
+            let was_latched = self.predictor.is_latched();
+            if self
+                .predictor
+                .score_label(event_id, &step.episode_key, comfort > 0)
+                .is_some()
+            {
+                Metacognition::journal_marker(
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Metacognition,
+                    at_ns,
+                    Some(step.episode_key.clone()),
+                    format!(
+                        "readiness-label:v1:{event_id:016x}:{}:{}",
+                        hex_encode(&step.episode_key),
+                        u8::from(comfort > 0)
+                    ),
+                )?;
+                if !was_latched && self.predictor.is_latched() {
+                    Metacognition::journal_marker(
+                        self.memory.journal_mut(),
+                        OpMarkerKind::Tool,
+                        Actor::Metacognition,
+                        at_ns,
+                        None,
+                        "readiness-latched:v1",
+                    )?;
+                    self.metacognition.latch_handover_readiness();
+                }
+            } else {
+                Metacognition::journal_marker(
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Metacognition,
+                    at_ns,
+                    Some(step.episode_key.clone()),
+                    format!("readiness-unavailable:v1:{event_id:016x}:no-prelabel-prediction"),
+                )?;
+            }
+        } else {
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Tool,
+                Actor::Metacognition,
+                at_ns,
+                Some(step.episode_key.clone()),
+                format!("readiness-excluded:v1:{event_id:016x}:neutral"),
+            )?;
+        }
+
+        if comfort != 0 {
+            if let (Some(config), Some(c6_margin)) =
+                (self.teacher_reliability.clone(), c6_margin_for_label)
+            {
+                let timing = Timestamp::new(self.interconnect.next_teacher_arrival_epoch());
+                let record = TeacherRecord {
+                    z: comfort > 0,
+                    e: config.error_rate,
+                    n: config.sample_count,
+                    timing,
+                    supplies_confidence: config.supplies_confidence,
+                };
+                self.interconnect
+                    .preview_teacher_label(record, c6_margin, config.default_tau_opt_in)
+                    .map_err(|error| {
+                        AgentError::Model(format!("C7 teacher arrival refused: {error:?}"))
+                    })?;
+                let marker =
+                    encode_c7_arrival_marker(event_id, record.z, c6_margin, record.timing.epoch());
+                Metacognition::journal_marker(
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Teacher,
+                    at_ns,
+                    Some(step.episode_key.clone()),
+                    marker,
+                )?;
+                self.memory.commit()?;
+                self.interconnect
+                    .observe_teacher_label(record, c6_margin, config.default_tau_opt_in)
+                    .map_err(|error| {
+                        AgentError::Model(format!("C7 teacher arrival commit failed: {error:?}"))
+                    })?;
+                self.metacognition.note_teacher_record(record);
+            } else {
+                let unavailable = if self.teacher_reliability.is_none() {
+                    "host-reliability-unconfigured"
+                } else {
+                    "missing-prelabel-c6-context"
+                };
+                Metacognition::journal_marker(
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Metacognition,
+                    at_ns,
+                    Some(step.episode_key.clone()),
+                    format!("teacher-c7-unavailable:v1:{event_id:016x}:{unavailable}"),
+                )?;
+            }
+        } else {
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Tool,
+                Actor::Metacognition,
+                at_ns,
+                Some(step.episode_key.clone()),
+                format!("teacher-c7-excluded:v1:{event_id:016x}:neutral"),
+            )?;
+        }
+        self.memory.commit()?;
         Metacognition::journal_marker(
             self.memory.journal_mut(),
             OpMarkerKind::Tool,
@@ -2413,6 +2893,12 @@ impl UnifiedAgent {
             std::fs::remove_file(&manifest_path)?;
         }
         let at_ns = self.memory.tick();
+        if !self.memory.journal_entries().iter().any(|entry| matches!(entry,
+            JournalEntry::OpMarker { summary, .. } if summary.starts_with("readiness-state:") || summary.starts_with("readiness-prediction:")
+        )) {
+            Metacognition::journal_marker(self.memory.journal_mut(), OpMarkerKind::Checkpoint,
+                Actor::Metacognition, at_ns, None, "readiness-state:v1:initialized")?;
+        }
         self.layers.export_to(&dir.join("layers"))?;
         let emotion = Some(self.affect.snapshot(self.config.eta, self.config.coupling));
         let snapshot = self.snapshot_now();
@@ -2992,6 +3478,264 @@ fn parse_symbol(bytes: &[u8]) -> usize {
     })
 }
 
+fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        let value = *byte;
+        out.push(HEX[usize::from(value >> 4)] as char);
+        out.push(HEX[usize::from(value & 0x0f)] as char);
+    }
+    out
+}
+
+fn base64url_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        output.push(ALPHABET[usize::from(first >> 2)] as char);
+        let second = if chunk.len() > 1 { chunk[1] } else { 0 };
+        output.push(ALPHABET[usize::from(((first & 0x03) << 4) | (second >> 4))] as char);
+        if chunk.len() > 1 {
+            let third = if chunk.len() > 2 { chunk[2] } else { 0 };
+            output.push(ALPHABET[usize::from(((second & 0x0f) << 2) | (third >> 6))] as char);
+        }
+        if chunk.len() > 2 {
+            output.push(ALPHABET[usize::from(chunk[2] & 0x3f)] as char);
+        }
+    }
+    output
+}
+
+fn base64url_decode(value: &str) -> AgentResult<Vec<u8>> {
+    if value.len() % 4 == 1 {
+        return Err(AgentError::RestoreMismatch {
+            detail: "malformed base64url journal field".into(),
+        });
+    }
+    let mut output = Vec::with_capacity(value.len() * 3 / 4);
+    let mut buffer = 0_u32;
+    let mut bits = 0_u8;
+    for byte in value.bytes() {
+        let digit = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => {
+                return Err(AgentError::RestoreMismatch {
+                    detail: "malformed base64url journal field".into(),
+                });
+            }
+        };
+        buffer = (buffer << 6) | u32::from(digit);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push((buffer >> bits) as u8);
+            buffer &= (1_u32 << bits) - 1;
+        }
+    }
+    if buffer != 0 {
+        return Err(AgentError::RestoreMismatch {
+            detail: "nonzero trailing base64url bits".into(),
+        });
+    }
+    Ok(output)
+}
+
+fn decode_hex(value: &str) -> AgentResult<Vec<u8>> {
+    if !value.len().is_multiple_of(2) {
+        return Err(AgentError::RestoreMismatch {
+            detail: "odd-length hex journal field".into(),
+        });
+    }
+    let raw = value.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len() / 2);
+    for index in (0..raw.len()).step_by(2) {
+        let high = decode_hex_digit(raw[index])?;
+        let low = decode_hex_digit(raw[index + 1])?;
+        bytes.push((high << 4) | low);
+    }
+    Ok(bytes)
+}
+
+fn decode_hex_digit(value: u8) -> AgentResult<u8> {
+    match value {
+        b'0'..=b'9' => Ok(value - b'0'),
+        b'a'..=b'f' => Ok(value - b'a' + 10),
+        b'A'..=b'F' => Ok(value - b'A' + 10),
+        _ => Err(AgentError::RestoreMismatch {
+            detail: "invalid hex journal field".into(),
+        }),
+    }
+}
+
+fn validate_event_diagnostic(summary: &str, prefix: &str, expected: &str) -> AgentResult<()> {
+    let rest = summary
+        .strip_prefix(prefix)
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed event diagnostic".into(),
+        })?;
+    let mut fields = rest.split(':');
+    parse_hex_u64(fields.next().unwrap_or_default())?;
+    if fields.next() != Some(expected) || fields.next().is_some() {
+        return Err(AgentError::RestoreMismatch {
+            detail: "malformed event diagnostic payload".into(),
+        });
+    }
+    Ok(())
+}
+
+fn parse_hex_u64(value: &str) -> AgentResult<u64> {
+    u64::from_str_radix(value, 16).map_err(|_| AgentError::RestoreMismatch {
+        detail: "malformed hexadecimal journal integer".into(),
+    })
+}
+fn parse_bits(value: &str) -> AgentResult<f64> {
+    Ok(f64::from_bits(parse_hex_u64(value)?))
+}
+fn parse_bool_digit(value: &str) -> AgentResult<bool> {
+    match value {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(AgentError::RestoreMismatch {
+            detail: "malformed boolean journal field".into(),
+        }),
+    }
+}
+
+fn encode_c7_config_marker(config: &TeacherReliabilityConfig) -> String {
+    format!(
+        "teacher-c7-config:v2:{:016x}:{}:{}:{}:{}",
+        config.error_rate.to_bits(),
+        config.sample_count,
+        u8::from(config.supplies_confidence),
+        u8::from(config.default_tau_opt_in),
+        base64url_encode(config.provenance.as_bytes())
+    )
+}
+fn decode_c7_config(rest: &str) -> AgentResult<TeacherReliabilityConfig> {
+    let mut fields = rest.split(':');
+    let error_rate = parse_bits(fields.next().unwrap_or_default())?;
+    let sample_count = fields
+        .next()
+        .unwrap_or_default()
+        .parse::<u64>()
+        .map_err(|_| AgentError::RestoreMismatch {
+            detail: "malformed C7 sample count".into(),
+        })?;
+    let supplies_confidence = parse_bool_digit(fields.next().unwrap_or_default())?;
+    let default_tau_opt_in = parse_bool_digit(fields.next().unwrap_or_default())?;
+    let provenance = String::from_utf8(base64url_decode(fields.next().unwrap_or_default())?)
+        .map_err(|_| AgentError::RestoreMismatch {
+            detail: "C7 provenance is not UTF-8".into(),
+        })?;
+    if fields.next().is_some() {
+        return Err(AgentError::RestoreMismatch {
+            detail: "trailing C7 config marker fields".into(),
+        });
+    }
+    let config = TeacherReliabilityConfig {
+        error_rate,
+        sample_count,
+        provenance,
+        supplies_confidence,
+        default_tau_opt_in,
+    };
+    config
+        .validate()
+        .map_err(|error| AgentError::RestoreMismatch {
+            detail: format!("invalid persisted C7 config: {error}"),
+        })?;
+    Ok(config)
+}
+fn encode_prediction_marker(record: &super::readiness::PredictionRecord) -> String {
+    format!(
+        "readiness-prediction:v2:{}:{}:{}:{:016x}:{:016x}:{}:{}",
+        record.stage,
+        record.action,
+        u8::from(record.positive),
+        record.score.to_bits(),
+        record.c6_margin.to_bits(),
+        record.version,
+        record.ordinal
+    )
+}
+fn decode_prediction_marker(rest: &str) -> AgentResult<super::readiness::PredictionRecord> {
+    let mut fields = rest.split(':');
+    let stage = fields
+        .next()
+        .and_then(|x| x.parse::<u8>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed prediction stage".into(),
+        })?;
+    let action = fields
+        .next()
+        .and_then(|x| x.parse::<u16>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed prediction action".into(),
+        })?;
+    let positive = parse_bool_digit(fields.next().unwrap_or_default())?;
+    let score = parse_bits(fields.next().unwrap_or_default())?;
+    let c6_margin = parse_bits(fields.next().unwrap_or_default())?;
+    let version = fields
+        .next()
+        .and_then(|x| x.parse::<u32>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed prediction version".into(),
+        })?;
+    let ordinal = fields
+        .next()
+        .and_then(|x| x.parse::<u64>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed prediction ordinal".into(),
+        })?;
+    if fields.next().is_some()
+        || !score.is_finite()
+        || !(0.0..=1.0).contains(&score)
+        || !c6_margin.is_finite()
+        || c6_margin < 0.0
+        || (positive != (score > 0.5))
+        || version != 1
+    {
+        return Err(AgentError::RestoreMismatch {
+            detail: "invalid prediction marker".into(),
+        });
+    }
+    Ok(super::readiness::PredictionRecord {
+        stage,
+        action,
+        positive,
+        score,
+        c6_margin,
+        version,
+        ordinal,
+    })
+}
+fn encode_c7_arrival_marker(event_id: u64, positive: bool, margin: f64, epoch: u64) -> String {
+    format!(
+        "teacher-c7-arrival:v2:{event_id:016x}:{}:{:016x}:{epoch:016x}",
+        u8::from(positive),
+        margin.to_bits()
+    )
+}
+fn decode_c7_arrival(rest: &str) -> AgentResult<(u64, bool, f64, u64)> {
+    let mut fields = rest.split(':');
+    let id = parse_hex_u64(fields.next().unwrap_or_default())?;
+    let positive = parse_bool_digit(fields.next().unwrap_or_default())?;
+    let margin = parse_bits(fields.next().unwrap_or_default())?;
+    let epoch = parse_hex_u64(fields.next().unwrap_or_default())?;
+    if fields.next().is_some() || !margin.is_finite() || margin < 0.0 {
+        return Err(AgentError::RestoreMismatch {
+            detail: "invalid C7 arrival marker".into(),
+        });
+    }
+    Ok((id, positive, margin, epoch))
+}
+
 fn action_gate_allows(ai_allowed: bool, emotion_allowed: bool, meta_allowed: bool) -> bool {
     ai_allowed && emotion_allowed && meta_allowed
 }
@@ -3023,6 +3767,89 @@ mod gate_checkpoint_tests {
         assert!(!action_gate_allows(false, true, true));
         assert!(!action_gate_allows(true, false, true));
         assert!(!action_gate_allows(true, true, false));
+    }
+
+    #[test]
+    fn c7_margin_survives_readiness_pending_eviction_in_the_keyed_journal() {
+        let mut agent = UnifiedAgent::new().unwrap();
+        let pending = agent.prepare_step(0, 0, 0).unwrap();
+        let key = pending.step.episode_key.clone();
+        let margin = agent.predictor.prediction(&key).unwrap().c6_margin;
+        for index in 0_u64..4097 {
+            agent
+                .predictor
+                .capture(index.to_be_bytes().to_vec(), 0, 0, 0.1);
+        }
+        assert!(agent.pending_prediction(&key).is_none());
+        assert_eq!(agent.captured_c6_margin(&key).unwrap(), Some(margin));
+    }
+
+    #[test]
+    fn actual_staged_action_gate_rejects_ai_emotion_and_both_c9_vetoes_without_publication() {
+        for fault in [
+            ProposalGateFault::Ai,
+            ProposalGateFault::Emotion,
+            ProposalGateFault::C9Stop,
+            ProposalGateFault::C9Continue,
+        ] {
+            let mut agent = UnifiedAgent::new().unwrap();
+            agent.proposal_gate_fault = Some(fault);
+            let factors = agent.model_weights();
+            let evidence = format!("{:?}", agent.evidence);
+            let affect = agent.affect;
+            let snapshot = format!("{:?}", agent.pending_snapshot);
+            let rng = agent.env_rng;
+            let episodes = agent.memory.stats().episodes;
+            let layers = agent.layers.digest();
+            let c1 = agent.interconnect.epoch();
+            let forwarded = agent.metacognition.engine_stepped_count();
+            let journal = agent.journal().len();
+            assert!(matches!(
+                agent.prepare_step(0, 0, 0),
+                Err(AgentError::ActionGated)
+            ));
+            assert_eq!(agent.model_weights(), factors);
+            assert_eq!(format!("{:?}", agent.evidence), evidence);
+            assert_eq!(agent.affect, affect);
+            assert_eq!(format!("{:?}", agent.pending_snapshot), snapshot);
+            assert_eq!(agent.env_rng, rng);
+            assert_eq!(agent.memory.stats().episodes, episodes);
+            assert_eq!(agent.layers.digest(), layers);
+            assert_eq!(agent.interconnect.epoch(), c1);
+            assert_eq!(agent.metacognition.engine_stepped_count(), forwarded);
+            assert_eq!(agent.journal().len(), journal + 1);
+            assert!(!agent.action_gate_open);
+        }
+    }
+
+    #[test]
+    fn staged_gate_refusals_are_exercised_through_probe_and_lesson_callback_paths() {
+        let mut probe = UnifiedAgent::new().unwrap();
+        probe.proposal_gate_fault = Some(ProposalGateFault::Emotion);
+        assert!(matches!(
+            probe.request_probe(0, 1, Actor::Teacher),
+            Err(AgentError::ActionGated)
+        ));
+        assert_eq!(probe.memory.stats().episodes, 0);
+        assert_eq!(probe.interconnect.epoch(), 0);
+
+        let mut lesson = UnifiedAgent::new().unwrap();
+        lesson.proposal_gate_fault = Some(ProposalGateFault::C9Stop);
+        lesson.proposal_gate_fault_after = lesson.config.probe_steps as usize;
+        let callback_invoked = std::cell::Cell::new(false);
+        assert!(matches!(
+            lesson.run_lesson_with(0, 1, 1, |_, _, _| {
+                callback_invoked.set(true);
+                Some(1)
+            }),
+            Err(AgentError::ActionGated)
+        ));
+        assert!(!callback_invoked.get());
+        assert_eq!(
+            lesson.memory.stats().episodes,
+            usize::try_from(lesson.config.probe_steps).unwrap()
+        );
+        assert!(!lesson.action_gate_open);
     }
 
     #[test]

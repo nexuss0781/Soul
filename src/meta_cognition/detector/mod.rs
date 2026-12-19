@@ -48,6 +48,7 @@ pub enum ExactMaximum {
 }
 
 /// Unbounded fixed-threshold stream. Query the maximum only when needed.
+#[derive(Clone)]
 pub struct Detector {
     h: f64,
     p: f64,

@@ -1,6 +1,6 @@
 # Soul unified model — one production runtime
 
-The `soul-model` executable and frozen teacher-tool surface use `unified::UnifiedAgent` as the single production runtime. Lesson steps, keyed teacher feedback, Emotion, active inference, C1–C9 lesson/probe frames, the supervisor, MemoryLayers, and checkpoint/resume run through that owner. This does not mean every edge is live: C7 teacher reliability admission and learned handover are explicitly unavailable, and passive text is not claimed to feed C1–C9.
+The `soul-model` executable and frozen teacher-tool surface use `unified::UnifiedAgent` as the single production runtime. Lesson steps, keyed teacher feedback, Emotion, active inference, C1–C9 lesson/probe frames, the supervisor, MemoryLayers, and checkpoint/resume run through that owner. The embedding host may explicitly register caller-supplied C7 reliability metadata; absent configuration, C7 remains visibly unavailable and no reliability is inferred from polarity. A bounded pre-label signed predictor can latch modest operational readiness only; it never transfers authority. Passive text remains its own path and is not claimed to feed C1–C9.
 
 `SoulModel` remains as a source-compatible Lesson L library API for existing callers and contract tests. Its legacy simulated feedback semantics are not used by the executable or teacher tools.
 
@@ -75,10 +75,12 @@ agent.checkpoint("artifacts".as_ref(), Actor::Metacognition)?;
 
 #### Readiness and integration boundaries
 
-- Handover reports `not_ready: no signed pre-label predictor`. C6 confidence is not treated as a binary accuracy prediction; no production latch or learned takeover occurs.
-- The frozen teacher payload provides polarity but no calibrated teacher error rate, calibration sample size, or C1 arrival epoch. The host therefore does not fabricate C7 reliability fields or deliver labels to a later unrelated C1 step. Teacher judgments still affect the keyed episode's Emotion/habit path.
-- Typed placement is available only through the embedding-host `TeacherPlacementRequest` API, not through the 13 JSON tools. Skill entries store practice strength, not procedure descriptions; short-term and working memory can evict entries.
-- No external teacher LLM is attached. The demo's callback is a toy simulation.
+- Handover readiness is reported by a signed pre-label predictor: it collects up to 64 unique labeled samples and latches only at 58/64 correct with at least 16 labels of each class. C6 confidence is not treated as a binary accuracy prediction; the latch is informational and never authorizes an automatic takeover.
+- The frozen teacher payload provides polarity but no calibrated teacher error rate, calibration sample size, or C1 arrival epoch. An embedding host can register bounded, explicitly caller-supplied C7 reliability metadata with provenance and opt into declared default-τ behavior. Without that registration, judgments retain the ordinary Emotion/habit behavior and C7 is visibly unavailable; unconfigured labels are never admitted retroactively. The host values are not independently verified.
+- Configured non-neutral labels are associated with their original episode/event and a monotone C7 arrival sequence; a detached C7 operation updates label statistics without creating an unrelated active-inference action. Neutral labels do not enter C7 or signed readiness.
+- A transparent per-stage/action Laplace predictor captures its score before the label. Up to 4096 unlabelled readiness predictions are retained; the oldest is evicted at capacity and a later label is excluded from readiness rather than misattributed. The separate keyed C7 context remains in the journal, so this limit does not drop a configured C7 arrival. Its balanced 58-of-64 latch is readiness telemetry only, not scientific calibration, generalization evidence, authority transfer, or an AGI claim.
+- Typed placement is available only through the embedding-host `TeacherPlacementRequest` API, not through the 13 frozen JSON tools. Skill entries store practice strength, not procedure descriptions; short-term and working memory can evict entries.
+- No external teacher LLM is attached. `SoulModel` remains a compatibility API with distinct historical behavior; the demo's callback is a toy simulation.
 
 A pre-unification `SoulModel` artifact directory may still be read through the
 legacy checkpoint reader, but is marked non-exact when required unified stores
