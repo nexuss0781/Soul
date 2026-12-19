@@ -11,7 +11,6 @@ use crate::meta_cognition::{
     LogBelief, detector,
     engine::{self as engine_mod, Engine, EngineConfig, StepInput, StepOutput},
     teacher::{TeacherRecord, Timestamp},
-    tempo,
     types::{LogEvidence, MetaError},
 };
 use active_inference::engine::EngineStep;
