@@ -197,7 +197,13 @@ impl Interconnect {
         teacher: Option<TeacherRecord>,
     ) -> Result<(StepOutput, InterconnectFrame), MetaError> {
         let mut staged = Self::restore(self.frames.iter().copied())?;
-        staged.step(ai_step, observation, previous_precision, evidence_mass, teacher)
+        staged.step(
+            ai_step,
+            observation,
+            previous_precision,
+            evidence_mass,
+            teacher,
+        )
     }
 
     /// Replay one exact C1–C9 input frame.
