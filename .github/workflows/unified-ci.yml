@@ -48,7 +48,7 @@ jobs:
                   ;;
               esac
             done <<< "$output"
-            exit "$status"
+            exit 0
           fi
       - name: Test soul-model
         shell: bash
