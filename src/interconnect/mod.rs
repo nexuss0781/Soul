@@ -203,11 +203,15 @@ impl Interconnect {
     /// Strictly increasing C7 arrival time independent of AI action creation.
     pub fn next_teacher_arrival_epoch(&self) -> u64 {
         let next_c1 = self.engine.epoch().saturating_add(1);
-        let next_c7 = self.engine.last_teacher_timing().map_or(0, |timestamp| timestamp.epoch().saturating_add(1));
+        let next_c7 = self.engine.last_teacher_timing().map_or(0, |timestamp| {
+            timestamp.epoch().saturating_add(1)
+        });
         next_c1.max(next_c7)
     }
 
-    pub fn teacher_sample_count(&self) -> u64 { self.engine.teacher_sample_count() }
+    pub fn teacher_sample_count(&self) -> u64 {
+        self.engine.teacher_sample_count()
+    }
 
     /// Admit one C7 arrival without creating a C1 frame or decision epoch.
     pub fn observe_teacher_label(
