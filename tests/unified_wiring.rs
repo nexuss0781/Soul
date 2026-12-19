@@ -458,7 +458,10 @@ fn passive_text_resume_keeps_its_own_path_and_symbol_stream() {
 
 #[test]
 fn safe_mode_teacher_events_and_probe_restore_after_checkpoint() {
-    let root = std::env::temp_dir().join(format!("soul-safe-teacher-resume-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "soul-safe-teacher-resume-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&root);
     let config = UnifiedConfig {
         probe_steps: 1,
