@@ -3481,18 +3481,25 @@ fn decode_hex(value: &str) -> AgentResult<Vec<u8>> {
             detail: "odd-length hex journal field".into(),
         });
     }
-    let mut bytes = Vec::with_capacity(value.len() / 2);
-    for pair in value.as_bytes().iter().copied().array_chunks::<2>() {
-        let text = std::str::from_utf8(&pair).map_err(|_| AgentError::RestoreMismatch {
-            detail: "invalid hex journal field".into(),
-        })?;
-        bytes.push(
-            u8::from_str_radix(text, 16).map_err(|_| AgentError::RestoreMismatch {
-                detail: "invalid hex journal field".into(),
-            })?,
-        );
+    let raw = value.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len() / 2);
+    for index in (0..raw.len()).step_by(2) {
+        let high = decode_hex_digit(raw[index])?;
+        let low = decode_hex_digit(raw[index + 1])?;
+        bytes.push((high << 4) | low);
     }
     Ok(bytes)
+}
+
+fn decode_hex_digit(value: u8) -> AgentResult<u8> {
+    match value {
+        b'0'..=b'9' => Ok(value - b'0'),
+        b'a'..=b'f' => Ok(value - b'a' + 10),
+        b'A'..=b'F' => Ok(value - b'A' + 10),
+        _ => Err(AgentError::RestoreMismatch {
+            detail: "invalid hex journal field".into(),
+        }),
+    }
 }
 
 fn validate_event_diagnostic(summary: &str, prefix: &str, expected: &str) -> AgentResult<()> {
