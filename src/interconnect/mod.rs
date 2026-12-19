@@ -8,8 +8,7 @@
 use std::cell::Cell;
 
 use crate::meta_cognition::{
-    LogBelief,
-    detector,
+    LogBelief, detector,
     engine::{self as engine_mod, Engine, EngineConfig, StepInput, StepOutput},
     teacher::{TeacherRecord, Timestamp},
     tempo,
