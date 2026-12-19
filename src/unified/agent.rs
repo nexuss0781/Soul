@@ -149,7 +149,9 @@ pub struct TeacherReliabilityConfig {
 impl TeacherReliabilityConfig {
     fn validate(&self) -> AgentResult<()> {
         if self.provenance.trim().is_empty() || self.provenance.len() > 128 {
-            return Err(AgentError::Model("C7 provenance must be 1..=128 nonblank bytes".into()));
+            return Err(AgentError::Model(
+                "C7 provenance must be 1..=128 nonblank bytes".into(),
+            ));
         }
         let record = TeacherRecord {
             z: true,
