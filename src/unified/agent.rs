@@ -1947,8 +1947,7 @@ impl UnifiedAgent {
         let mut identity = step.episode_key.clone();
         identity.push(comfort as u8);
         let event_id = crate::memory::fnv1a64(&identity);
-        let expected_intent =
-            format!("teacher-event:v1:intent:{event_id:016x}:{comfort}");
+        let expected_intent = format!("teacher-event:v1:intent:{event_id:016x}:{comfort}");
         let mut unresolved_intent = false;
         for entry in self.memory.journal_entries() {
             let JournalEntry::OpMarker {
