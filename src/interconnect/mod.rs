@@ -443,6 +443,64 @@ mod tests {
     }
 
     #[test]
+    fn staging_counts_real_path_and_history_copies_not_only_replayed_frames() {
+        use crate::meta_cognition::{detector, engine};
+        let mut live = Interconnect::new().unwrap();
+        let mut observed = Vec::new();
+        for index in 0..2112_u64 {
+            if index % 4 == 0 {
+                live.observe_teacher_label(
+                    TeacherRecord {
+                        z: index % 8 == 0,
+                        e: 0.1,
+                        n: 100,
+                        timing: Timestamp::new(live.next_teacher_arrival_epoch()),
+                        supplies_confidence: true,
+                    },
+                    0.2,
+                    false,
+                )
+                .unwrap();
+            }
+            if [65, 127, 1025, 2049, 2111].contains(&index) {
+                detector::reset_copy_count();
+                engine::reset_history_copy_count();
+                let preview = live.preview_frame(test_frame(index)).unwrap();
+                let nodes = detector::copy_count();
+                let items = engine::history_copy_count();
+                let reference = live.step_frame(test_frame(index)).unwrap();
+                assert_eq!(preview.action.epoch, reference.action.epoch);
+                assert_eq!(
+                    preview.action.reported_confidence.to_bits(),
+                    reference.action.reported_confidence.to_bits()
+                );
+                assert!(items <= 63, "unbounded history chunk copy: {items}");
+                assert!(nodes <= 1024, "unbounded detector path copy: {nodes}");
+                observed.push((index, nodes, items));
+                engine::reset_history_copy_count();
+                let label = TeacherRecord {
+                    z: true,
+                    e: 0.1,
+                    n: 100,
+                    timing: Timestamp::new(live.next_teacher_arrival_epoch()),
+                    supplies_confidence: true,
+                };
+                live.preview_teacher_label(label, 0.2, false).unwrap();
+                let teacher_items = engine::history_copy_count();
+                assert!(
+                    teacher_items <= 126,
+                    "unbounded C7 staging history copy: {teacher_items}"
+                );
+                live.observe_teacher_label(label, 0.2, false).unwrap();
+            } else {
+                live.step_frame(test_frame(index)).unwrap();
+            }
+        }
+        println!("actual staging node and chunk element copies: {observed:?}");
+        assert_eq!(observed.len(), 5);
+    }
+
+    #[test]
     fn detached_teacher_arrivals_replay_without_c1_decision_epochs() {
         let first = TeacherRecord {
             z: true,

@@ -3853,6 +3853,29 @@ mod gate_checkpoint_tests {
     }
 
     #[test]
+    fn explicit_json_lesson_refuses_staged_step_after_its_baseline_probe() {
+        let mut agent = UnifiedAgent::new().unwrap();
+        agent.proposal_gate_fault = Some(ProposalGateFault::Ai);
+        agent.proposal_gate_fault_after = agent.config.probe_steps as usize;
+        let response = crate::unified::tools::dispatch(
+            &mut agent,
+            Actor::Teacher,
+            "run_lesson",
+            r#"{"steps":[{"stage":0,"context":0,"observation":0,"world_outcome":0,"teacher_signal":1}]}"#,
+        );
+        assert!(response.contains("ACTION_GATED"), "{response}");
+        assert_eq!(
+            agent.memory.stats().episodes,
+            agent.config.probe_steps as usize
+        );
+        assert_eq!(
+            agent.interconnect.epoch(),
+            u64::from(agent.config.probe_steps)
+        );
+        assert!(!agent.action_gate_open);
+    }
+
+    #[test]
     fn closed_action_gate_survives_checkpoint_until_explicit_host_recovery() {
         let root = std::env::temp_dir().join(format!("soul-closed-gate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

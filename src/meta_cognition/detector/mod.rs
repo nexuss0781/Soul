@@ -1,4 +1,24 @@
 //! C5: two-sided GLR on residuals, not prediction errors (Prop 6.6).
+#[cfg(test)]
+thread_local! { static COPIED_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
+fn fork_mut<T: Clone>(node: &mut std::sync::Arc<T>) -> &mut T {
+    #[cfg(test)]
+    if std::sync::Arc::strong_count(node) > 1 {
+        COPIED_NODES.with(|count| count.set(count.get() + 1));
+    }
+    std::sync::Arc::make_mut(node)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_copy_count() {
+    COPIED_NODES.with(|count| count.set(0));
+}
+#[cfg(test)]
+pub(crate) fn copy_count() -> usize {
+    COPIED_NODES.with(std::cell::Cell::get)
+}
+
 mod blocktree;
 mod lichao;
 mod windowed;

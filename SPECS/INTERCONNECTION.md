@@ -27,7 +27,7 @@ The CLI's teacher is a deterministic toy-environment callback. No external LLM i
 
 ### Staged action validation
 
-The candidate active-inference step runs on a detached model copy with copied learner evidence and the saved episode snapshot (including its RNG). C1–C9 is previewed from a clone of the current validated engine state (semantically equivalent to replaying the journaled frames, without replaying historical frames for each proposal). The agent checks:
+The candidate active-inference step runs on a detached model copy with copied learner evidence and the saved episode snapshot (including its RNG). C1–C9 is previewed from a fork of the current validated engine state, sharing unchanged detector nodes and chunked histories (without replaying historical frames for each proposal). The agent checks:
 
 - nonempty action marginal with finite values in `[0,1]`, sum within `1e-9` of one, and a positive probability for the selected in-range action;
 - finite G values;
@@ -54,7 +54,7 @@ The previous rule `reported_confidence >= 0.5` is withdrawn. The current transpa
 
 ## Persistence and exactness
 
-`UNIFIED-CHECKPOINT.v1` is written after the checkpoint artifacts, notebook, symbols, and MemoryLayers stores. It inventories relative paths, sizes, and checksums. Resume parses core stores, validates the inventory, then checks config and reconstructs the agent. A missing marker is legacy/non-exact; a mismatch or symlink is rejected. Versioned journal markers carry gate state, operation id, clamp count, teacher reliability configuration, keyed C7 arrivals, pre-label predictions and readiness labels/latch. C1/C7 is rebuilt in journal order. Preview clones the validated live C1–C9 engine state; a deterministic operation-count test checks stable proposal operations across different history lengths and zero historical frame replay. Incomplete teacher events refuse restore. Halted snapshots fail closed rather than silently clearing the halt. Envelope history is transient but future operation ids continue from the checkpoint marker.
+`UNIFIED-CHECKPOINT.v1` is written after the checkpoint artifacts, notebook, symbols, and MemoryLayers stores. It inventories relative paths, sizes, and checksums. Resume parses core stores, validates the inventory, then checks config and reconstructs the agent. A missing marker is legacy/non-exact; a mismatch or symlink is rejected. Versioned journal markers carry gate state, operation id, clamp count, teacher reliability configuration, keyed C7 arrivals, pre-label predictions and readiness labels/latch. C1/C7 is rebuilt in journal order. Preview shares immutable history and copies modified detector paths and bounded history chunks; a test counts actual path-node and history-element copies. This bounds staging copies, not all preview computation: the detector maximum query and change-point recalibration can still require history-dependent work. Incomplete teacher events refuse restore. Halted snapshots fail closed rather than silently clearing the halt. Envelope history is transient but future operation ids continue from the checkpoint marker.
 
 This is an explicit commit-marker scheme, not an atomic multi-file directory swap: the prior generation is not retained, and an interrupted overwrite may require backup restoration or non-exact recovery. Exactness applies to a validated committed inventory and the persisted future-decision state; it is not a guarantee of atomic rollback for an arbitrary crash or external side effect.
 
