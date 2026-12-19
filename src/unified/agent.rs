@@ -707,12 +707,14 @@ impl UnifiedAgent {
         }
         if !pending_teacher_events.is_empty() {
             return Err(AgentError::RestoreMismatch {
-                detail: "checkpoint contains an uncommitted teacher event; refusing partial state".to_owned(),
+                detail: "checkpoint contains an uncommitted teacher event; refusing partial state"
+                    .to_owned(),
             });
         }
         if !pending_placements.is_empty() {
             return Err(AgentError::RestoreMismatch {
-                detail: "checkpoint contains an uncommitted placement; refusing partial state".to_owned(),
+                detail: "checkpoint contains an uncommitted placement; refusing partial state"
+                    .to_owned(),
             });
         }
         let runtime_state = if report.session_only {
