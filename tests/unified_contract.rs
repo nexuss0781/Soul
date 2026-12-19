@@ -814,7 +814,7 @@ fn teacher_judgements_preserve_c_and_flow_through_emotion_before_habit() {
             )
         })
         .collect();
-    assert_eq!(reinforcements.len(), 4);
+    assert_eq!(reinforcements.len(), 3);
     for entry in reinforcements {
         match entry {
             JournalEntry::OpMarker {

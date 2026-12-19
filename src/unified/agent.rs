@@ -469,8 +469,15 @@ impl UnifiedAgent {
             );
         }
         let layers = MemoryLayers::open(&dir.join("layers"))?;
-        let exact =
-            checkpoint.is_exact() && checkpoint.config_digest == config.digest() && manifest_valid;
+        // Manifest validation happened before opening/synchronizing the stores;
+        // do not re-scan it here after `open_memory` may have replayed journal state.
+        let exact = checkpoint.snapshot.is_some()
+            && checkpoint
+                .emotion
+                .as_ref()
+                .is_some_and(|emotion| emotion.exact)
+            && checkpoint.config_digest == config.digest()
+            && manifest_valid;
         let mut report = OpenReport {
             exact,
             legacy_emotion: checkpoint
