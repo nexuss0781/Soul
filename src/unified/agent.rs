@@ -3022,10 +3022,7 @@ mod gate_checkpoint_tests {
 
     #[test]
     fn closed_action_gate_survives_checkpoint_until_explicit_host_recovery() {
-        let root = std::env::temp_dir().join(format!(
-            "soul-closed-gate-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("soul-closed-gate-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let mut agent = UnifiedAgent::new().unwrap();
         agent.action_gate_open = false;
