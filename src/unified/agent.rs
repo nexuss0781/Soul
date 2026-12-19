@@ -1701,7 +1701,6 @@ impl UnifiedAgent {
         if !action_gate_allows(ai_allowed, emotion_allowed, meta_allowed) {
             let reason = format!(
                 "action-gate:v1:closed:proposal-refused ai={ai_allowed} emotion={emotion_allowed} meta={meta_allowed} continue={} stop={} alarm={} change={}",
-
                 meta_action.continue_work,
                 meta_action.effort.stop,
                 meta_action.alarmed,
