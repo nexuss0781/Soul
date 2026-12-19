@@ -366,7 +366,8 @@ pub fn validate_checkpoint_manifest(directory: &Path) -> AgentResult<bool> {
     }
     if recorded != expected {
         return Err(AgentError::RestoreMismatch {
-            detail: "whole-checkpoint manifest mismatch: artifact set, size, or checksum changed".to_owned(),
+            detail: "whole-checkpoint manifest mismatch: artifact set, size, or checksum changed"
+                .to_owned(),
         });
     }
     Ok(true)
