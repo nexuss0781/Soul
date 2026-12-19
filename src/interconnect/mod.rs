@@ -133,7 +133,10 @@ impl Interconnect {
                 alpha: 0.05,
                 lambda_e: 0.05,
                 s2: 1.0,
-                effort: (1.0, 1.0, 1.0),
+                // Keep the first evidence epoch inside the continue-work region;
+                // equality at n = 1 would otherwise close the action gate before
+                // a teacher can begin a lesson.
+                effort: (1.0, 0.5, 1.0),
                 delta: 0.1,
             },
         )?;
