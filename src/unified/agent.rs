@@ -1654,7 +1654,13 @@ impl UnifiedAgent {
         let evidence_mass = staged_evidence.total_mass();
         let (meta_output, _) = self
             .interconnect
-            .preview(&step_report, observation, previous_precision, evidence_mass, None)
+            .preview(
+                &step_report,
+                observation,
+                previous_precision,
+                evidence_mass,
+                None,
+            )
             .map_err(|error| AgentError::Model(format!("metacognition proposal: {error:?}")))?;
         let action_index = step_report.action;
         let distribution_sum = step_report.action_marginal.iter().sum::<f64>();
