@@ -126,9 +126,7 @@ fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let evidence_before = agent.evidence().map_or(0.0, |value| value.total_mass());
     // One continued step proves the saved state is live without masking a later
     // policy veto behind an overly long demo loop.
-    let continued = agent.run_lesson_with(0, 1, 1, |_, pending, _| {
-        Some(if pending.step.rewarded { 1 } else { -1 })
-    })?;
+    let continued = agent.run_lesson(0, 1, 1)?;
     let checkpoint = agent.checkpoint(artifacts, Actor::Metacognition)?;
     let episodes_after = agent.memory().stats().episodes;
     let evidence_after = agent.evidence().map_or(0.0, |value| value.total_mass());
