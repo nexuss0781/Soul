@@ -457,6 +457,27 @@ fn passive_text_resume_keeps_its_own_path_and_symbol_stream() {
 }
 
 #[test]
+fn safe_mode_teacher_events_and_probe_restore_after_checkpoint() {
+    let root = std::env::temp_dir().join(format!("soul-safe-teacher-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let config = UnifiedConfig {
+        probe_steps: 1,
+        ..UnifiedConfig::default()
+    };
+    let mut agent = UnifiedAgent::with_config(config).unwrap();
+    let lesson = agent.run_lesson(0, 1, 1).unwrap();
+    let step = lesson.steps.first().unwrap().clone();
+    agent.signal_teacher(1, &step).unwrap();
+    agent.request_probe(0, 1, Actor::Teacher).unwrap();
+    agent.checkpoint(&root, Actor::Teacher).unwrap();
+    drop(agent);
+    let resumed = UnifiedAgent::resume(&root, config, false)
+        .unwrap_or_else(|error| panic!("safe-mode resume failed: {error:?}"));
+    assert_eq!(resumed.c7_sample_count(), 0);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
     let mut agent = UnifiedAgent::new().expect("agent");
     assert!(matches!(
