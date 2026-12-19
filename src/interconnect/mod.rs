@@ -501,6 +501,35 @@ mod tests {
     }
 
     #[test]
+    fn preview_counts_actual_detector_search_on_adversarial_histories() {
+        use crate::meta_cognition::detector;
+        let mut visits = Vec::new();
+        for n in [128_u64, 512] {
+            let mut live = Interconnect::new().unwrap();
+            for index in 0..n - 1 {
+                let mut frame = test_frame(index);
+                frame.residual = ((n - index) as f64).sqrt() - ((n - index - 1) as f64).sqrt();
+                live.step_frame(frame).unwrap();
+            }
+            let mut candidate = test_frame(n - 1);
+            candidate.residual = 1.0;
+            let preview = live.preview_frame(candidate).unwrap();
+            let preview_visits = detector::last_maximum_visits();
+            let committed = live.step_frame(candidate).unwrap();
+            assert_eq!(preview.action.epoch, committed.action.epoch);
+            assert_eq!(
+                preview.telemetry.glr_statistic.to_bits(),
+                committed.telemetry.glr_statistic.to_bits()
+            );
+            visits.push(preview_visits);
+        }
+        // This is a deliberately adverse series: the existing exact/capped
+        // detector performs history-dependent search despite cheap staging.
+        println!("actual preview maximum-search visits: {visits:?}");
+        assert!(visits.iter().all(|visits| *visits > 0));
+    }
+
+    #[test]
     fn detached_teacher_arrivals_replay_without_c1_decision_epochs() {
         let first = TeacherRecord {
             z: true,

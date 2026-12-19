@@ -35,3 +35,9 @@ External teacher LLM integration, AGI claims, autonomous action/placement author
 ## Validation status
 
 Local Rust tools (`cargo`, `rustfmt`, and `rustc`) were unavailable in the workspace, so no local compile/test result is claimed. Both repository GitHub Actions workflows have passed on the current PR head, including formatting, strict Clippy, the root debug/release suites, active-inference, Emotion, memory, text-perception, and the CLI demo/resume continuation. The final handoff records the exact validated commit and run links; checks must be re-confirmed after any later change.
+
+### Final preview-cost qualification (PR #58)
+
+The persistent staging changes bound history *copying*, not all work performed by a preview. On the adversarial residual series exercised by `interconnect::tests::preview_counts_actual_detector_search_on_adversarial_histories`, a real `preview_frame` made 129 and 513 detector maximum-search visits at histories of 128 and 512 frames respectively. Its candidate output is checked against the corresponding committed step. The independent `g512_budget` detector test also exercises the existing `max(64 log²(t), t/8)` cap. Change-point handling additionally traverses stored increments and calibration examples for refitting. Consequently the handoff's full per-proposal sublinear-work criterion is **not verified and is violated by the measured search path**; copy-count measurements and passing CI are not conformance evidence for that criterion.
+
+Closing this gap requires an exact-semantics-preserving detector/refit design and end-to-end operation-count evidence covering normal, adversarial, and change-point paths. Reducing the existing search cap or silently changing estimator/calibrator results is not an equivalent fix. The remaining implementation is a draft, not a final conformance signoff. The teacher remains an admission interface rather than an external teacher LLM, and no AGI or autonomous authority claim is made.
