@@ -520,8 +520,15 @@ mod delayed_teacher_tests {
         assert_eq!(engine.epoch(), 0);
         assert_eq!(engine.teacher_sample_count(), 1);
         assert_eq!(engine.last_teacher_timing(), Some(Timestamp::new(1)));
-        let regressed = TeacherRecord { timing: Timestamp::new(0), ..record };
-        assert!(engine.observe_teacher_label(regressed, 0.25, false).is_err());
+        let regressed = TeacherRecord {
+            timing: Timestamp::new(0),
+            ..record
+        };
+        assert!(
+            engine
+                .observe_teacher_label(regressed, 0.25, false)
+                .is_err()
+        );
         assert_eq!(engine.teacher_sample_count(), 1);
     }
 }
