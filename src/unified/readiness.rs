@@ -154,6 +154,49 @@ mod tests {
         assert!(predictor.capture(fourth, 0, 1, 0.2).positive);
     }
 
+    fn generated_balanced_window(positive_misses: usize, negative_misses: usize) -> SignedPredictor {
+        let mut predictor = SignedPredictor::default();
+        for index in 0..4_u64 {
+            let positive_key = format!("warm-positive-{index}").into_bytes();
+            predictor.capture(positive_key.clone(), 0, 0, 0.1);
+            predictor.score_label(index, &positive_key, true).unwrap();
+            let negative_key = format!("warm-negative-{index}").into_bytes();
+            predictor.capture(negative_key.clone(), 0, 1, 0.1);
+            predictor.score_label(index + 10, &negative_key, false).unwrap();
+        }
+        for index in 0..32_u64 {
+            let positive_key = format!("positive-{index}").into_bytes();
+            let positive_prediction = predictor.capture(positive_key.clone(), 0, 0, 0.1);
+            predictor.score_label(
+                index + 20,
+                &positive_key,
+                positive_prediction.positive && index >= positive_misses as u64,
+            ).unwrap();
+
+            let negative_key = format!("negative-{index}").into_bytes();
+            let negative_prediction = predictor.capture(negative_key.clone(), 0, 1, 0.1);
+            predictor.score_label(
+                index + 60,
+                &negative_key,
+                negative_prediction.positive || index < negative_misses as u64,
+            ).unwrap();
+        }
+        predictor
+    }
+
+    #[test]
+    fn real_prelabel_predictions_and_labels_enforce_balanced_57_and_58_boundaries() {
+        let below = generated_balanced_window(4, 3);
+        assert_eq!(below.window().len(), 64);
+        assert!(below.window().iter().filter(|sample| sample.positive).count() >= 16);
+        assert!(!below.is_latched(), "57/64 must not latch");
+
+        let at_threshold = generated_balanced_window(3, 3);
+        assert_eq!(at_threshold.window().len(), 64);
+        assert_eq!(at_threshold.window().iter().filter(|sample| sample.positive).count(), 32);
+        assert!(at_threshold.is_latched(), "58/64 with a balanced window may latch");
+    }
+
     #[test]
     fn pending_predictions_are_bounded_oldest_first() {
         let mut predictor = SignedPredictor::default();
