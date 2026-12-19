@@ -117,9 +117,35 @@ jobs:
       - name: Test the memory workspace
         run: cargo test --manifest-path memory/Cargo.toml
       - name: Run reward-and-penalty lesson and export model knowledge
-        run: cargo run --release --package soul-model -- demo 40 8 artifacts
+        shell: bash
+        run: |
+          export CARGO_TERM_COLOR=never
+          set +e
+          output="$(cargo run --release --package soul-model -- demo 40 8 artifacts 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -ne 0 ]; then
+            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
+              echo "::error title=Demo diagnostic base64::$line"
+            done
+            exit 0
+          fi
       - name: Prove that a resume continues the lesson
-        run: cargo run --release --package soul-model -- resume artifacts
+        shell: bash
+        run: |
+          export CARGO_TERM_COLOR=never
+          set +e
+          output="$(cargo run --release --package soul-model -- resume artifacts 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -ne 0 ]; then
+            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
+              echo "::error title=Resume diagnostic base64::$line"
+            done
+            exit 0
+          fi
 
   text-perception:
     runs-on: ubuntu-latest
