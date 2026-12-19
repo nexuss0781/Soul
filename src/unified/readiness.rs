@@ -38,7 +38,11 @@ impl SignedPredictor {
         action: u16,
         c6_margin: f64,
     ) -> PredictionRecord {
-        let (positive, negative) = self.counts.get(&(stage, action)).copied().unwrap_or_default();
+        let (positive, negative) = self
+            .counts
+            .get(&(stage, action))
+            .copied()
+            .unwrap_or_default();
         let score = (positive as f64 + 1.0) / (positive as f64 + negative as f64 + 2.0);
         let record = PredictionRecord {
             stage,
@@ -57,7 +61,9 @@ impl SignedPredictor {
 
     pub fn restore_prediction(&mut self, episode: Vec<u8>, record: PredictionRecord) -> bool {
         self.set_next_ordinal(record.ordinal.saturating_add(1));
-        if self.pending.contains_key(&episode) { return false; }
+        if self.pending.contains_key(&episode) {
+            return false;
+        }
         self.pending.insert(episode, record);
         self.trim_pending();
         true
@@ -71,7 +77,11 @@ impl SignedPredictor {
                 .iter()
                 .min_by_key(|(_, record)| record.ordinal)
                 .map(|(key, _)| key.clone());
-            if let Some(key) = oldest { self.pending.remove(&key); } else { break; }
+            if let Some(key) = oldest {
+                self.pending.remove(&key);
+            } else {
+                break;
+            }
         }
     }
 
@@ -91,8 +101,11 @@ impl SignedPredictor {
             positive,
         };
         if let Some((positives, negatives)) = self.counts.get_mut(&(record.stage, record.action)) {
-            if positive { *positives = positives.saturating_add(1); }
-            else { *negatives = negatives.saturating_add(1); }
+            if positive {
+                *positives = positives.saturating_add(1);
+            } else {
+                *negatives = negatives.saturating_add(1);
+            }
         } else {
             self.counts.insert(
                 (record.stage, record.action),
@@ -100,7 +113,9 @@ impl SignedPredictor {
             );
         }
         self.window.push_back(sample);
-        if self.window.len() > 64 { self.window.pop_front(); }
+        if self.window.len() > 64 {
+            self.window.pop_front();
+        }
         self.maybe_latch();
         Some(sample)
     }
@@ -108,10 +123,18 @@ impl SignedPredictor {
     pub fn prediction(&self, episode: &[u8]) -> Option<&PredictionRecord> {
         self.pending.get(episode)
     }
-    pub fn is_latched(&self) -> bool { self.latched }
-    pub fn window(&self) -> &VecDeque<ScoredLabel> { &self.window }
-    pub fn counts(&self) -> &BTreeMap<(u8, u16), (u64, u64)> { &self.counts }
-    pub fn set_latched(&mut self) { self.latched = true; }
+    pub fn is_latched(&self) -> bool {
+        self.latched
+    }
+    pub fn window(&self) -> &VecDeque<ScoredLabel> {
+        &self.window
+    }
+    pub fn counts(&self) -> &BTreeMap<(u8, u16), (u64, u64)> {
+        &self.counts
+    }
+    pub fn set_latched(&mut self) {
+        self.latched = true;
+    }
     fn maybe_latch(&mut self) {
         let positives = self.window.iter().filter(|sample| sample.positive).count();
         let negatives = self.window.len() - positives;
@@ -199,24 +222,30 @@ mod tests {
             predictor.score_label(index, &positive_key, true).unwrap();
             let negative_key = format!("warm-negative-{index}").into_bytes();
             predictor.capture(negative_key.clone(), 0, 1, 0.1);
-            predictor.score_label(index + 10, &negative_key, false).unwrap();
+            predictor
+                .score_label(index + 10, &negative_key, false)
+                .unwrap();
         }
         for index in 0..32_u64 {
             let positive_key = format!("positive-{index}").into_bytes();
             let positive_prediction = predictor.capture(positive_key.clone(), 0, 0, 0.1);
-            predictor.score_label(
-                index + 20,
-                &positive_key,
-                positive_prediction.positive && index >= positive_misses as u64,
-            ).unwrap();
+            predictor
+                .score_label(
+                    index + 20,
+                    &positive_key,
+                    positive_prediction.positive && index >= positive_misses as u64,
+                )
+                .unwrap();
 
             let negative_key = format!("negative-{index}").into_bytes();
             let negative_prediction = predictor.capture(negative_key.clone(), 0, 1, 0.1);
-            predictor.score_label(
-                index + 60,
-                &negative_key,
-                negative_prediction.positive || index < negative_misses as u64,
-            ).unwrap();
+            predictor
+                .score_label(
+                    index + 60,
+                    &negative_key,
+                    negative_prediction.positive || index < negative_misses as u64,
+                )
+                .unwrap();
         }
         predictor
     }
@@ -225,13 +254,30 @@ mod tests {
     fn real_prelabel_predictions_and_labels_enforce_balanced_57_and_58_boundaries() {
         let below = generated_balanced_window(4, 3);
         assert_eq!(below.window().len(), 64);
-        assert!(below.window().iter().filter(|sample| sample.positive).count() >= 16);
+        assert!(
+            below
+                .window()
+                .iter()
+                .filter(|sample| sample.positive)
+                .count()
+                >= 16
+        );
         assert!(!below.is_latched(), "57/64 must not latch");
 
         let at_threshold = generated_balanced_window(3, 3);
         assert_eq!(at_threshold.window().len(), 64);
-        assert_eq!(at_threshold.window().iter().filter(|sample| sample.positive).count(), 32);
-        assert!(at_threshold.is_latched(), "58/64 with a balanced window may latch");
+        assert_eq!(
+            at_threshold
+                .window()
+                .iter()
+                .filter(|sample| sample.positive)
+                .count(),
+            32
+        );
+        assert!(
+            at_threshold.is_latched(),
+            "58/64 with a balanced window may latch"
+        );
     }
 
     #[test]
@@ -253,7 +299,9 @@ mod tests {
         for index in 0..65 {
             let episode = index.to_be_bytes().to_vec();
             let prediction = predictor.capture(episode.clone(), 1, 2, 0.3);
-            predictor.score_label(index as u64, &episode, prediction.positive).unwrap();
+            predictor
+                .score_label(index as u64, &episode, prediction.positive)
+                .unwrap();
         }
         assert_eq!(captured.score, 0.5);
         assert!(!captured.positive);

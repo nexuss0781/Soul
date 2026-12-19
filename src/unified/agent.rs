@@ -160,9 +160,12 @@ impl TeacherReliabilityConfig {
             timing: Timestamp::new(0),
             supplies_confidence: self.supplies_confidence,
         };
-        record.validate_with_opt_in(self.default_tau_opt_in)
+        record
+            .validate_with_opt_in(self.default_tau_opt_in)
             .and_then(|()| record.half_width(0.05).map(|_| ()))
-            .map_err(|error| AgentError::Model(format!("invalid C7 reliability configuration: {error:?}")))
+            .map_err(|error| {
+                AgentError::Model(format!("invalid C7 reliability configuration: {error:?}"))
+            })
     }
 }
 
@@ -233,7 +236,12 @@ struct PreparedLessonStep {
 
 #[cfg(test)]
 #[derive(Clone, Copy)]
-enum ProposalGateFault { Ai, Emotion, C9Stop, C9Continue }
+enum ProposalGateFault {
+    Ai,
+    Emotion,
+    C9Stop,
+    C9Continue,
+}
 
 /// Per-trial telemetry: the trial's first-step planning marginal against its
 /// realised action tally.
@@ -626,7 +634,10 @@ impl UnifiedAgent {
         let mut pending_teacher_events = std::collections::BTreeMap::new();
         let mut pending_placements = std::collections::BTreeMap::new();
         for entry in memory.journal_entries() {
-            if let JournalEntry::OpMarker { summary, caused_by, .. } = entry {
+            if let JournalEntry::OpMarker {
+                summary, caused_by, ..
+            } = entry
+            {
                 if summary == "action-gate:v1:open" {
                     restored_gate = Some(true);
                 } else if summary.starts_with("action-gate:v1:closed:") {
@@ -662,31 +673,55 @@ impl UnifiedAgent {
                     let id = fields.next().unwrap_or_default();
                     let comfort = fields.next().and_then(|value| value.parse::<i16>().ok());
                     let Some(episode_key) = caused_by.as_ref() else {
-                        return Err(AgentError::RestoreMismatch { detail: "teacher intent lacks episode identity".into() });
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "teacher intent lacks episode identity".into(),
+                        });
                     };
-                    if id.len() != 16 || u64::from_str_radix(id, 16).is_err() || fields.next().is_some()
+                    if id.len() != 16
+                        || u64::from_str_radix(id, 16).is_err()
+                        || fields.next().is_some()
                         || comfort.is_none_or(|value| !(-1..=1).contains(&value))
                     {
-                        return Err(AgentError::RestoreMismatch { detail: "malformed teacher event intent".into() });
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed teacher event intent".into(),
+                        });
                     }
-                    if pending_teacher_events.insert(id.to_owned(), (episode_key.clone(), comfort.unwrap())).is_some() {
-                        return Err(AgentError::RestoreMismatch { detail: "duplicate teacher event intent id in journal".to_owned() });
+                    if pending_teacher_events
+                        .insert(id.to_owned(), (episode_key.clone(), comfort.unwrap()))
+                        .is_some()
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "duplicate teacher event intent id in journal".to_owned(),
+                        });
                     }
                 } else if let Some(rest) = summary.strip_prefix("teacher-event:v1:committed:") {
                     let mut fields = rest.split(':');
                     let id = fields.next().unwrap_or_default();
                     let comfort = fields.next().and_then(|value| value.parse::<i16>().ok());
-                    let delta = fields.next().and_then(|value| u64::from_str_radix(value, 16).ok());
-                    if id.len() != 16 || u64::from_str_radix(id, 16).is_err() || comfort.is_none()
-                        || delta.is_none() || fields.next().is_some()
+                    let delta = fields
+                        .next()
+                        .and_then(|value| u64::from_str_radix(value, 16).ok());
+                    if id.len() != 16
+                        || u64::from_str_radix(id, 16).is_err()
+                        || comfort.is_none()
+                        || delta.is_none()
+                        || fields.next().is_some()
                     {
-                        return Err(AgentError::RestoreMismatch { detail: "malformed teacher event completion".to_owned() });
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed teacher event completion".to_owned(),
+                        });
                     }
-                    let Some((intent_key, intent_comfort)) = pending_teacher_events.remove(id) else {
-                        return Err(AgentError::RestoreMismatch { detail: "teacher event completion has no matching intent".to_owned() });
+                    let Some((intent_key, intent_comfort)) = pending_teacher_events.remove(id)
+                    else {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "teacher event completion has no matching intent".to_owned(),
+                        });
                     };
                     if caused_by.as_ref() != Some(&intent_key) || comfort != Some(intent_comfort) {
-                        return Err(AgentError::RestoreMismatch { detail: "teacher event completion identity conflicts with its intent".to_owned() });
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "teacher event completion identity conflicts with its intent"
+                                .to_owned(),
+                        });
                     }
                 } else if summary.starts_with("teacher-event:")
                     || summary.starts_with("signal_teacher ")
@@ -754,13 +789,23 @@ impl UnifiedAgent {
                     let mut fields = rest.split(':');
                     let key = decode_hex(fields.next().unwrap_or_default())?;
                     let margin = parse_bits(fields.next().unwrap_or_default())?;
-                    if fields.next().is_some() || caused_by.as_deref() != Some(key.as_slice()) || !margin.is_finite() || margin < 0.0 {
-                        return Err(AgentError::RestoreMismatch { detail: "malformed or misattributed pre-label C7 context".into() });
+                    if fields.next().is_some()
+                        || caused_by.as_deref() != Some(key.as_slice())
+                        || !margin.is_finite()
+                        || margin < 0.0
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed or misattributed pre-label C7 context".into(),
+                        });
                     }
                 } else if let Some(rest) = summary.strip_prefix("readiness-prediction:v1:") {
                     let (key, record) = decode_prediction_marker(rest)?;
-                    if caused_by.as_deref() != Some(key.as_slice()) || !predictor.restore_prediction(key, record) {
-                        return Err(AgentError::RestoreMismatch { detail: "duplicate pending prediction key".into() });
+                    if caused_by.as_deref() != Some(key.as_slice())
+                        || !predictor.restore_prediction(key, record)
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "duplicate pending prediction key".into(),
+                        });
                     }
                     saw_readiness_state = true;
                 } else if let Some(rest) = summary.strip_prefix("readiness-label:v1:") {
@@ -768,8 +813,13 @@ impl UnifiedAgent {
                     let event_id = parse_hex_u64(fields.next().unwrap_or_default())?;
                     let key = decode_hex(fields.next().unwrap_or_default())?;
                     let positive = parse_bool_digit(fields.next().unwrap_or_default())?;
-                    if fields.next().is_some() || caused_by.as_deref() != Some(key.as_slice()) || predictor.score_label(event_id, &key, positive).is_none() {
-                        return Err(AgentError::RestoreMismatch { detail: "orphan, duplicate, or malformed readiness label".into() });
+                    if fields.next().is_some()
+                        || caused_by.as_deref() != Some(key.as_slice())
+                        || predictor.score_label(event_id, &key, positive).is_none()
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "orphan, duplicate, or malformed readiness label".into(),
+                        });
                     }
                     saw_readiness_state = true;
                 } else if summary == "readiness-state:v1:initialized" {
@@ -778,31 +828,48 @@ impl UnifiedAgent {
                     predictor.set_latched();
                     saw_readiness_state = true;
                 } else if summary.starts_with("readiness-unavailable:v1:") {
-                    validate_event_diagnostic(summary, "readiness-unavailable:v1:", "no-prelabel-prediction")?;
+                    validate_event_diagnostic(
+                        summary,
+                        "readiness-unavailable:v1:",
+                        "no-prelabel-prediction",
+                    )?;
                     saw_readiness_state = true;
                 } else if summary.starts_with("readiness-excluded:v1:") {
                     validate_event_diagnostic(summary, "readiness-excluded:v1:", "neutral")?;
                     saw_readiness_state = true;
                 } else if let Some(rest) = summary.strip_prefix("teacher-c7-arrival:v1:") {
-                    let (event_id, record, c6_margin, default_tau_opt_in, provenance, episode_key) = decode_c7_arrival(rest)?;
-                    if pending_teacher_events.get(&format!("{event_id:016x}")) != Some(&(episode_key.clone(), if record.z { 1 } else { -1 }))
+                    let (event_id, record, c6_margin, default_tau_opt_in, provenance, episode_key) =
+                        decode_c7_arrival(rest)?;
+                    if pending_teacher_events.get(&format!("{event_id:016x}"))
+                        != Some(&(episode_key.clone(), if record.z { 1 } else { -1 }))
                         || caused_by.as_deref() != Some(episode_key.as_slice())
                         || !c7_event_ids.insert(event_id)
-                        || teacher_reliability.as_ref().is_none_or(|config| config.provenance != provenance
-                            || config.error_rate.to_bits() != record.e.to_bits()
-                            || config.sample_count != record.n
-                            || config.supplies_confidence != record.supplies_confidence
-                            || config.default_tau_opt_in != default_tau_opt_in)
+                        || teacher_reliability.as_ref().is_none_or(|config| {
+                            config.provenance != provenance
+                                || config.error_rate.to_bits() != record.e.to_bits()
+                                || config.sample_count != record.n
+                                || config.supplies_confidence != record.supplies_confidence
+                                || config.default_tau_opt_in != default_tau_opt_in
+                        })
                     {
-                        return Err(AgentError::RestoreMismatch { detail: "C7 arrival does not match its configured teacher intent".into() });
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "C7 arrival does not match its configured teacher intent"
+                                .into(),
+                        });
                     }
                     interconnect_events.push(InterconnectEvent::TeacherLabel {
-                        record, c6_margin, default_tau_opt_in,
+                        record,
+                        c6_margin,
+                        default_tau_opt_in,
                     });
                 } else if summary.starts_with("teacher-c7-unavailable:v1:") {
                     let reason = summary.split(':').nth(3).unwrap_or_default();
-                    if reason != "host-reliability-unconfigured" && reason != "missing-prelabel-c6-context" {
-                        return Err(AgentError::RestoreMismatch { detail: "malformed C7-unavailable diagnostic".into() });
+                    if reason != "host-reliability-unconfigured"
+                        && reason != "missing-prelabel-c6-context"
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed C7-unavailable diagnostic".into(),
+                        });
                     }
                     validate_event_diagnostic(summary, "teacher-c7-unavailable:v1:", reason)?;
                 } else if summary.starts_with("teacher-c7-excluded:v1:") {
@@ -819,8 +886,13 @@ impl UnifiedAgent {
                         });
                     }
                     interconnect_events.push(InterconnectEvent::Frame(frame));
-                } else if summary.starts_with("teacher-c7-") || summary.starts_with("c7-context:") || summary.starts_with("readiness-") {
-                    return Err(AgentError::RestoreMismatch { detail: "unknown or malformed C7/readiness journal marker".into() });
+                } else if summary.starts_with("teacher-c7-")
+                    || summary.starts_with("c7-context:")
+                    || summary.starts_with("readiness-")
+                {
+                    return Err(AgentError::RestoreMismatch {
+                        detail: "unknown or malformed C7/readiness journal marker".into(),
+                    });
                 }
             }
         }
@@ -868,7 +940,9 @@ impl UnifiedAgent {
             metacognition.restore_next_op_id(next_op_id);
             report.clamp_events = clamp_events;
         }
-        if predictor.is_latched() { metacognition.latch_handover_readiness(); }
+        if predictor.is_latched() {
+            metacognition.latch_handover_readiness();
+        }
         let action_gate_open = if report.session_only {
             true
         } else if let Some(open) = restored_gate {
@@ -885,20 +959,23 @@ impl UnifiedAgent {
             match event {
                 InterconnectEvent::Frame(frame) => {
                     metacognition.note_engine_step();
-                    if let Some(record) = frame.teacher_record() { metacognition.note_teacher_record(record); }
+                    if let Some(record) = frame.teacher_record() {
+                        metacognition.note_teacher_record(record);
+                    }
                 }
-                InterconnectEvent::TeacherLabel { record, .. } => metacognition.note_teacher_record(*record),
+                InterconnectEvent::TeacherLabel { record, .. } => {
+                    metacognition.note_teacher_record(*record)
+                }
             }
         }
         if !report.session_only && !saw_readiness_state {
             report.exact = false;
             report.notes.push("checkpoint predates pre-label predictor state; readiness restored unlatched and non-exact".to_owned());
         }
-        let interconnect = Interconnect::restore_events(interconnect_events.iter().copied()).map_err(|error| {
-            AgentError::RestoreMismatch {
+        let interconnect = Interconnect::restore_events(interconnect_events.iter().copied())
+            .map_err(|error| AgentError::RestoreMismatch {
                 detail: format!("could not replay C1–C9 journal state: {error:?}"),
-            }
-        })?;
+            })?;
         Ok(Self {
             config,
             model,
@@ -1117,12 +1194,23 @@ impl UnifiedAgent {
         config: TeacherReliabilityConfig,
     ) -> AgentResult<()> {
         if !matches!(actor, Actor::Teacher | Actor::Metacognition) {
-            return Err(AgentError::Permission { actor, tool: "configure_teacher_reliability".into(), permission: "teacher_or_metacognition_host" });
+            return Err(AgentError::Permission {
+                actor,
+                tool: "configure_teacher_reliability".into(),
+                permission: "teacher_or_metacognition_host",
+            });
         }
         config.validate()?;
         let marker = encode_c7_config_marker(&config);
         let at_ns = self.memory.tick();
-        Metacognition::journal_marker(self.memory.journal_mut(), OpMarkerKind::Tool, actor, at_ns, None, marker)?;
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
+            at_ns,
+            None,
+            marker,
+        )?;
         self.memory.commit()?;
         self.teacher_reliability = Some(config);
         Ok(())
@@ -1130,15 +1218,22 @@ impl UnifiedAgent {
 
     /// C7 availability is explicit; absence never fabricates reliability data.
     pub fn c7_admission_status(&self) -> &'static str {
-        if self.teacher_reliability.is_some() { "configured: caller-supplied reliability" }
-        else { "unavailable: host reliability not configured" }
+        if self.teacher_reliability.is_some() {
+            "configured: caller-supplied reliability"
+        } else {
+            "unavailable: host reliability not configured"
+        }
     }
 
     /// Number of non-neutral C7 arrivals currently admitted.
-    pub fn c7_sample_count(&self) -> u64 { self.interconnect.teacher_sample_count() }
+    pub fn c7_sample_count(&self) -> u64 {
+        self.interconnect.teacher_sample_count()
+    }
 
     pub fn last_c7_arrival_epoch(&self) -> Option<u64> {
-        self.metacognition.last_teacher_record().map(|record| record.timing.epoch())
+        self.metacognition
+            .last_teacher_record()
+            .map(|record| record.timing.epoch())
     }
 
     /// Current readiness evidence; the latch is informational only and never transfers authority.
@@ -1147,14 +1242,21 @@ impl UnifiedAgent {
     }
 
     /// Inspect the immutable pre-label prediction retained for an episode.
-    pub fn pending_prediction(&self, episode_key: &[u8]) -> Option<&super::readiness::PredictionRecord> {
+    pub fn pending_prediction(
+        &self,
+        episode_key: &[u8],
+    ) -> Option<&super::readiness::PredictionRecord> {
         self.predictor.prediction(episode_key)
     }
 
-    pub fn readiness_sample_count(&self) -> usize { self.predictor.window().len() }
+    pub fn readiness_sample_count(&self) -> usize {
+        self.predictor.window().len()
+    }
 
     /// The current signed-readiness latch; this does not authorize tool calls.
-    pub const fn handover_latched(&self) -> bool { self.metacognition.handover_latched() }
+    pub const fn handover_latched(&self) -> bool {
+        self.metacognition.handover_latched()
+    }
 
     /// The affect state `γ̄`/`γ̂` (design §1 R3).
     pub const fn affect(&self) -> &AffectState {
@@ -1763,14 +1865,26 @@ impl UnifiedAgent {
             return Ok(Some(prediction.c6_margin));
         }
         for entry in self.memory.journal_entries().iter().rev() {
-            let JournalEntry::OpMarker { summary, caused_by, .. } = entry else { continue; };
-            if caused_by.as_deref() != Some(episode_key) { continue; }
-            let Some(rest) = summary.strip_prefix("c7-context:v1:") else { continue; };
+            let JournalEntry::OpMarker {
+                summary, caused_by, ..
+            } = entry
+            else {
+                continue;
+            };
+            if caused_by.as_deref() != Some(episode_key) {
+                continue;
+            }
+            let Some(rest) = summary.strip_prefix("c7-context:v1:") else {
+                continue;
+            };
             let mut fields = rest.split(':');
             let key = decode_hex(fields.next().unwrap_or_default())?;
             let margin = parse_bits(fields.next().unwrap_or_default())?;
-            if fields.next().is_some() || key != episode_key || !margin.is_finite() || margin < 0.0 {
-                return Err(AgentError::RestoreMismatch { detail: "invalid persisted pre-label C7 context".into() });
+            if fields.next().is_some() || key != episode_key || !margin.is_finite() || margin < 0.0
+            {
+                return Err(AgentError::RestoreMismatch {
+                    detail: "invalid persisted pre-label C7 context".into(),
+                });
             }
             return Ok(Some(margin));
         }
@@ -1855,7 +1969,7 @@ impl UnifiedAgent {
         let action_index = step_report.action;
         let distribution_sum = step_report.action_marginal.iter().sum::<f64>();
         let action_probability = step_report.action_marginal.get(action_index).copied();
-        let mut ai_allowed = !step_report.action_marginal.is_empty()
+        let ai_allowed = !step_report.action_marginal.is_empty()
             && step_report
                 .action_marginal
                 .iter()
@@ -1866,7 +1980,7 @@ impl UnifiedAgent {
             && !step_report.g.is_empty()
             && step_report.g.iter().all(|value| value.is_finite());
         let continuous = staged_snapshot.continuous;
-        let mut emotion_allowed = staged_snapshot.expected_precision.is_finite()
+        let emotion_allowed = staged_snapshot.expected_precision.is_finite()
             && staged_snapshot.expected_precision > 0.0
             && staged_snapshot.inferred_precision.is_finite()
             && staged_snapshot.inferred_precision > 0.0
@@ -1877,9 +1991,12 @@ impl UnifiedAgent {
             && continuous.m.iter().all(|value| value.is_finite())
             && continuous.p.iter().flatten().all(|value| value.is_finite())
             && continuous.log_likelihood.is_finite();
-        let mut meta_action = meta_output.action.clone();
+        let meta_action = meta_output.action.clone();
         #[cfg(test)]
-        {
+        let (ai_allowed, emotion_allowed, meta_action) = {
+            let mut ai_allowed = ai_allowed;
+            let mut emotion_allowed = emotion_allowed;
+            let mut meta_action = meta_action;
             if self.proposal_gate_fault_after > 0 {
                 self.proposal_gate_fault_after -= 1;
             } else {
@@ -1891,7 +2008,8 @@ impl UnifiedAgent {
                     None => {}
                 }
             }
-        }
+            (ai_allowed, emotion_allowed, meta_action)
+        };
         let meta_allowed = meta_action.reported_confidence.is_finite()
             && (0.0..=1.0).contains(&meta_action.reported_confidence)
             && meta_action.effort.u.is_finite()
@@ -1977,14 +2095,28 @@ impl UnifiedAgent {
         episode.trace_ids.push(trace.id);
         let key = self.memory.record(&episode)?;
         let c6_margin = meta_output.action.c6_margin;
-        let prediction = self.predictor.capture(key.clone(), stage, action, c6_margin);
+        let prediction = self
+            .predictor
+            .capture(key.clone(), stage, action, c6_margin);
         Metacognition::journal_marker(
-            self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Metacognition, at_ns,
-            Some(key.clone()), format!("c7-context:v1:{}:{:016x}", hex_encode(&key), c6_margin.to_bits()),
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            Some(key.clone()),
+            format!(
+                "c7-context:v1:{}:{:016x}",
+                hex_encode(&key),
+                c6_margin.to_bits()
+            ),
         )?;
         Metacognition::journal_marker(
-            self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Metacognition, at_ns,
-            Some(key.clone()), encode_prediction_marker(&key, &prediction),
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            Some(key.clone()),
+            encode_prediction_marker(&key, &prediction),
         )?;
         self.memory.commit()?;
         self.memory.review(&key, at_ns)?;
@@ -2315,48 +2447,119 @@ impl UnifiedAgent {
         // are not binary outcomes and duplicates already returned above.
         if comfort != 0 {
             let was_latched = self.predictor.is_latched();
-            if self.predictor.score_label(event_id, &step.episode_key, comfort > 0).is_some() {
+            if self
+                .predictor
+                .score_label(event_id, &step.episode_key, comfort > 0)
+                .is_some()
+            {
                 Metacognition::journal_marker(
-                    self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Metacognition, at_ns,
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Metacognition,
+                    at_ns,
                     Some(step.episode_key.clone()),
-                    format!("readiness-label:v1:{event_id:016x}:{}:{}", hex_encode(&step.episode_key), u8::from(comfort > 0)),
+                    format!(
+                        "readiness-label:v1:{event_id:016x}:{}:{}",
+                        hex_encode(&step.episode_key),
+                        u8::from(comfort > 0)
+                    ),
                 )?;
                 if !was_latched && self.predictor.is_latched() {
-                    Metacognition::journal_marker(self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Metacognition, at_ns, None, "readiness-latched:v1")?;
+                    Metacognition::journal_marker(
+                        self.memory.journal_mut(),
+                        OpMarkerKind::Tool,
+                        Actor::Metacognition,
+                        at_ns,
+                        None,
+                        "readiness-latched:v1",
+                    )?;
                     self.metacognition.latch_handover_readiness();
                 }
             } else {
-                Metacognition::journal_marker(self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Metacognition, at_ns,
-                    Some(step.episode_key.clone()), format!("readiness-unavailable:v1:{event_id:016x}:no-prelabel-prediction"))?;
+                Metacognition::journal_marker(
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Metacognition,
+                    at_ns,
+                    Some(step.episode_key.clone()),
+                    format!("readiness-unavailable:v1:{event_id:016x}:no-prelabel-prediction"),
+                )?;
             }
         } else {
-            Metacognition::journal_marker(self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Metacognition, at_ns,
-                Some(step.episode_key.clone()), format!("readiness-excluded:v1:{event_id:016x}:neutral"))?;
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Tool,
+                Actor::Metacognition,
+                at_ns,
+                Some(step.episode_key.clone()),
+                format!("readiness-excluded:v1:{event_id:016x}:neutral"),
+            )?;
         }
 
         if comfort != 0 {
-            if let (Some(config), Some(c6_margin)) = (self.teacher_reliability.clone(), c6_margin_for_label) {
+            if let (Some(config), Some(c6_margin)) =
+                (self.teacher_reliability.clone(), c6_margin_for_label)
+            {
                 let timing = Timestamp::new(self.interconnect.next_teacher_arrival_epoch());
-                let record = TeacherRecord { z: comfort > 0, e: config.error_rate, n: config.sample_count,
-                    timing, supplies_confidence: config.supplies_confidence };
-                self.interconnect.preview_teacher_label(record, c6_margin, config.default_tau_opt_in)
-                    .map_err(|error| AgentError::Model(format!("C7 teacher arrival refused: {error:?}")))?;
-                let marker = encode_c7_arrival_marker(event_id, &step.episode_key, record, c6_margin,
-                    config.default_tau_opt_in, &config.provenance);
-                Metacognition::journal_marker(self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Teacher, at_ns,
-                    Some(step.episode_key.clone()), marker)?;
+                let record = TeacherRecord {
+                    z: comfort > 0,
+                    e: config.error_rate,
+                    n: config.sample_count,
+                    timing,
+                    supplies_confidence: config.supplies_confidence,
+                };
+                self.interconnect
+                    .preview_teacher_label(record, c6_margin, config.default_tau_opt_in)
+                    .map_err(|error| {
+                        AgentError::Model(format!("C7 teacher arrival refused: {error:?}"))
+                    })?;
+                let marker = encode_c7_arrival_marker(
+                    event_id,
+                    &step.episode_key,
+                    record,
+                    c6_margin,
+                    config.default_tau_opt_in,
+                    &config.provenance,
+                );
+                Metacognition::journal_marker(
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Teacher,
+                    at_ns,
+                    Some(step.episode_key.clone()),
+                    marker,
+                )?;
                 self.memory.commit()?;
-                self.interconnect.observe_teacher_label(record, c6_margin, config.default_tau_opt_in)
-                    .map_err(|error| AgentError::Model(format!("C7 teacher arrival commit failed: {error:?}")))?;
+                self.interconnect
+                    .observe_teacher_label(record, c6_margin, config.default_tau_opt_in)
+                    .map_err(|error| {
+                        AgentError::Model(format!("C7 teacher arrival commit failed: {error:?}"))
+                    })?;
                 self.metacognition.note_teacher_record(record);
             } else {
-                let unavailable = if self.teacher_reliability.is_none() { "host-reliability-unconfigured" } else { "missing-prelabel-c6-context" };
-                Metacognition::journal_marker(self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Metacognition, at_ns,
-                    Some(step.episode_key.clone()), format!("teacher-c7-unavailable:v1:{event_id:016x}:{unavailable}"))?;
+                let unavailable = if self.teacher_reliability.is_none() {
+                    "host-reliability-unconfigured"
+                } else {
+                    "missing-prelabel-c6-context"
+                };
+                Metacognition::journal_marker(
+                    self.memory.journal_mut(),
+                    OpMarkerKind::Tool,
+                    Actor::Metacognition,
+                    at_ns,
+                    Some(step.episode_key.clone()),
+                    format!("teacher-c7-unavailable:v1:{event_id:016x}:{unavailable}"),
+                )?;
             }
         } else {
-            Metacognition::journal_marker(self.memory.journal_mut(), OpMarkerKind::Tool, Actor::Metacognition, at_ns,
-                Some(step.episode_key.clone()), format!("teacher-c7-excluded:v1:{event_id:016x}:neutral"))?;
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Tool,
+                Actor::Metacognition,
+                at_ns,
+                Some(step.episode_key.clone()),
+                format!("teacher-c7-excluded:v1:{event_id:016x}:neutral"),
+            )?;
         }
         self.memory.commit()?;
         Metacognition::journal_marker(
@@ -3264,77 +3467,205 @@ fn parse_symbol(bytes: &[u8]) -> usize {
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes { let value = *byte; out.push(HEX[usize::from(value >> 4)] as char); out.push(HEX[usize::from(value & 0x0f)] as char); }
+    for byte in bytes {
+        let value = *byte;
+        out.push(HEX[usize::from(value >> 4)] as char);
+        out.push(HEX[usize::from(value & 0x0f)] as char);
+    }
     out
 }
 
 fn decode_hex(value: &str) -> AgentResult<Vec<u8>> {
-    if value.len() % 2 != 0 { return Err(AgentError::RestoreMismatch { detail: "odd-length hex journal field".into() }); }
+    if !value.len().is_multiple_of(2) {
+        return Err(AgentError::RestoreMismatch {
+            detail: "odd-length hex journal field".into(),
+        });
+    }
     let mut bytes = Vec::with_capacity(value.len() / 2);
     for pair in value.as_bytes().chunks_exact(2) {
-        let text = std::str::from_utf8(pair).map_err(|_| AgentError::RestoreMismatch { detail: "invalid hex journal field".into() })?;
-        bytes.push(u8::from_str_radix(text, 16).map_err(|_| AgentError::RestoreMismatch { detail: "invalid hex journal field".into() })?);
+        let text = std::str::from_utf8(pair).map_err(|_| AgentError::RestoreMismatch {
+            detail: "invalid hex journal field".into(),
+        })?;
+        bytes.push(
+            u8::from_str_radix(text, 16).map_err(|_| AgentError::RestoreMismatch {
+                detail: "invalid hex journal field".into(),
+            })?,
+        );
     }
     Ok(bytes)
 }
 
 fn validate_event_diagnostic(summary: &str, prefix: &str, expected: &str) -> AgentResult<()> {
-    let rest = summary.strip_prefix(prefix).ok_or_else(|| AgentError::RestoreMismatch { detail: "malformed event diagnostic".into() })?;
+    let rest = summary
+        .strip_prefix(prefix)
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed event diagnostic".into(),
+        })?;
     let mut fields = rest.split(':');
     parse_hex_u64(fields.next().unwrap_or_default())?;
     if fields.next() != Some(expected) || fields.next().is_some() {
-        return Err(AgentError::RestoreMismatch { detail: "malformed event diagnostic payload".into() });
+        return Err(AgentError::RestoreMismatch {
+            detail: "malformed event diagnostic payload".into(),
+        });
     }
     Ok(())
 }
 
 fn parse_hex_u64(value: &str) -> AgentResult<u64> {
-    u64::from_str_radix(value, 16).map_err(|_| AgentError::RestoreMismatch { detail: "malformed hexadecimal journal integer".into() })
+    u64::from_str_radix(value, 16).map_err(|_| AgentError::RestoreMismatch {
+        detail: "malformed hexadecimal journal integer".into(),
+    })
 }
-fn parse_bits(value: &str) -> AgentResult<f64> { Ok(f64::from_bits(parse_hex_u64(value)?)) }
+fn parse_bits(value: &str) -> AgentResult<f64> {
+    Ok(f64::from_bits(parse_hex_u64(value)?))
+}
 fn parse_bool_digit(value: &str) -> AgentResult<bool> {
-    match value { "0" => Ok(false), "1" => Ok(true), _ => Err(AgentError::RestoreMismatch { detail: "malformed boolean journal field".into() }) }
+    match value {
+        "0" => Ok(false),
+        "1" => Ok(true),
+        _ => Err(AgentError::RestoreMismatch {
+            detail: "malformed boolean journal field".into(),
+        }),
+    }
 }
 
 fn encode_c7_config_marker(config: &TeacherReliabilityConfig) -> String {
-    format!("teacher-c7-config:v1:{:016x}:{}:{}:{}:{}", config.error_rate.to_bits(), config.sample_count,
-        u8::from(config.supplies_confidence), u8::from(config.default_tau_opt_in), hex_encode(config.provenance.as_bytes()))
+    format!(
+        "teacher-c7-config:v1:{:016x}:{}:{}:{}:{}",
+        config.error_rate.to_bits(),
+        config.sample_count,
+        u8::from(config.supplies_confidence),
+        u8::from(config.default_tau_opt_in),
+        hex_encode(config.provenance.as_bytes())
+    )
 }
 fn decode_c7_config(rest: &str) -> AgentResult<TeacherReliabilityConfig> {
     let mut fields = rest.split(':');
     let error_rate = parse_bits(fields.next().unwrap_or_default())?;
-    let sample_count = fields.next().unwrap_or_default().parse::<u64>().map_err(|_| AgentError::RestoreMismatch { detail: "malformed C7 sample count".into() })?;
+    let sample_count = fields
+        .next()
+        .unwrap_or_default()
+        .parse::<u64>()
+        .map_err(|_| AgentError::RestoreMismatch {
+            detail: "malformed C7 sample count".into(),
+        })?;
     let supplies_confidence = parse_bool_digit(fields.next().unwrap_or_default())?;
     let default_tau_opt_in = parse_bool_digit(fields.next().unwrap_or_default())?;
-    let provenance = String::from_utf8(decode_hex(fields.next().unwrap_or_default())?).map_err(|_| AgentError::RestoreMismatch { detail: "C7 provenance is not UTF-8".into() })?;
-    if fields.next().is_some() { return Err(AgentError::RestoreMismatch { detail: "trailing C7 config marker fields".into() }); }
-    let config = TeacherReliabilityConfig { error_rate, sample_count, provenance, supplies_confidence, default_tau_opt_in };
-    config.validate().map_err(|error| AgentError::RestoreMismatch { detail: format!("invalid persisted C7 config: {error}") })?;
+    let provenance =
+        String::from_utf8(decode_hex(fields.next().unwrap_or_default())?).map_err(|_| {
+            AgentError::RestoreMismatch {
+                detail: "C7 provenance is not UTF-8".into(),
+            }
+        })?;
+    if fields.next().is_some() {
+        return Err(AgentError::RestoreMismatch {
+            detail: "trailing C7 config marker fields".into(),
+        });
+    }
+    let config = TeacherReliabilityConfig {
+        error_rate,
+        sample_count,
+        provenance,
+        supplies_confidence,
+        default_tau_opt_in,
+    };
+    config
+        .validate()
+        .map_err(|error| AgentError::RestoreMismatch {
+            detail: format!("invalid persisted C7 config: {error}"),
+        })?;
     Ok(config)
 }
 fn encode_prediction_marker(key: &[u8], record: &super::readiness::PredictionRecord) -> String {
-    format!("readiness-prediction:v1:{}:{}:{}:{}:{:016x}:{:016x}:{}:{}", hex_encode(key), record.stage, record.action,
-        u8::from(record.positive), record.score.to_bits(), record.c6_margin.to_bits(), record.version, record.ordinal)
+    format!(
+        "readiness-prediction:v1:{}:{}:{}:{}:{:016x}:{:016x}:{}:{}",
+        hex_encode(key),
+        record.stage,
+        record.action,
+        u8::from(record.positive),
+        record.score.to_bits(),
+        record.c6_margin.to_bits(),
+        record.version,
+        record.ordinal
+    )
 }
-fn decode_prediction_marker(rest: &str) -> AgentResult<(Vec<u8>, super::readiness::PredictionRecord)> {
+fn decode_prediction_marker(
+    rest: &str,
+) -> AgentResult<(Vec<u8>, super::readiness::PredictionRecord)> {
     let mut fields = rest.split(':');
     let key = decode_hex(fields.next().unwrap_or_default())?;
-    let stage = fields.next().and_then(|x| x.parse::<u8>().ok()).ok_or_else(|| AgentError::RestoreMismatch { detail: "malformed prediction stage".into() })?;
-    let action = fields.next().and_then(|x| x.parse::<u16>().ok()).ok_or_else(|| AgentError::RestoreMismatch { detail: "malformed prediction action".into() })?;
+    let stage = fields
+        .next()
+        .and_then(|x| x.parse::<u8>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed prediction stage".into(),
+        })?;
+    let action = fields
+        .next()
+        .and_then(|x| x.parse::<u16>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed prediction action".into(),
+        })?;
     let positive = parse_bool_digit(fields.next().unwrap_or_default())?;
     let score = parse_bits(fields.next().unwrap_or_default())?;
     let c6_margin = parse_bits(fields.next().unwrap_or_default())?;
-    let version = fields.next().and_then(|x| x.parse::<u32>().ok()).ok_or_else(|| AgentError::RestoreMismatch { detail: "malformed prediction version".into() })?;
-    let ordinal = fields.next().and_then(|x| x.parse::<u64>().ok()).ok_or_else(|| AgentError::RestoreMismatch { detail: "malformed prediction ordinal".into() })?;
-    if fields.next().is_some() || !score.is_finite() || !(0.0..=1.0).contains(&score) || !c6_margin.is_finite() || c6_margin < 0.0 || (positive != (score > 0.5)) || version != 1 {
-        return Err(AgentError::RestoreMismatch { detail: "invalid prediction marker".into() });
+    let version = fields
+        .next()
+        .and_then(|x| x.parse::<u32>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed prediction version".into(),
+        })?;
+    let ordinal = fields
+        .next()
+        .and_then(|x| x.parse::<u64>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed prediction ordinal".into(),
+        })?;
+    if fields.next().is_some()
+        || !score.is_finite()
+        || !(0.0..=1.0).contains(&score)
+        || !c6_margin.is_finite()
+        || c6_margin < 0.0
+        || (positive != (score > 0.5))
+        || version != 1
+    {
+        return Err(AgentError::RestoreMismatch {
+            detail: "invalid prediction marker".into(),
+        });
     }
-    Ok((key, super::readiness::PredictionRecord { stage, action, positive, score, c6_margin, version, ordinal }))
+    Ok((
+        key,
+        super::readiness::PredictionRecord {
+            stage,
+            action,
+            positive,
+            score,
+            c6_margin,
+            version,
+            ordinal,
+        },
+    ))
 }
-fn encode_c7_arrival_marker(event_id: u64, key: &[u8], record: TeacherRecord, margin: f64, opt_in: bool, provenance: &str) -> String {
-    format!("teacher-c7-arrival:v1:{event_id:016x}:{}:{}:{:016x}:{}:{}:{}:{:016x}:{}:{}", hex_encode(key),
-        u8::from(record.z), record.e.to_bits(), record.n, record.timing.epoch(), u8::from(record.supplies_confidence), margin.to_bits(),
-        u8::from(opt_in), hex_encode(provenance.as_bytes()))
+fn encode_c7_arrival_marker(
+    event_id: u64,
+    key: &[u8],
+    record: TeacherRecord,
+    margin: f64,
+    opt_in: bool,
+    provenance: &str,
+) -> String {
+    format!(
+        "teacher-c7-arrival:v1:{event_id:016x}:{}:{}:{:016x}:{}:{}:{}:{:016x}:{}:{}",
+        hex_encode(key),
+        u8::from(record.z),
+        record.e.to_bits(),
+        record.n,
+        record.timing.epoch(),
+        u8::from(record.supplies_confidence),
+        margin.to_bits(),
+        u8::from(opt_in),
+        hex_encode(provenance.as_bytes())
+    )
 }
 fn decode_c7_arrival(rest: &str) -> AgentResult<(u64, TeacherRecord, f64, bool, String, Vec<u8>)> {
     let mut fields = rest.split(':');
@@ -3342,15 +3673,45 @@ fn decode_c7_arrival(rest: &str) -> AgentResult<(u64, TeacherRecord, f64, bool, 
     let key = decode_hex(fields.next().unwrap_or_default())?;
     let z = parse_bool_digit(fields.next().unwrap_or_default())?;
     let e = parse_bits(fields.next().unwrap_or_default())?;
-    let n = fields.next().and_then(|x| x.parse::<u64>().ok()).ok_or_else(|| AgentError::RestoreMismatch { detail: "malformed C7 n".into() })?;
-    let epoch = fields.next().and_then(|x| x.parse::<u64>().ok()).ok_or_else(|| AgentError::RestoreMismatch { detail: "malformed C7 epoch".into() })?;
+    let n = fields
+        .next()
+        .and_then(|x| x.parse::<u64>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed C7 n".into(),
+        })?;
+    let epoch = fields
+        .next()
+        .and_then(|x| x.parse::<u64>().ok())
+        .ok_or_else(|| AgentError::RestoreMismatch {
+            detail: "malformed C7 epoch".into(),
+        })?;
     let supplies = parse_bool_digit(fields.next().unwrap_or_default())?;
     let margin = parse_bits(fields.next().unwrap_or_default())?;
     let opt_in = parse_bool_digit(fields.next().unwrap_or_default())?;
-    let provenance = String::from_utf8(decode_hex(fields.next().unwrap_or_default())?).map_err(|_| AgentError::RestoreMismatch { detail: "C7 provenance is not UTF-8".into() })?;
-    if fields.next().is_some() || !margin.is_finite() || margin < 0.0 { return Err(AgentError::RestoreMismatch { detail: "invalid C7 arrival marker".into() }); }
-    let record = TeacherRecord { z, e, n, timing: Timestamp::new(epoch), supplies_confidence: supplies };
-    record.validate_with_opt_in(opt_in).and_then(|()| record.half_width(0.05).map(|_| ())).map_err(|error| AgentError::RestoreMismatch { detail: format!("invalid C7 arrival: {error:?}") })?;
+    let provenance =
+        String::from_utf8(decode_hex(fields.next().unwrap_or_default())?).map_err(|_| {
+            AgentError::RestoreMismatch {
+                detail: "C7 provenance is not UTF-8".into(),
+            }
+        })?;
+    if fields.next().is_some() || !margin.is_finite() || margin < 0.0 {
+        return Err(AgentError::RestoreMismatch {
+            detail: "invalid C7 arrival marker".into(),
+        });
+    }
+    let record = TeacherRecord {
+        z,
+        e,
+        n,
+        timing: Timestamp::new(epoch),
+        supplies_confidence: supplies,
+    };
+    record
+        .validate_with_opt_in(opt_in)
+        .and_then(|()| record.half_width(0.05).map(|_| ()))
+        .map_err(|error| AgentError::RestoreMismatch {
+            detail: format!("invalid C7 arrival: {error:?}"),
+        })?;
     Ok((id, record, margin, opt_in, provenance, key))
 }
 
@@ -3399,7 +3760,12 @@ mod gate_checkpoint_tests {
 
     #[test]
     fn actual_staged_action_gate_rejects_ai_emotion_and_both_c9_vetoes_without_publication() {
-        for fault in [ProposalGateFault::Ai, ProposalGateFault::Emotion, ProposalGateFault::C9Stop, ProposalGateFault::C9Continue] {
+        for fault in [
+            ProposalGateFault::Ai,
+            ProposalGateFault::Emotion,
+            ProposalGateFault::C9Stop,
+            ProposalGateFault::C9Continue,
+        ] {
             let mut agent = UnifiedAgent::new().unwrap();
             agent.proposal_gate_fault = Some(fault);
             let factors = agent.model_weights();
@@ -3412,7 +3778,10 @@ mod gate_checkpoint_tests {
             let c1 = agent.interconnect.epoch();
             let forwarded = agent.metacognition.engine_stepped_count();
             let journal = agent.journal().len();
-            assert!(matches!(agent.prepare_step(0, 0, 0), Err(AgentError::ActionGated)));
+            assert!(matches!(
+                agent.prepare_step(0, 0, 0),
+                Err(AgentError::ActionGated)
+            ));
             assert_eq!(agent.model_weights(), factors);
             assert_eq!(format!("{:?}", agent.evidence), evidence);
             assert_eq!(agent.affect, affect);
@@ -3431,7 +3800,10 @@ mod gate_checkpoint_tests {
     fn staged_gate_refusals_are_exercised_through_probe_and_lesson_callback_paths() {
         let mut probe = UnifiedAgent::new().unwrap();
         probe.proposal_gate_fault = Some(ProposalGateFault::Emotion);
-        assert!(matches!(probe.request_probe(0, 1, Actor::Teacher), Err(AgentError::ActionGated)));
+        assert!(matches!(
+            probe.request_probe(0, 1, Actor::Teacher),
+            Err(AgentError::ActionGated)
+        ));
         assert_eq!(probe.memory.stats().episodes, 0);
         assert_eq!(probe.interconnect.epoch(), 0);
 
@@ -3439,9 +3811,18 @@ mod gate_checkpoint_tests {
         lesson.proposal_gate_fault = Some(ProposalGateFault::C9Stop);
         lesson.proposal_gate_fault_after = lesson.config.probe_steps as usize;
         let callback_invoked = std::cell::Cell::new(false);
-        assert!(matches!(lesson.run_lesson_with(0, 1, 1, |_, _, _| { callback_invoked.set(true); Some(1) }), Err(AgentError::ActionGated)));
+        assert!(matches!(
+            lesson.run_lesson_with(0, 1, 1, |_, _, _| {
+                callback_invoked.set(true);
+                Some(1)
+            }),
+            Err(AgentError::ActionGated)
+        ));
         assert!(!callback_invoked.get());
-        assert_eq!(lesson.memory.stats().episodes, u64::from(lesson.config.probe_steps));
+        assert_eq!(
+            lesson.memory.stats().episodes,
+            u64::from(lesson.config.probe_steps)
+        );
         assert!(!lesson.action_gate_open);
     }
 
