@@ -460,23 +460,12 @@ impl Interconnect {
 /// proposal runs and 1 afterwards; only the later snapshot carries visits, and
 /// taking the difference of the two isolates the work this proposal performed.
 fn measure(engine: &Engine<META_STATES>, phase: u8) -> PreviewWork {
+    let measured = |value: usize| if phase == 1 { value } else { 0 };
     PreviewWork {
         engine_steps: usize::from(phase == 1),
-        detector_search_visits: if phase == 1 {
-            engine.detector_search_visits()
-        } else {
-            0
-        },
-        alarm_visits: if phase == 1 {
-            engine.alarm_visits()
-        } else {
-            0
-        },
-        tempo_sample_visits: if phase == 1 {
-            engine.tempo_sample_visits()
-        } else {
-            0
-        },
+        detector_search_visits: measured(engine.detector_search_visits()),
+        alarm_visits: measured(engine.alarm_visits()),
+        tempo_sample_visits: measured(engine.tempo_sample_visits()),
         calibrator_sample_visits: 0,
         estimator_sample_visits: 0,
         history_copy_items: 0,
