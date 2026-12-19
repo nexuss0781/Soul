@@ -630,7 +630,9 @@ impl UnifiedAgent {
                             detail: "teacher event completion has no matching intent".to_owned(),
                         });
                     }
-                } else if summary.starts_with("teacher-event:") || summary.starts_with("signal_teacher ") {
+                } else if summary.starts_with("teacher-event:")
+                    || summary.starts_with("signal_teacher ")
+                {
                     return Err(AgentError::RestoreMismatch {
                         detail: "legacy or unknown teacher event lacks replay-safe identity; explicit migration is required".to_owned(),
                     });
