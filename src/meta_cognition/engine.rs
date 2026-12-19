@@ -483,6 +483,27 @@ fn hilbert_distance<const K: usize>(a: &[f64; K], b: &[f64; K]) -> f64 {
     hi - lo
 }
 
+fn expected_calibration_error(samples: &[(f64, bool)]) -> f64 {
+    if samples.is_empty() {
+        return f64::NAN;
+    }
+    let mut total = 0.0;
+    for bin in 0..10 {
+        let lo = bin as f64 / 10.0;
+        let hi = (bin + 1) as f64 / 10.0;
+        let group: Vec<_> = samples
+            .iter()
+            .filter(|(p, _)| *p >= lo && (*p < hi || bin == 9 && *p <= hi))
+            .collect();
+        if !group.is_empty() {
+            let confidence = group.iter().map(|(p, _)| *p).sum::<f64>() / group.len() as f64;
+            let accuracy = group.iter().filter(|(_, z)| *z).count() as f64 / group.len() as f64;
+            total += group.len() as f64 / samples.len() as f64 * (confidence - accuracy).abs();
+        }
+    }
+    total
+}
+
 #[cfg(test)]
 mod delayed_teacher_tests {
     use super::*;
@@ -531,25 +552,4 @@ mod delayed_teacher_tests {
         );
         assert_eq!(engine.teacher_sample_count(), 1);
     }
-}
-
-fn expected_calibration_error(samples: &[(f64, bool)]) -> f64 {
-    if samples.is_empty() {
-        return f64::NAN;
-    }
-    let mut total = 0.0;
-    for bin in 0..10 {
-        let lo = bin as f64 / 10.0;
-        let hi = (bin + 1) as f64 / 10.0;
-        let group: Vec<_> = samples
-            .iter()
-            .filter(|(p, _)| *p >= lo && (*p < hi || bin == 9 && *p <= hi))
-            .collect();
-        if !group.is_empty() {
-            let confidence = group.iter().map(|(p, _)| *p).sum::<f64>() / group.len() as f64;
-            let accuracy = group.iter().filter(|(_, z)| *z).count() as f64 / group.len() as f64;
-            total += group.len() as f64 / samples.len() as f64 * (confidence - accuracy).abs();
-        }
-    }
-    total
 }

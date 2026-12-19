@@ -43,7 +43,6 @@ fn teacher_signal_does_not_fabricate_c7_reliability_or_attach_to_a_later_step() 
     );
 }
 
-#[test]
 fn caller_config(
     error_rate: f64,
     supplies_confidence: bool,
