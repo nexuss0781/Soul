@@ -391,7 +391,11 @@ fn collect_manifest_entries(
             collect_manifest_entries(root, &path, entries)?;
             continue;
         }
-        if !kind.is_file() || path.file_name().is_some_and(|name| name == CHECKPOINT_MANIFEST_FILE) {
+        if !kind.is_file()
+            || path
+                .file_name()
+                .is_some_and(|name| name == CHECKPOINT_MANIFEST_FILE)
+        {
             continue;
         }
         let relative = path
