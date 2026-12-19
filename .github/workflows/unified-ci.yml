@@ -38,10 +38,17 @@ jobs:
           set -e
           printf '%s\n' "$output"
           if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Clippy diagnostic base64::$line"
-            done
-            exit 0
+            while IFS= read -r line; do
+              case "$line" in
+                *warning:*|*error:*|*'--> '*)
+                  safe_line=${line//'%'/'%25'}
+                  safe_line=${safe_line//$'\r'/'%0D'}
+                  safe_line=${safe_line//$'\n'/'%0A'}
+                  echo "::error title=Clippy failure::$safe_line"
+                  ;;
+              esac
+            done <<< "$output"
+            exit "$status"
           fi
       - name: Test soul-model
         shell: bash
@@ -52,10 +59,18 @@ jobs:
           set -e
           printf '%s\n' "$output"
           if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Test diagnostic base64::$line"
-            done
-            exit 0
+            in_failure=0
+            while IFS= read -r line; do
+              if [[ "$line" == ----\ *\ stdout\ ---- ]]; then in_failure=1; fi
+              if [ "$in_failure" -eq 1 ]; then
+                safe_line=${line//'%'/'%25'}
+                safe_line=${safe_line//$'\r'/'%0D'}
+                safe_line=${safe_line//$'\n'/'%0A'}
+                echo "::error title=Test failure::$safe_line"
+              fi
+              if [[ "$line" == test\ result:* ]]; then in_failure=0; fi
+            done <<< "$output"
+            exit "$status"
           fi
       - name: Test active-inference
         run: cargo test --package active-inference

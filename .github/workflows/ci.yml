@@ -31,20 +31,7 @@ jobs:
             exit "$status"
           fi
       - name: Lint unified model
-        shell: bash
-        run: |
-          export CARGO_TERM_COLOR=never
-          set +e
-          output="$(cargo clippy --package soul-model --all-targets -- -D warnings 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Clippy diagnostic base64::$line"
-            done
-            exit 0
-          fi
+        run: cargo clippy --package soul-model --all-targets -- -D warnings
       - name: Test unified model
         shell: bash
         run: |
@@ -54,60 +41,35 @@ jobs:
           set -e
           printf '%s\n' "$output"
           if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Test diagnostic base64::$line"
-            done
-            exit 0
+            in_failure=0
+            while IFS= read -r line; do
+              if [[ "$line" == ----\ *\ stdout\ ---- ]]; then in_failure=1; fi
+              if [ "$in_failure" -eq 1 ]; then
+                safe_line=${line//'%'/'%25'}
+                safe_line=${safe_line//$'\r'/'%0D'}
+                safe_line=${safe_line//$'\n'/'%0A'}
+                echo "::error title=Test failure::$safe_line"
+              fi
+              if [[ "$line" == test\ result:* ]]; then in_failure=0; fi
+            done <<< "$output"
+            exit "$status"
           fi
       - name: Test optimized unified model
-        shell: bash
-        run: |
-          export CARGO_TERM_COLOR=never
-          set +e
-          output="$(cargo test --release --package soul-model --tests 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Release test diagnostic base64::$line"
-            done
-            exit 0
-          fi
+        run: cargo test --release --package soul-model --tests
       - name: Print Stage 8 measured acceptance metrics
         shell: bash
         run: |
-          export CARGO_TERM_COLOR=never
-          set +e
-          output="$(cargo test --package soul-model --test meta_cognition_stage8_acceptance -- --nocapture 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Stage8 diagnostic base64::$line"
-            done
-            exit 0
-          fi
-          printf '%s\n' "$output" | grep -E 'split-sample estimator audit|A10 counted operations|A12 clean run' | while IFS= read -r line; do
+          set -o pipefail
+          cargo test --package soul-model --test meta_cognition_stage8_acceptance -- --nocapture 2>&1 | tee /tmp/stage8-acceptance.log
+          grep -E 'split-sample estimator audit|A10 counted operations|A12 clean run' /tmp/stage8-acceptance.log | while IFS= read -r line; do
             echo "::notice::$line"
           done
       - name: Print negative-affect measured results
         shell: bash
         run: |
-          export CARGO_TERM_COLOR=never
-          set +e
-          output="$(cargo test --package soul-model --test meta_cognition_negative_affect -- --nocapture 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Negative diagnostic base64::$line"
-            done
-            exit 0
-          fi
-          printf '%s\n' "$output" | grep -E '^N[123] ' | while IFS= read -r line; do
+          set -o pipefail
+          cargo test --package soul-model --test meta_cognition_negative_affect -- --nocapture 2>&1 | tee /tmp/meta-cognition-negative.log
+          grep -E '^N[123] ' /tmp/meta-cognition-negative.log | while IFS= read -r line; do
             echo "::notice::$line"
           done
       - name: Test active inference
@@ -117,35 +79,9 @@ jobs:
       - name: Test the memory workspace
         run: cargo test --manifest-path memory/Cargo.toml
       - name: Run reward-and-penalty lesson and export model knowledge
-        shell: bash
-        run: |
-          export CARGO_TERM_COLOR=never
-          set +e
-          output="$(cargo run --release --package soul-model -- demo 40 8 artifacts 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Demo diagnostic base64::$line"
-            done
-            exit 0
-          fi
+        run: cargo run --release --package soul-model -- demo 40 8 artifacts
       - name: Prove that a resume continues the lesson
-        shell: bash
-        run: |
-          export CARGO_TERM_COLOR=never
-          set +e
-          output="$(cargo run --release --package soul-model -- resume artifacts 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | base64 -w0 | while IFS= read -r line; do
-              echo "::error title=Resume diagnostic base64::$line"
-            done
-            exit 0
-          fi
+        run: cargo run --release --package soul-model -- resume artifacts
 
   text-perception:
     runs-on: ubuntu-latest
