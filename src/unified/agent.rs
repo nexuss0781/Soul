@@ -725,12 +725,14 @@ impl UnifiedAgent {
         if !report.session_only && runtime_state.is_none() {
             report.exact = false;
             report.notes.push(
-                "checkpoint lacks the versioned supervisor counter/clamp state; restore is non-exact".to_owned(),
+                "checkpoint lacks the versioned supervisor counter/clamp state; restore is non-exact"
+                    .to_owned(),
             );
         }
         if runtime_state.is_some_and(|(_, _, halted)| halted) {
             return Err(AgentError::RestoreMismatch {
-                detail: "checkpoint records a supervisor halt; explicit halt recovery is required".to_owned(),
+                detail: "checkpoint records a supervisor halt; explicit halt recovery is required"
+                    .to_owned(),
             });
         }
         let mut metacognition = Metacognition::new(
@@ -754,7 +756,8 @@ impl UnifiedAgent {
         } else {
             report.exact = false;
             report.notes.push(
-                "checkpoint predates versioned action-gate journal state; restored closed (use the explicit host recovery operation after review)".to_owned(),
+                "checkpoint predates versioned action-gate journal state; restored closed (use the explicit host recovery operation after review)"
+                    .to_owned(),
             );
             false
         };
