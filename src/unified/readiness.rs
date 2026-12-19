@@ -31,7 +31,13 @@ pub struct SignedPredictor {
 }
 
 impl SignedPredictor {
-    pub fn capture(&mut self, episode: Vec<u8>, stage: u8, action: u16, c6_margin: f64) -> PredictionRecord {
+    pub fn capture(
+        &mut self,
+        episode: Vec<u8>,
+        stage: u8,
+        action: u16,
+        c6_margin: f64,
+    ) -> PredictionRecord {
         let (positive, negative) = self.counts.get(&(stage, action)).copied().unwrap_or_default();
         let score = (positive as f64 + 1.0) / (positive as f64 + negative as f64 + 2.0);
         let record = PredictionRecord {
@@ -60,12 +66,21 @@ impl SignedPredictor {
     fn trim_pending(&mut self) {
         const MAX_PENDING: usize = 4096;
         while self.pending.len() > MAX_PENDING {
-            let oldest = self.pending.iter().min_by_key(|(_, record)| record.ordinal).map(|(key, _)| key.clone());
+            let oldest = self
+                .pending
+                .iter()
+                .min_by_key(|(_, record)| record.ordinal)
+                .map(|(key, _)| key.clone());
             if let Some(key) = oldest { self.pending.remove(&key); } else { break; }
         }
     }
 
-    pub fn score_label(&mut self, event_id: u64, episode: &[u8], positive: bool) -> Option<ScoredLabel> {
+    pub fn score_label(
+        &mut self,
+        event_id: u64,
+        episode: &[u8],
+        positive: bool,
+    ) -> Option<ScoredLabel> {
         if self.window.iter().any(|sample| sample.event_id == event_id) {
             return None;
         }
@@ -79,7 +94,10 @@ impl SignedPredictor {
             if positive { *positives = positives.saturating_add(1); }
             else { *negatives = negatives.saturating_add(1); }
         } else {
-            self.counts.insert((record.stage, record.action), if positive { (1, 0) } else { (0, 1) });
+            self.counts.insert(
+                (record.stage, record.action),
+                if positive { (1, 0) } else { (0, 1) },
+            );
         }
         self.window.push_back(sample);
         if self.window.len() > 64 { self.window.pop_front(); }
@@ -87,7 +105,9 @@ impl SignedPredictor {
         Some(sample)
     }
 
-    pub fn prediction(&self, episode: &[u8]) -> Option<&PredictionRecord> { self.pending.get(episode) }
+    pub fn prediction(&self, episode: &[u8]) -> Option<&PredictionRecord> {
+        self.pending.get(episode)
+    }
     pub fn is_latched(&self) -> bool { self.latched }
     pub fn window(&self) -> &VecDeque<ScoredLabel> { &self.window }
     pub fn counts(&self) -> &BTreeMap<(u8, u16), (u64, u64)> { &self.counts }
@@ -96,19 +116,33 @@ impl SignedPredictor {
         let positives = self.window.iter().filter(|sample| sample.positive).count();
         let negatives = self.window.len() - positives;
         let correct = self.window.iter().filter(|sample| sample.correct).count();
-        if self.window.len() == 64 && correct >= 58 && positives >= 16 && negatives >= 16 { self.latched = true; }
+        if self.window.len() == 64 && correct >= 58 && positives >= 16 && negatives >= 16 {
+            self.latched = true;
+        }
     }
-    pub fn set_next_ordinal(&mut self, next: u64) { self.next_ordinal = self.next_ordinal.max(next); }
+    pub fn set_next_ordinal(&mut self, next: u64) {
+        self.next_ordinal = self.next_ordinal.max(next);
+    }
 
     pub fn readiness(&self) -> String {
         if self.latched {
-            return format!("latched: readiness-only; {} labeled samples in window", self.window.len());
+            return format!(
+                "latched: readiness-only; {} labeled samples in window",
+                self.window.len()
+            );
         }
         let correct = self.window.iter().filter(|sample| sample.correct).count();
         let positives = self.window.iter().filter(|sample| sample.positive).count();
         let negatives = self.window.len() - positives;
-        let state = if self.window.is_empty() || self.window.len() == 64 { "not_ready" } else { "collecting" };
-        format!("{state}: {}/64, correct={correct}, positive={positives}, negative={negatives}", self.window.len())
+        let state = if self.window.is_empty() || self.window.len() == 64 {
+            "not_ready"
+        } else {
+            "collecting"
+        };
+        format!(
+            "{state}: {}/64, correct={correct}, positive={positives}, negative={negatives}",
+            self.window.len()
+        )
     }
 }
 
@@ -154,7 +188,10 @@ mod tests {
         assert!(predictor.capture(fourth, 0, 1, 0.2).positive);
     }
 
-    fn generated_balanced_window(positive_misses: usize, negative_misses: usize) -> SignedPredictor {
+    fn generated_balanced_window(
+        positive_misses: usize,
+        negative_misses: usize,
+    ) -> SignedPredictor {
         let mut predictor = SignedPredictor::default();
         for index in 0..4_u64 {
             let positive_key = format!("warm-positive-{index}").into_bytes();
