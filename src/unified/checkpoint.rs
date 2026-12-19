@@ -499,7 +499,10 @@ mod tests {
             &config,
         )
         .unwrap();
-        assert!(!checkpoint.is_exact(), "an in-memory capture is not committed");
+        assert!(
+            !checkpoint.is_exact(),
+            "an in-memory capture is not committed"
+        );
         checkpoint.write(&dir, None).unwrap();
         write_checkpoint_manifest(&dir).unwrap();
         assert!(checkpoint.is_exact());
