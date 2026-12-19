@@ -252,7 +252,10 @@ fn unresolved_placement_intent_is_rejected_on_checkpoint_resume() {
             ),
         })
         .expect("durable placement intent");
-    agent.memory_mut().commit().expect("commit placement intent");
+    agent
+        .memory_mut()
+        .commit()
+        .expect("commit placement intent");
 
     let root = std::env::temp_dir().join(format!(
         "soul-unresolved-placement-intent-{}",
