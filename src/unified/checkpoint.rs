@@ -400,7 +400,9 @@ fn collect_manifest_entries(
         }
         let relative = path
             .strip_prefix(root)
-            .map_err(|error| AgentError::RestoreMismatch { detail: error.to_string() })?
+            .map_err(|error| AgentError::RestoreMismatch {
+                detail: error.to_string(),
+            })?
             .to_string_lossy()
             .replace('\\', "/");
         let bytes = std::fs::read(&path)?;
