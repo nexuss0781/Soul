@@ -20,6 +20,8 @@ jobs:
         run: |
           cargo fmt --package soul-model
           git diff --binary > rustfmt.patch
+          patch_base64="$(base64 -w0 rustfmt.patch)"
+          echo "::notice title=RUSTFMT_PATCH::$patch_base64"
       - uses: actions/upload-artifact@v4
         with:
           name: rustfmt-patch
