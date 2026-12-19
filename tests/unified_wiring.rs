@@ -43,9 +43,14 @@ fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
         agent.place_teacher_knowledge(Actor::Baby, placement(PlacementKind::Fact, b"x", b"y")),
         Err(soul_model::unified::AgentError::Permission { .. })
     ));
-    assert!(agent
-        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Skill, b"skill:invalid", b"procedure"))
-        .is_err());
+    assert!(
+        agent
+            .place_teacher_knowledge(
+                Actor::Teacher,
+                placement(PlacementKind::Skill, b"skill:invalid", b"procedure")
+            )
+            .is_err()
+    );
     assert!(agent
         .place_teacher_knowledge(
             Actor::Teacher,
