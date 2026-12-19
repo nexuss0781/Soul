@@ -3746,6 +3746,7 @@ fn decode_c7_arrival(rest: &str) -> AgentResult<(u64, bool, f64, u64)> {
         });
     }
     Ok((id, positive, margin, epoch))
+}
 
 fn action_gate_allows(ai_allowed: bool, emotion_allowed: bool, meta_allowed: bool) -> bool {
     ai_allowed && emotion_allowed && meta_allowed
