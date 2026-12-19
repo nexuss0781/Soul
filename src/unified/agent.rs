@@ -3056,7 +3056,16 @@ mod gate_checkpoint_tests {
             .recover_action_gate(Actor::Metacognition, "reviewed and reset")
             .unwrap();
         assert!(resumed.action_gate_open);
-        resumed.prepare_step(0, 0, 0).unwrap();
+        resumed
+            .place_teacher_knowledge(
+                Actor::Teacher,
+                super::placement::TeacherPlacementRequest {
+                    kind: super::placement::PlacementKind::Fact,
+                    key: b"gate recovery".to_vec(),
+                    value: b"verified".to_vec(),
+                },
+            )
+            .unwrap();
         drop(resumed);
         let _ = std::fs::remove_dir_all(root);
     }
