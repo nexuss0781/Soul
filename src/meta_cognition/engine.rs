@@ -228,7 +228,9 @@ impl<const K: usize> Engine<K> {
             if self.labels.len() < 100 {
                 return Err(MetaError::InsufficientSamples);
             }
-            let tau = self.calibrator.fit(&self.labels, &self.calibration_margins)?;
+            let tau = self
+                .calibrator
+                .fit(&self.labels, &self.calibration_margins)?;
             self.calibrator.admit(tau, 0.25)?;
             self.increments.clear();
         }
