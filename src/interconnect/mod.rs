@@ -710,6 +710,7 @@ mod tests {
 
     #[test]
     fn insufficient_label_change_preview_skips_tempo_refit_but_matches_replay_refusal() {
+        use crate::meta_cognition::tempo;
         for labels in [0_u64, 99, 100] {
             for history_len in [128_u64, 512] {
                 let mut live = Interconnect::new().unwrap();
