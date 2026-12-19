@@ -436,7 +436,10 @@ mod tests {
                 committed.action.reported_confidence.to_bits()
             );
         }
-        assert_eq!(operation_counts[0], operation_counts[1], "preview component work grew with historical frame count");
+        assert_eq!(
+            operation_counts[0], operation_counts[1],
+            "preview component work grew with historical frame count"
+        );
     }
 
     #[test]
