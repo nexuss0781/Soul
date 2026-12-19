@@ -451,7 +451,11 @@ mod tests {
             timing: Timestamp::new(1),
             supplies_confidence: true,
         };
-        let second = TeacherRecord { timing: Timestamp::new(2), z: false, ..first };
+        let second = TeacherRecord {
+            timing: Timestamp::new(2),
+            z: false,
+            ..first
+        };
         let restored = Interconnect::restore_events([
             InterconnectEvent::TeacherLabel {
                 record: first,
