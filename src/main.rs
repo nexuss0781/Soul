@@ -99,7 +99,9 @@ fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
     before
         .memory()
         .verify_manifest()
-        .inspect_err(|error| eprintln!("::error title=Resume manifest verification failed::{error:?}"))?;
+        .inspect_err(|error| {
+            eprintln!("::error title=Resume manifest verification failed::{error:?}");
+        })?;
     println!("reopened unified checkpoint at {}", artifacts.display());
     println!(
         "exact restore = {exact} | memory episodes = {} | journal entries = {}",
