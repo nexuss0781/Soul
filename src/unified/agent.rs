@@ -2429,8 +2429,8 @@ impl UnifiedAgent {
             self.text.save(&dir.join(MODEL_SYMBOLS_FILE), at_ns)?;
         } else {
             match std::fs::remove_file(dir.join(MODEL_SYMBOLS_FILE)) {
-                Ok(()) => {},
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
         }
@@ -2476,8 +2476,8 @@ impl UnifiedAgent {
                 .join(crate::memory::MEMORY_DIR)
                 .join(crate::memory::TRACES_FILE);
             match std::fs::remove_file(traces) {
-                Ok(()) => {},
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
         }
