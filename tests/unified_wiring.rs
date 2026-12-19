@@ -1,6 +1,6 @@
 use soul_model::{
     memory::{Actor, JournalEntry, OpMarkerKind},
-    unified::{PlacementKind, TeacherPlacementRequest, UnifiedAgent, UnifiedConfig},
+    unified::{PlacementKind, TeacherPlacementRequest, TeacherReliabilityConfig, UnifiedAgent, UnifiedConfig},
 };
 
 fn placement(kind: PlacementKind, key: &[u8], value: &[u8]) -> TeacherPlacementRequest {
@@ -33,7 +33,230 @@ fn teacher_signal_does_not_fabricate_c7_reliability_or_attach_to_a_later_step() 
 
     assert!(agent.metacognition().last_teacher_record().is_none());
     assert!(!agent.metacognition().handover_latched());
-    assert!(agent.handover_readiness().starts_with("not_ready:"));
+    assert!(agent.handover_readiness().starts_with("collecting:"));
+    assert_eq!(agent.c7_admission_status(), "unavailable: host reliability not configured");
+}
+
+#[test]
+fn caller_config(error_rate: f64, supplies_confidence: bool, default_tau_opt_in: bool) -> TeacherReliabilityConfig {
+    TeacherReliabilityConfig { error_rate, sample_count: 128, provenance: "host-calibration/batch-2026-04".into(), supplies_confidence, default_tau_opt_in }
+}
+
+#[test]
+fn configured_host_c7_arrival_is_keyed_exactly_once_without_a_new_c1_step() {
+    let mut agent = UnifiedAgent::new().expect("agent");
+    agent.configure_teacher_reliability(Actor::Teacher, caller_config(0.07, true, false)).unwrap();
+    let pending = agent.prepare_step(0, 0, 0).expect("actual pre-label producer");
+    let prediction = agent.pending_prediction(&pending.step.episode_key).expect("captured before label").clone();
+    assert_eq!(prediction.version, 1);
+    let prediction_score_bits = format!("{:016x}", prediction.score.to_bits());
+    assert!(agent.journal().entries().iter().any(|entry| matches!(entry,
+        JournalEntry::OpMarker { summary, .. } if summary.starts_with("readiness-prediction:v1:") && summary.contains(&prediction_score_bits))));
+    assert_eq!(agent.c7_sample_count(), 0);
+    let c1_before = agent.metacognition().engine_stepped_count();
+    let delta = agent.signal_teacher(1, &pending.step).expect("configured C7 label");
+    assert_eq!(agent.c7_sample_count(), 1);
+    assert_eq!(agent.readiness_sample_count(), 1);
+    assert_eq!(agent.metacognition().engine_stepped_count(), c1_before);
+    let record = agent.metacognition().last_teacher_record().expect("actual C7 arrival");
+    assert!(record.z);
+    assert_eq!(record.e, 0.07);
+    assert_eq!(record.n, 128);
+    assert_eq!(agent.last_c7_arrival_epoch(), Some(record.timing.epoch()));
+    assert_eq!(agent.signal_teacher(1, &pending.step).unwrap(), delta);
+    assert!(matches!(agent.signal_teacher(-1, &pending.step), Err(soul_model::unified::AgentError::TeacherEventConflict { .. })));
+    assert_eq!(agent.c7_sample_count(), 1);
+    let key_hex: String = pending.step.episode_key.iter().map(|byte| format!("{byte:02x}")).collect();
+    assert!(agent.journal().entries().iter().any(|entry| matches!(entry,
+        JournalEntry::OpMarker { summary, .. } if summary.contains("teacher-c7-arrival:v1:") && summary.contains(&key_hex))));
+}
+
+#[test]
+fn real_unified_step_producer_emits_both_signed_prediction_classes() {
+    let mut agent = UnifiedAgent::new().unwrap();
+    let mut seen = [false; 2];
+    for trial in 0..80_u32 {
+        agent.recover_action_gate(Actor::Metacognition, "test continuation review").unwrap();
+        let pending = match agent.prepare_step(0, trial, 0) {
+            Ok(pending) => pending,
+            Err(soul_model::unified::AgentError::ActionGated) => {
+                agent.recover_action_gate(Actor::Metacognition, "test retry after veto").unwrap();
+                continue;
+            }
+            Err(error) => panic!("actual producer failed: {error}"),
+        };
+        let prediction = agent.pending_prediction(&pending.step.episode_key).unwrap().clone();
+        seen[usize::from(prediction.positive)] = true;
+        agent.signal_teacher(1, &pending.step).unwrap();
+        if seen == [true, true] { break; }
+    }
+    assert_eq!(seen, [true, true], "both signed classes must come from real staged steps and labels");
+}
+
+#[test]
+fn neutral_and_delayed_out_of_order_labels_keep_their_original_prediction_identity() {
+    let mut neutral = UnifiedAgent::new().unwrap();
+    neutral.configure_teacher_reliability(Actor::Teacher, caller_config(0.1, true, false)).unwrap();
+    let no_label = neutral.prepare_step(0, 0, 0).unwrap();
+    neutral.signal_teacher(0, &no_label.step).unwrap();
+    assert_eq!(neutral.c7_sample_count(), 0);
+    assert_eq!(neutral.readiness_sample_count(), 0);
+
+    let mut delayed = UnifiedAgent::new().unwrap();
+    delayed.configure_teacher_reliability(Actor::Teacher, caller_config(0.1, true, false)).unwrap();
+    let earlier = delayed.prepare_step(0, 0, 0).unwrap();
+    let later = delayed.prepare_step(1, 0, 0).unwrap();
+    let earlier_key: String = earlier.step.episode_key.iter().map(|byte| format!("{byte:02x}")).collect();
+    let later_key: String = later.step.episode_key.iter().map(|byte| format!("{byte:02x}")).collect();
+    delayed.signal_teacher(-1, &later.step).unwrap();
+    let epoch_one = delayed.last_c7_arrival_epoch().unwrap();
+    delayed.signal_teacher(1, &earlier.step).unwrap();
+    let epoch_two = delayed.last_c7_arrival_epoch().unwrap();
+    assert!(epoch_two > epoch_one);
+    assert_eq!(delayed.c7_sample_count(), 2);
+    let arrivals: Vec<_> = delayed.journal().entries().iter().filter_map(|entry| match entry {
+        JournalEntry::OpMarker { summary, caused_by, .. } if summary.starts_with("teacher-c7-arrival:v1:") => Some((summary.clone(), caused_by.clone())),
+        _ => None,
+    }).collect();
+    assert_eq!(arrivals.len(), 2);
+    assert!(arrivals.iter().any(|(summary, cause)| summary.contains(&earlier_key) && cause.as_deref() == Some(earlier.step.episode_key.as_slice())));
+    assert!(arrivals.iter().any(|(summary, cause)| summary.contains(&later_key) && cause.as_deref() == Some(later.step.episode_key.as_slice())));
+}
+
+#[test]
+fn configured_c7_flows_through_callback_and_frozen_json_judgement_paths() {
+    let mut callback_agent = UnifiedAgent::new().unwrap();
+    callback_agent.configure_teacher_reliability(Actor::Teacher, caller_config(0.12, false, true)).unwrap();
+    callback_agent.run_lesson_with(0, 1, 1, |_, _, _| Some(-1)).unwrap();
+    assert_eq!(callback_agent.c7_sample_count(), 1);
+    assert!(!callback_agent.metacognition().last_teacher_record().unwrap().z);
+
+    let mut json_agent = UnifiedAgent::new().unwrap();
+    json_agent.configure_teacher_reliability(Actor::Teacher, caller_config(0.08, true, false)).unwrap();
+    let result = soul_model::unified::dispatch(&mut json_agent, Actor::Teacher, "run_lesson",
+        r#"{"steps":[{"stage":0,"context":7,"observation":1,"world_outcome":1,"teacher_signal":1}]}"#);
+    assert!(result.contains("\"ok\":true"), "{result}");
+    assert_eq!(json_agent.c7_sample_count(), 1);
+    assert_eq!(soul_model::unified::TOOL_NAMES, [
+        "perceive_text", "observe_passive", "run_lesson", "signal_teacher", "request_probe",
+        "recall_context", "recall_by_key", "memory_health", "checkpoint", "resume",
+        "reinforce", "forget", "replay",
+    ]);
+    let catalog = soul_model::unified::TOOL_CATALOG;
+    assert!(catalog.contains("\"name\": \"signal_teacher\""));
+    assert!(catalog.contains("\"name\": \"run_lesson\""));
+}
+
+#[test]
+fn configured_c7_and_pending_readiness_resume_without_double_admission() {
+    let root = std::env::temp_dir().join(format!("soul-c7-predictor-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut agent = UnifiedAgent::new().unwrap();
+    agent.configure_teacher_reliability(Actor::Teacher, caller_config(0.1, true, false)).unwrap();
+    let pending = agent.prepare_step(0, 0, 0).unwrap();
+    assert!(agent.pending_prediction(&pending.step.episode_key).is_some());
+    let applied = agent.signal_teacher(-1, &pending.step).unwrap();
+    let c7_epoch_before = agent.last_c7_arrival_epoch();
+    let readiness_before = agent.handover_readiness();
+    agent.checkpoint(&root, Actor::Metacognition).unwrap();
+    drop(agent);
+    let mut resumed = UnifiedAgent::resume(&root, UnifiedConfig::default(), false).unwrap();
+    assert_eq!(resumed.c7_sample_count(), 1);
+    assert_eq!(resumed.last_c7_arrival_epoch(), c7_epoch_before);
+    assert_eq!(resumed.c7_admission_status(), "configured: caller-supplied reliability");
+    assert!(!resumed.handover_latched());
+    assert!(resumed.handover_readiness().starts_with("collecting:"));
+    assert_eq!(resumed.handover_readiness(), readiness_before);
+    assert_eq!(resumed.signal_teacher(-1, &pending.step).unwrap(), applied);
+    assert_eq!(resumed.c7_sample_count(), 1);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn labels_received_unconfigured_are_not_retroactively_admitted_to_c7() {
+    let mut agent = UnifiedAgent::new().unwrap();
+    let pending = agent.prepare_step(0, 0, 0).unwrap();
+    agent.signal_teacher(1, &pending.step).unwrap();
+    assert_eq!(agent.c7_sample_count(), 0);
+    agent.configure_teacher_reliability(Actor::Teacher, caller_config(0.1, true, false)).unwrap();
+    assert_eq!(agent.c7_sample_count(), 0);
+    assert!(agent.journal().entries().iter().any(|entry| matches!(entry,
+        JournalEntry::OpMarker { summary, .. } if summary.contains("host-reliability-unconfigured"))));
+}
+
+#[test]
+fn c7_registration_rejects_bad_sample_provenance_and_missing_tau_opt_in() {
+    let mut agent = UnifiedAgent::new().unwrap();
+    assert!(agent.configure_teacher_reliability(Actor::Baby, caller_config(0.1, true, false)).is_err());
+    let mut bad = caller_config(0.1, true, false); bad.sample_count = 99;
+    assert!(agent.configure_teacher_reliability(Actor::Teacher, bad).is_err());
+    let mut bad = caller_config(f64::NAN, true, false);
+    assert!(agent.configure_teacher_reliability(Actor::Teacher, bad.clone()).is_err());
+    bad = caller_config(0.1, false, false);
+    assert!(agent.configure_teacher_reliability(Actor::Teacher, bad).is_err());
+    bad = caller_config(0.1, false, true); bad.provenance = "  ".into();
+    assert!(agent.configure_teacher_reliability(Actor::Teacher, bad).is_err());
+}
+
+#[test]
+fn deterministic_resume_continues_teacher_predictor_gate_probe_and_all_placements() {
+    let root = std::env::temp_dir().join(format!("soul-unified-continuation-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut control = UnifiedAgent::new().unwrap();
+    control.configure_teacher_reliability(Actor::Teacher, caller_config(0.09, true, false)).unwrap();
+    let first = control.prepare_step(0, 0, 0).unwrap();
+    let delta = control.signal_teacher(1, &first.step).unwrap();
+    control.request_probe(0, 2, Actor::Teacher).unwrap();
+    for (kind, key, value) in [
+        (PlacementKind::Fact, b"fact:k".as_slice(), b"v".as_slice()),
+        (PlacementKind::Skill, b"skill:k".as_slice(), b"".as_slice()),
+        (PlacementKind::Event, b"event:k".as_slice(), b"v".as_slice()),
+        (PlacementKind::Temporary, b"temp:k".as_slice(), b"v".as_slice()),
+        (PlacementKind::CurrentTask, b"task:k".as_slice(), b"v".as_slice()),
+    ] { control.place_teacher_knowledge(Actor::Teacher, placement(kind, key, value)).unwrap(); }
+    let readiness_before = control.handover_readiness();
+    control.checkpoint(&root, Actor::Metacognition).unwrap();
+    let mut resumed = UnifiedAgent::resume(&root, UnifiedConfig::default(), false).unwrap();
+    assert_eq!(resumed.c7_sample_count(), control.c7_sample_count());
+    assert_eq!(resumed.last_c7_arrival_epoch(), control.last_c7_arrival_epoch());
+    assert_eq!(resumed.handover_readiness(), readiness_before);
+    assert_eq!(resumed.signal_teacher(1, &first.step).unwrap(), delta);
+    for (kind, key, expected) in [
+        (PlacementKind::Fact, b"fact:k".as_slice(), Some(b"v".to_vec())),
+        (PlacementKind::Event, b"event:k".as_slice(), Some(b"v".to_vec())),
+        (PlacementKind::Temporary, b"temp:k".as_slice(), Some(b"v".to_vec())),
+        (PlacementKind::CurrentTask, b"task:k".as_slice(), Some(b"v".to_vec())),
+    ] { assert_eq!(resumed.recall_teacher_placement(kind, key).unwrap(), expected); }
+    assert_eq!(
+        control.recall_teacher_placement(PlacementKind::Skill, b"skill:k").unwrap(),
+        resumed.recall_teacher_placement(PlacementKind::Skill, b"skill:k").unwrap()
+    );
+    let control_next = control.prepare_step(0, control.next_trial(), 0).unwrap();
+    let resumed_next = resumed.prepare_step(0, resumed.next_trial(), 0).unwrap();
+    assert_eq!(control_next.step.action, resumed_next.step.action);
+    assert_eq!(control_next.action_distribution, resumed_next.action_distribution);
+    assert_eq!(control.model_weights(), resumed.model_weights());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn passive_text_resume_keeps_its_own_path_and_symbol_stream() {
+    let root = std::env::temp_dir().join(format!("soul-passive-continuation-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut uninterrupted = UnifiedAgent::passive(8, 0.1).unwrap();
+    let mut interrupted = UnifiedAgent::passive(8, 0.1).unwrap();
+    uninterrupted.observe_passive(b"alpha", Actor::Teacher).unwrap();
+    interrupted.observe_passive(b"alpha", Actor::Teacher).unwrap();
+    let config = interrupted.config().clone();
+    interrupted.checkpoint(&root, Actor::Metacognition).unwrap();
+    let mut resumed = UnifiedAgent::resume(&root, config, false).unwrap();
+    let expected = uninterrupted.observe_passive(b"beta", Actor::Teacher).unwrap();
+    let actual = resumed.observe_passive(b"beta", Actor::Teacher).unwrap();
+    assert_eq!(actual.symbol, expected.symbol);
+    assert_eq!(actual.previous, expected.previous);
+    assert_eq!(actual.belief_mode, expected.belief_mode);
+    assert_eq!(actual.novel, expected.novel);
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -272,6 +495,32 @@ fn unresolved_placement_intent_is_rejected_on_checkpoint_resume() {
         Err(soul_model::unified::AgentError::RestoreMismatch { .. })
     ));
     std::fs::remove_dir_all(root).expect("remove temporary checkpoint");
+}
+
+#[test]
+fn checkpoint_commit_marker_before_during_after_boundaries_fail_closed_or_non_exact() {
+    use soul_model::unified::checkpoint::CHECKPOINT_MANIFEST_FILE;
+    for boundary in ["before", "during", "after"] {
+        let root = std::env::temp_dir().join(format!("soul-marker-{boundary}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut agent = UnifiedAgent::new().unwrap();
+        agent.prepare_step(0, 0, 0).unwrap();
+        agent.checkpoint(&root, Actor::Metacognition).unwrap();
+        drop(agent);
+        let marker = root.join(CHECKPOINT_MANIFEST_FILE);
+        if boundary == "before" { std::fs::remove_file(&marker).unwrap(); }
+        if boundary == "during" { std::fs::write(&marker, b"interrupted checkpoint marker").unwrap(); }
+        let result = UnifiedAgent::resume(&root, UnifiedConfig::default(), false);
+        if boundary == "after" {
+            assert!(result.unwrap().open_report().exact);
+        } else {
+            match result {
+                Ok(resumed) => assert!(!resumed.open_report().exact, "{boundary} marker must be non-exact"),
+                Err(_) => {}
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
 
 #[test]

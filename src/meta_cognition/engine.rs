@@ -44,6 +44,8 @@ pub struct StepInput<const K: usize> {
 pub struct Action {
     pub epoch: u64,
     pub reported_confidence: f64,
+    /// Absolute C6 belief margin captured before a label is attached.
+    pub c6_margin: f64,
     pub continue_work: bool,
     pub alarmed: bool,
     pub change_point: bool,
@@ -70,6 +72,7 @@ pub struct OperationCount {
 
 /// Stateful assembly. Component state is owned once and the only tempo mutation
 /// is the C2 update performed in the change-point branch of `step`.
+#[derive(Clone)]
 pub struct Engine<const K: usize> {
     belief: LogBelief<K>,
     tempo: TempoEstimator,
@@ -84,7 +87,8 @@ pub struct Engine<const K: usize> {
     samples: Vec<f64>,
     increments: Vec<f64>,
     labels: Vec<bool>,
-    margins: Vec<f64>,
+    calibration_margins: Vec<f64>,
+    last_teacher_timing: Option<super::teacher::Timestamp>,
     epoch: u64,
     alarm_count: u64,
     change_seen: bool,
@@ -143,7 +147,8 @@ impl<const K: usize> Engine<K> {
             samples: Vec::new(),
             increments: Vec::new(),
             labels: Vec::new(),
-            margins: Vec::new(),
+            calibration_margins: Vec::new(),
+            last_teacher_timing: None,
             epoch: 0,
             alarm_count: 0,
             change_seen: false,
@@ -223,7 +228,7 @@ impl<const K: usize> Engine<K> {
             if self.labels.len() < 100 {
                 return Err(MetaError::InsufficientSamples);
             }
-            let tau = self.calibrator.fit(&self.labels, &self.margins)?;
+            let tau = self.calibrator.fit(&self.labels, &self.calibration_margins)?;
             self.calibrator.admit(tau, 0.25)?;
             self.increments.clear();
         }
@@ -313,12 +318,9 @@ impl<const K: usize> Engine<K> {
         // 8–9: report affect and calibrated confidence.
         let affect = Affect::report(&self.belief, &self.alarm);
         let margin = self.belief.margin().abs();
-        self.margins.push(margin);
         let reported_confidence = 1.0 / (1.0 + (-self.calibrator.tau() * margin).exp());
         if let Some(record) = input.teacher {
-            record.validate_with_opt_in(default_tau_opt_in)?;
-            self.teacher.observe(record.z)?;
-            self.labels.push(record.z);
+            self.apply_teacher_label(record, margin, default_tau_opt_in)?;
             self.confidence_labels.push((reported_confidence, record.z));
         }
         // 10: effort action.
@@ -392,6 +394,7 @@ impl<const K: usize> Engine<K> {
             action: Action {
                 epoch: self.epoch,
                 reported_confidence,
+                c6_margin: margin,
                 continue_work: !effort.stop,
                 alarmed,
                 change_point,
@@ -403,6 +406,57 @@ impl<const K: usize> Engine<K> {
             operations,
         })
     }
+
+    /// Admit a delayed C7 label against its captured pre-label C6 margin.
+    /// This updates C6/C7 label statistics only and never advances C1 or emits
+    /// an action. The caller must persist an event identity before committing it.
+    pub fn observe_teacher_label(
+        &mut self,
+        record: TeacherRecord,
+        c6_margin: f64,
+        default_tau_opt_in: bool,
+    ) -> Result<(), MetaError> {
+        self.apply_teacher_label(record, c6_margin, default_tau_opt_in)?;
+        let confidence = 1.0 / (1.0 + (-self.calibrator.tau() * c6_margin).exp());
+        self.confidence_labels.push((confidence, record.z));
+        Ok(())
+    }
+
+    fn apply_teacher_label(
+        &mut self,
+        record: TeacherRecord,
+        c6_margin: f64,
+        default_tau_opt_in: bool,
+    ) -> Result<(), MetaError> {
+        record.validate_with_opt_in(default_tau_opt_in)?;
+        record.half_width(0.05)?;
+        if !c6_margin.is_finite() {
+            return Err(MetaError::NonFinite);
+        }
+        if c6_margin < 0.0 {
+            return Err(MetaError::BelowZero);
+        }
+        if let Some(previous) = self.last_teacher_timing
+            && record.timing < previous
+        {
+            return Err(MetaError::BadTiming);
+        }
+        self.teacher.observe(record.z)?;
+        self.labels.push(record.z);
+        self.calibration_margins.push(c6_margin);
+        self.last_teacher_timing = Some(record.timing);
+        Ok(())
+    }
+
+    /// The number of active C1 decision epochs (detached C7 arrivals do not change it).
+    pub const fn epoch(&self) -> u64 { self.epoch }
+
+    /// The last C7 arrival timestamp, if any.
+    pub const fn last_teacher_timing(&self) -> Option<super::teacher::Timestamp> {
+        self.last_teacher_timing
+    }
+
+    pub const fn teacher_sample_count(&self) -> u64 { self.teacher.samples() }
 
     pub fn belief(&self) -> &LogBelief<K> {
         &self.belief
@@ -421,6 +475,32 @@ fn hilbert_distance<const K: usize>(a: &[f64; K], b: &[f64; K]) -> f64 {
         hi = hi.max(d);
     }
     hi - lo
+}
+
+#[cfg(test)]
+mod delayed_teacher_tests {
+    use super::*;
+    use crate::meta_cognition::teacher::Timestamp;
+
+    fn engine() -> Engine<4> {
+        Engine::new(LogBelief::from_logits([0.0; 4]).unwrap(), EngineConfig {
+            q: 1.01e-2, r: 1.0001, g_max: 1e6, threshold: 1e6, alpha: 0.05,
+            lambda_e: 0.05, s2: 1.0, effort: (1.0, 0.5, 1.0), delta: 0.1,
+        }).unwrap()
+    }
+
+    #[test]
+    fn detached_c7_label_uses_captured_margin_without_advancing_c1() {
+        let mut engine = engine();
+        let record = TeacherRecord { z: true, e: 0.07, n: 100, timing: Timestamp::new(1), supplies_confidence: true };
+        engine.observe_teacher_label(record, 0.25, false).unwrap();
+        assert_eq!(engine.epoch(), 0);
+        assert_eq!(engine.teacher_sample_count(), 1);
+        assert_eq!(engine.last_teacher_timing(), Some(Timestamp::new(1)));
+        let regressed = TeacherRecord { timing: Timestamp::new(0), ..record };
+        assert!(engine.observe_teacher_label(regressed, 0.25, false).is_err());
+        assert_eq!(engine.teacher_sample_count(), 1);
+    }
 }
 
 fn expected_calibration_error(samples: &[(f64, bool)]) -> f64 {

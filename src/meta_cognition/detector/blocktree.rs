@@ -1,6 +1,6 @@
 use super::*;
 use std::collections::BinaryHeap;
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Tree {
     nodes: Vec<(f64, f64)>,
 }
