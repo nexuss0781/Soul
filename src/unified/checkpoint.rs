@@ -373,7 +373,11 @@ pub fn validate_checkpoint_manifest(directory: &Path) -> AgentResult<bool> {
     Ok(true)
 }
 
-fn collect_manifest_entries(root: &Path, current: &Path, entries: &mut Vec<String>) -> AgentResult<()> {
+fn collect_manifest_entries(
+    root: &Path,
+    current: &Path,
+    entries: &mut Vec<String>,
+) -> AgentResult<()> {
     for entry in std::fs::read_dir(current)? {
         let entry = entry?;
         let path = entry.path();
