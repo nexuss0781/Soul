@@ -3626,7 +3626,7 @@ fn decode_prediction_marker(
         .next()
         .and_then(|x| x.parse::<u64>().ok())
         .ok_or_else(|| AgentError::RestoreMismatch {
-            detail: "malformed prediction ordinal".into(),
+            detail: format!("malformed prediction ordinal in marker {rest:?}"),
         })?;
     if fields.next().is_some()
         || !score.is_finite()
