@@ -283,7 +283,8 @@ fn checkpoint_resume_is_action_identical_to_uninterrupted() {
     let mut resumed = UnifiedAgent::resume(&ckpt, config, false).unwrap();
     assert!(
         resumed.open_report().exact,
-        "every field came from the stores"
+        "every field came from the stores: {:?}",
+        resumed.open_report()
     );
     assert!(!resumed.open_report().legacy_emotion);
     assert!(resumed.resume_report(Actor::Metacognition).unwrap());
@@ -757,7 +758,8 @@ fn teacher_judgements_preserve_c_and_flow_through_emotion_before_habit() {
     let a_after_lesson = agent.model().factor_a().matrix().clone();
     let b_after_lesson = agent.model().factor_b().kernels().to_vec();
     let expected_before_teaching = agent.affect().expected.to_bits();
-    for step in &outcome.steps {
+    let (initial_judgements, final_judgement) = outcome.steps.split_at(outcome.steps.len() - 1);
+    for step in initial_judgements {
         // The teacher's channel is E only, and only through metacognition.
         let delta = agent
             .reinforce(&step.episode_key, 1, Actor::Metacognition)
@@ -789,7 +791,7 @@ fn teacher_judgements_preserve_c_and_flow_through_emotion_before_habit() {
     assert_ne!(expected_before_teaching, agent.affect().expected.to_bits());
     let affect_after = agent.affect().expected.to_bits();
     let single = agent
-        .reinforce(&outcome.episodes[1], -1, Actor::Metacognition)
+        .reinforce(&final_judgement[0].episode_key, -1, Actor::Metacognition)
         .unwrap();
     assert!((single + 0.25).abs() < 1e-12);
     assert_ne!(
