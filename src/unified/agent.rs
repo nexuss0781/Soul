@@ -798,11 +798,12 @@ impl UnifiedAgent {
                             detail: "malformed or misattributed pre-label C7 context".into(),
                         });
                     }
-                } else if let Some(rest) = summary.strip_prefix("readiness-prediction:v1:") {
-                    let (key, record) = decode_prediction_marker(rest)?;
-                    if caused_by.as_deref() != Some(key.as_slice())
-                        || !predictor.restore_prediction(key, record)
-                    {
+                } else if let Some(rest) = summary.strip_prefix("readiness-prediction:v2:") {
+                    let key = caused_by.clone().ok_or_else(|| AgentError::RestoreMismatch {
+                        detail: "readiness prediction lacks episode identity".into(),
+                    })?;
+                    let record = decode_prediction_marker(rest)?;
+                    if !predictor.restore_prediction(key, record) {
                         return Err(AgentError::RestoreMismatch {
                             detail: "duplicate pending prediction key".into(),
                         });
@@ -2116,7 +2117,7 @@ impl UnifiedAgent {
             Actor::Metacognition,
             at_ns,
             Some(key.clone()),
-            encode_prediction_marker(&key, &prediction),
+            encode_prediction_marker(&prediction),
         )?;
         self.memory.commit()?;
         self.memory.review(&key, at_ns)?;
@@ -3583,10 +3584,9 @@ fn decode_c7_config(rest: &str) -> AgentResult<TeacherReliabilityConfig> {
         })?;
     Ok(config)
 }
-fn encode_prediction_marker(key: &[u8], record: &super::readiness::PredictionRecord) -> String {
+fn encode_prediction_marker(record: &super::readiness::PredictionRecord) -> String {
     format!(
-        "readiness-prediction:v1:{}:{}:{}:{}:{:016x}:{:016x}:{}:{}",
-        hex_encode(key),
+        "readiness-prediction:v2:{}:{}:{}:{:016x}:{:016x}:{}:{}",
         record.stage,
         record.action,
         u8::from(record.positive),
@@ -3596,11 +3596,8 @@ fn encode_prediction_marker(key: &[u8], record: &super::readiness::PredictionRec
         record.ordinal
     )
 }
-fn decode_prediction_marker(
-    rest: &str,
-) -> AgentResult<(Vec<u8>, super::readiness::PredictionRecord)> {
+fn decode_prediction_marker(rest: &str) -> AgentResult<super::readiness::PredictionRecord> {
     let mut fields = rest.split(':');
-    let key = decode_hex(fields.next().unwrap_or_default())?;
     let stage = fields
         .next()
         .and_then(|x| x.parse::<u8>().ok())
@@ -3626,7 +3623,7 @@ fn decode_prediction_marker(
         .next()
         .and_then(|x| x.parse::<u64>().ok())
         .ok_or_else(|| AgentError::RestoreMismatch {
-            detail: format!("malformed prediction ordinal in marker {rest:?}"),
+            detail: "malformed prediction ordinal".into(),
         })?;
     if fields.next().is_some()
         || !score.is_finite()
@@ -3640,18 +3637,15 @@ fn decode_prediction_marker(
             detail: "invalid prediction marker".into(),
         });
     }
-    Ok((
-        key,
-        super::readiness::PredictionRecord {
-            stage,
-            action,
-            positive,
-            score,
-            c6_margin,
-            version,
-            ordinal,
-        },
-    ))
+    Ok(super::readiness::PredictionRecord {
+        stage,
+        action,
+        positive,
+        score,
+        c6_margin,
+        version,
+        ordinal,
+    })
 }
 fn encode_c7_arrival_marker(
     event_id: u64,

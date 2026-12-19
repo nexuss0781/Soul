@@ -73,7 +73,7 @@ fn configured_host_c7_arrival_is_keyed_exactly_once_without_a_new_c1_step() {
     assert_eq!(prediction.version, 1);
     let prediction_score_bits = format!("{:016x}", prediction.score.to_bits());
     assert!(agent.journal().entries().iter().any(|entry| matches!(entry,
-        JournalEntry::OpMarker { summary, .. } if summary.starts_with("readiness-prediction:v1:") && summary.contains(&prediction_score_bits))));
+        JournalEntry::OpMarker { summary, .. } if summary.starts_with("readiness-prediction:v2:") && summary.contains(&prediction_score_bits))));
     assert_eq!(agent.c7_sample_count(), 0);
     let c1_before = agent.metacognition().engine_stepped_count();
     let delta = agent
