@@ -885,8 +885,7 @@ impl UnifiedAgent {
         let at_ns = self.memory.tick();
         let digest =
             crate::memory::fnv1a64(&[request.key.as_slice(), request.value.as_slice()].concat());
-        let transaction_id =
-            crate::memory::fnv1a64(format!("{at_ns}:{digest:016x}").as_bytes());
+        let transaction_id = crate::memory::fnv1a64(format!("{at_ns}:{digest:016x}").as_bytes());
         Metacognition::journal_marker(
             self.memory.journal_mut(),
             OpMarkerKind::Tool,
