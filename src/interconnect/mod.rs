@@ -486,7 +486,6 @@ fn measure(engine: &Engine<META_STATES>, phase: u8) -> PreviewWork {
     }
 }
 
-
 fn parse_f64(value: &str) -> Result<f64, MetaError> {
     let bits = u64::from_str_radix(value, 16).map_err(|_| MetaError::BadEvidence)?;
     Ok(f64::from_bits(bits))
@@ -796,7 +795,9 @@ mod tests {
                     }
                 }
                 println!(
-                    "labels={labels} frames={history_len}: preview={preview_visits}, reference={reference_visits} tempo visits; preview work={preview_work:?}"
+                    "labels={labels} frames={history_len}: preview={preview_visits}, \
+                     reference={reference_visits} tempo visits; \
+                     preview work={preview_work:?}"
                 );
             }
         }
@@ -941,7 +942,8 @@ mod tests {
         assert_eq!(restored.last_commit_work().total(), 0);
 
         println!(
-            "accepted preview totals: {accepted_totals:?}; rejected preview totals: {rejected_totals:?}"
+            "accepted preview totals: {accepted_totals:?}; \
+             rejected preview totals: {rejected_totals:?}"
         );
         assert_eq!(accepted_totals.len(), 96);
         assert_eq!(rejected_totals.len(), 96);

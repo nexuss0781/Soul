@@ -4161,7 +4161,8 @@ mod gate_checkpoint_tests {
         );
 
         println!(
-            "accepted probe proposal totals: {accepted:?}; rejected callback total: {}; rejected JSON total: {}; C7 preview total: {}",
+            "accepted probe proposal totals: {accepted:?}; rejected callback total: {}; \
+             rejected JSON total: {}; C7 preview total: {}",
             rejected_callback.total(),
             rejected_json.total(),
             c7_preview.total(),

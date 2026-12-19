@@ -408,9 +408,11 @@ impl<const K: usize> Engine<K> {
             };
             let tau = self.calibrator.fit(labels, margins)?;
             self.calibrator.admit(tau, 0.25)?;
-            let label_visits = labels.len().saturating_mul(self.calibrator.iterations() as usize);
+            let label_visits = labels
+                .len()
+                .saturating_mul(self.calibrator.iterations() as usize);
             let copy_items = usize::from(!discarded_preview)
-                * (owned_increments.len() + owned_labels.len() + owned_margins.len());
+                * (increments.len() + labels.len() + margins.len());
             self.increments.clear();
             (tempo_visits, label_visits, copy_items)
         } else {
