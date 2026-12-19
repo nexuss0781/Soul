@@ -5,6 +5,17 @@
 //! are explicit offline operations, never hidden work in the production update.
 use super::types::MetaError;
 
+#[cfg(test)]
+thread_local! { static RESIDUAL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
+pub(crate) fn reset_residual_visits() {
+    RESIDUAL_VISITS.with(|visits| visits.set(0));
+}
+#[cfg(test)]
+pub(crate) fn residual_visits() -> usize {
+    RESIDUAL_VISITS.with(std::cell::Cell::get)
+}
+
 /// The design point, its derived gain, and the logarithm of the applied modulus.
 ///
 /// A default estimator has no applied epochs, zero process noise, unit observation
@@ -216,6 +227,8 @@ fn innovation_moments(resid: &[f64], k: f64) -> Result<(f64, f64), MetaError> {
     let (mut mean, mut m2) = (0.0, 0.0);
     let (mut mx, mut my, mut cov) = (0.0, 0.0, 0.0);
     for (i, &dy) in resid.iter().enumerate() {
+        #[cfg(test)]
+        RESIDUAL_VISITS.with(|visits| visits.set(visits.get() + 1));
         e = (1.0 - k) * e + dy;
         let delta = e - mean;
         mean += delta / (i + 1) as f64;

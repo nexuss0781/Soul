@@ -298,7 +298,7 @@ impl<const K: usize> Engine<K> {
 
     /// Execute one epoch with the strict C7 validation policy.
     pub fn step(&mut self, input: StepInput<K>) -> Result<StepOutput, MetaError> {
-        self.step_inner(input, false)
+        self.step_inner(input, false, false)
     }
 
     /// Execute one epoch while explicitly opting into C7's declared default-τ
@@ -307,7 +307,17 @@ impl<const K: usize> Engine<K> {
         &mut self,
         input: StepInput<K>,
     ) -> Result<StepOutput, MetaError> {
-        self.step_inner(input, true)
+        self.step_inner(input, true, false)
+    }
+
+    /// Evaluate a discarded proposal. Only failure work whose mutations cannot
+    /// escape the staged clone may be skipped; successful outputs remain unchanged.
+    pub(crate) fn preview_step(
+        &mut self,
+        input: StepInput<K>,
+        default_tau_opt_in: bool,
+    ) -> Result<StepOutput, MetaError> {
+        self.step_inner(input, default_tau_opt_in, true)
     }
 
     /// Execute one epoch in Engineering §4 order and return its evidence alongside
@@ -316,6 +326,7 @@ impl<const K: usize> Engine<K> {
         &mut self,
         input: StepInput<K>,
         default_tau_opt_in: bool,
+        discarded_preview: bool,
     ) -> Result<StepOutput, MetaError> {
         // 1–2: evidence was produced by the body; residual is explicitly supplied.
         if !input.residual.is_finite()
@@ -342,6 +353,15 @@ impl<const K: usize> Engine<K> {
         // 5: re-estimation/refit on a detected boundary, only with sufficient data.
         if change_point {
             self.pending_change = false;
+            // With fewer than 100 labels this proposal must refuse below. The
+            // preceding tempo update only accepts finite q/r > 1e-4, for which
+            // both the tempo and its calibrator are valid; otherwise it is
+            // skipped. Its temporary mutations cannot escape a preview clone.
+            // Do not scan an unbounded increment history to reach that same
+            // refusal. A committed Engine::step retains its historical ordering.
+            if discarded_preview && self.labels.len() < 100 {
+                return Err(MetaError::InsufficientSamples);
+            }
             if let Ok((q_hat, r_hat)) =
                 TempoEstimator::estimate_from_residuals(&self.increments.to_vec())
                 && q_hat.is_finite()
