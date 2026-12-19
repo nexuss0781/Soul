@@ -310,6 +310,12 @@ pub struct UnifiedAgent {
     predictor: super::readiness::SignedPredictor,
     /// Whether the previous C1–C9 proposal passed the combined action gate.
     action_gate_open: bool,
+    /// Measured preview work of the most recent staged C1–C9 proposal.
+    last_preview_work: PreviewWork,
+    /// Measured preview work of the most recent committed C1–C9 step.
+    last_commit_work: PreviewWork,
+    /// Measured preview work of the most recent detached C7 arrival preview.
+    last_c7_preview_work: PreviewWork,
     passive: PassiveState,
     passive_trial: u32,
     passive_step: u32,
@@ -1013,6 +1019,9 @@ impl UnifiedAgent {
             teacher_reliability,
             predictor,
             action_gate_open,
+            last_preview_work: PreviewWork::default(),
+            last_commit_work: PreviewWork::default(),
+            last_c7_preview_work: PreviewWork::default(),
             passive,
             passive_trial,
             passive_step,
@@ -1260,6 +1269,21 @@ impl UnifiedAgent {
     /// Number of non-neutral C7 arrivals currently admitted.
     pub fn c7_sample_count(&self) -> u64 {
         self.interconnect.teacher_sample_count()
+    }
+
+    /// Counted preview work of the most recent staged C1–C9 proposal.
+    pub fn last_preview_work(&self) -> PreviewWork {
+        self.last_preview_work
+    }
+
+    /// Counted preview work of the most recent committed C1–C9 step.
+    pub fn last_commit_work(&self) -> PreviewWork {
+        self.last_commit_work
+    }
+
+    /// Counted preview work of the most recent detached C7 arrival preview.
+    pub fn last_c7_preview_work(&self) -> PreviewWork {
+        self.last_c7_preview_work
     }
 
     pub fn last_c7_arrival_epoch(&self) -> Option<u64> {
@@ -1998,6 +2022,7 @@ impl UnifiedAgent {
                 None,
             )
             .map_err(|error| AgentError::Model(format!("metacognition proposal: {error:?}")))?;
+        self.last_preview_work = self.interconnect.last_preview_work();
         let action_index = step_report.action;
         let distribution_sum = step_report.action_marginal.iter().sum::<f64>();
         let action_probability = step_report.action_marginal.get(action_index).copied();
@@ -2219,6 +2244,7 @@ impl UnifiedAgent {
             caused_by: Some(prepared.pending.step.episode_key.clone()),
             summary: frame.encode(),
         })?;
+        self.last_commit_work = self.interconnect.last_commit_work();
         let telemetry = &output.telemetry;
         let action = &output.action;
         let operations = &output.operations;
@@ -2549,6 +2575,7 @@ impl UnifiedAgent {
                     .map_err(|error| {
                         AgentError::Model(format!("C7 teacher arrival refused: {error:?}"))
                     })?;
+                self.last_c7_preview_work = self.interconnect.last_preview_work();
                 let marker =
                     encode_c7_arrival_marker(event_id, record.z, c6_margin, record.timing.epoch());
                 Metacognition::journal_marker(
@@ -3803,6 +3830,21 @@ enum IntentFault {
 #[cfg(test)]
 mod gate_checkpoint_tests {
     use super::*;
+    use crate::interconnect::PreviewWork;
+
+    /// Every measured proposal reports a real step, never a journal replay.
+    fn assert_work_reported(work: PreviewWork, what: &str) {
+        assert!(work.engine_steps >= 1, "{what}: no engine step counted");
+        assert_eq!(
+            work.replayed_frames, 0,
+            "{what}: a proposal must not replay the journal"
+        );
+        assert!(
+            work.total() > 1,
+            "{what}: only {} counted units reported",
+            work.total()
+        );
+    }
 
     #[test]
     fn checkpoint_actual_write_failures_are_never_mixed_exact_states() {
@@ -4039,6 +4081,92 @@ mod gate_checkpoint_tests {
             assert!(!json.action_gate_open);
             assert_authoritative_state_eq(&json, &baseline);
         }
+    }
+
+    #[test]
+    fn preview_work_is_measured_end_to_end_for_accepted_and_rejected_proposals() {
+        // 1. Accepted proposals: the staged proposal and its committed step are
+        //    each measured, and the counted work does not grow with history.
+        let mut probe = UnifiedAgent::new().unwrap();
+        let mut accepted = Vec::new();
+        for _ in 0..6 {
+            probe.request_probe(0, 1, Actor::Teacher).unwrap();
+            let proposal = probe.last_preview_work();
+            assert_work_reported(proposal, "accepted probe proposal");
+            accepted.push(proposal.total());
+            assert_work_reported(probe.last_commit_work(), "accepted probe commit");
+        }
+        let first = accepted[0];
+        let last = accepted[accepted.len() - 1];
+        assert!(
+            last <= first * 4,
+            "accepted preview work grew with history: {first} -> {last}"
+        );
+
+        // 2. A rejected staged proposal through the callback lesson path: the
+        //    proposal work is measured and the authoritative state does not move.
+        let mut callback = UnifiedAgent::new().unwrap();
+        callback.proposal_gate_fault = Some(ProposalGateFault::C9Stop);
+        callback.proposal_gate_fault_after = 2;
+        let baseline = UnifiedAgent::new().unwrap();
+        assert!(matches!(
+            callback.run_lesson_with(0, 1, 1, |_, _, _| Some(1)),
+            Err(AgentError::ActionGated)
+        ));
+        let rejected_callback = callback.last_preview_work();
+        assert_work_reported(rejected_callback, "rejected callback proposal");
+        assert_eq!(
+            callback.interconnect.epoch(),
+            baseline.interconnect.epoch(),
+            "a rejected proposal must not advance the C1 epoch"
+        );
+        assert!(!callback.action_gate_open);
+
+        // 3. A rejected staged proposal through the frozen JSON tool path.
+        let mut json = UnifiedAgent::new().unwrap();
+        json.proposal_gate_fault = Some(ProposalGateFault::Ai);
+        json.proposal_gate_fault_after = 1;
+        let response = crate::unified::tools::dispatch(
+            &mut json,
+            Actor::Teacher,
+            "run_lesson",
+            r#"{"steps":[{"stage":0,"context":0,"observation":0,"world_outcome":0,"teacher_signal":1}]}"#,
+        );
+        assert!(response.contains("ACTION_GATED"), "{response}");
+        let rejected_json = json.last_preview_work();
+        assert_work_reported(rejected_json, "rejected JSON proposal");
+        assert_eq!(json.interconnect.epoch(), 0);
+
+        // 4. A detached C7 arrival preview is measured, and the preview creates
+        //    no C1 decision epoch.
+        let mut c7 = UnifiedAgent::new().unwrap();
+        c7.configure_teacher_reliability(TeacherReliabilityConfig {
+            error_rate: 0.1,
+            sample_count: 100,
+            provenance: "host-supplied calibration".to_owned(),
+            supplies_confidence: true,
+            default_tau_opt_in: false,
+        })
+        .unwrap();
+        let lesson = c7.run_lesson(0, 1, 1).unwrap();
+        let judged = lesson.steps.first().unwrap().clone();
+        let epoch_before = c7.interconnect.epoch();
+        c7.signal_teacher(1, &judged).unwrap();
+        let c7_preview = c7.last_c7_preview_work();
+        assert_work_reported(c7_preview, "C7 arrival preview");
+        assert_eq!(
+            c7.interconnect.epoch(),
+            epoch_before,
+            "a detached C7 arrival creates no C1 epoch"
+        );
+
+        println!(
+            "accepted probe proposal totals: {accepted:?}; rejected callback total: {}; rejected JSON total: {}; C7 preview total: {}",
+            rejected_callback.total(),
+            rejected_json.total(),
+            c7_preview.total(),
+        );
+        assert_eq!(accepted.len(), 6);
     }
 
     #[test]

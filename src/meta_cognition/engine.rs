@@ -9,18 +9,15 @@ use super::{
     effort::{EffortController, EffortDecision},
     estimator::{Estimate, SaturatingEstimator},
     teacher::{TeacherErrorPosterior, TeacherRecord},
-    tempo::TempoEstimator,
+    tempo::{self, TempoEstimator},
     tensor::gain::{AdmittedGain, admit_gain},
     types::{LogEvidence, MetaError},
 };
 
-#[cfg(test)]
 thread_local! { static HISTORY_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-#[cfg(test)]
 pub(crate) fn reset_history_copy_count() {
     HISTORY_COPIES.with(|count| count.set(0));
 }
-#[cfg(test)]
 pub(crate) fn history_copy_count() -> usize {
     HISTORY_COPIES.with(std::cell::Cell::get)
 }
@@ -57,7 +54,6 @@ impl<T: Clone> History<T> {
             }));
         }
         let tail = self.tail.as_mut().expect("tail initialized");
-        #[cfg(test)]
         if std::sync::Arc::strong_count(tail) > 1 {
             HISTORY_COPIES.with(|count| count.set(count.get() + tail.values.len()));
         }
@@ -196,6 +192,14 @@ pub struct OperationCount {
     pub estimator_sample_visits: usize,
     /// Scalar effort-controller operations (constant for each epoch).
     pub effort_scalar_ops: usize,
+    /// C5 maximum-search heap pops observed by the detector during this step.
+    pub detector_search_visits: usize,
+    /// C6 label/margin visits made by the calibration fit on a change point.
+    pub calibrator_sample_visits: usize,
+    /// C2 residual visits made by the tempo estimate on a change point.
+    pub tempo_sample_visits: usize,
+    /// Elements copied out of the append-only history for a change-point fit.
+    pub history_copy_items: usize,
 }
 
 /// Stateful assembly. Component state is owned once and the only tempo mutation
@@ -233,6 +237,10 @@ pub struct Engine<const K: usize> {
     confidence_labels: CalibrationSummary,
     estimator_violations: usize,
     estimator_audit_trials: usize,
+    last_estimator_sample_visits: usize,
+    last_calibrator_sample_visits: usize,
+    last_history_copy_items: usize,
+    last_tempo_sample_visits: usize,
 }
 
 impl<const K: usize> Engine<K> {
@@ -293,6 +301,10 @@ impl<const K: usize> Engine<K> {
             confidence_labels: CalibrationSummary::default(),
             estimator_violations: 0,
             estimator_audit_trials: 0,
+            last_estimator_sample_visits: 0,
+            last_calibrator_sample_visits: 0,
+            last_history_copy_items: 0,
+            last_tempo_sample_visits: 0,
         })
     }
 
@@ -351,19 +363,23 @@ impl<const K: usize> Engine<K> {
         self.increments.push(input.increment);
         let change_point = self.pending_change && self.increments.len() >= 32;
         // 5: re-estimation/refit on a detected boundary, only with sufficient data.
-        if change_point {
+        let (change_tempo_visits, change_label_visits, change_copy_items) = if change_point {
             self.pending_change = false;
-            // With fewer than 100 labels this proposal must refuse below. The
-            // preceding tempo update only accepts finite q/r > 1e-4, for which
-            // both the tempo and its calibrator are valid; otherwise it is
-            // skipped. Its temporary mutations cannot escape a preview clone.
-            // Do not scan an unbounded increment history to reach that same
-            // refusal. A committed Engine::step retains its historical ordering.
-            if discarded_preview && self.labels.len() < 100 {
-                return Err(MetaError::InsufficientSamples);
-            }
-            if let Ok((q_hat, r_hat)) =
-                TempoEstimator::estimate_from_residuals(&self.increments.to_vec())
+            // Both refits consume the full retained history, so they are counted
+            // as history-linear work. A discarded preview only mutates its own
+            // staged clone, so the change-point histories are read in place
+            // instead of being copied out of the shared history.
+            let owned_increments;
+            let increments: &[f64] = if discarded_preview {
+                self.increments.as_slice()
+            } else {
+                owned_increments = self.increments.to_vec();
+                &owned_increments
+            };
+            tempo::reset_residual_visits();
+            let estimate = TempoEstimator::estimate_from_residuals(increments);
+            let tempo_visits = tempo::residual_visits();
+            if let Ok((q_hat, r_hat)) = estimate
                 && q_hat.is_finite()
                 && q_hat > 1e-4
                 && r_hat.is_finite()
@@ -374,15 +390,32 @@ impl<const K: usize> Engine<K> {
                 self.tempo.update(q_hat, r_hat)?;
                 self.calibrator = Calibrator::new(self.tempo.lambda())?;
             }
+            // The calibration fit needs both classes and C6's declared floor is
+            // 100 labels; below that this proposal refuses on a cheap, history
+            // -independent count instead of scanning the label history to reach
+            // the same refusal.
             if self.labels.len() < 100 {
                 return Err(MetaError::InsufficientSamples);
             }
-            let tau = self
-                .calibrator
-                .fit(&self.labels.to_vec(), &self.calibration_margins.to_vec())?;
+            let owned_labels;
+            let owned_margins;
+            let (labels, margins): (&[bool], &[f64]) = if discarded_preview {
+                (self.labels.as_slice(), self.calibration_margins.as_slice())
+            } else {
+                owned_labels = self.labels.to_vec();
+                owned_margins = self.calibration_margins.to_vec();
+                (&owned_labels, &owned_margins)
+            };
+            let tau = self.calibrator.fit(labels, margins)?;
             self.calibrator.admit(tau, 0.25)?;
+            let label_visits = labels.len().saturating_mul(self.calibrator.iterations() as usize);
+            let copy_items = usize::from(!discarded_preview)
+                * (owned_increments.len() + owned_labels.len() + owned_margins.len());
             self.increments.clear();
-        }
+            (tempo_visits, label_visits, copy_items)
+        } else {
+            (0, 0, 0)
+        };
         let lambda = self.tempo.lambda();
         self.tempo.observe_tempo(lambda)?;
         // 6: one and only one belief update for the epoch.
@@ -469,6 +502,9 @@ impl<const K: usize> Engine<K> {
         // 8–9: report affect and calibrated confidence.
         let affect = Affect::report(&self.belief, &self.alarm);
         let margin = self.belief.margin().abs();
+        // The reported confidence is computed before any label attached to this
+        // epoch is applied, so a same-step teacher record can never be compared
+        // against a post-label value.
         let reported_confidence = 1.0 / (1.0 + (-self.calibrator.tau() * margin).exp());
         if let Some(record) = input.teacher {
             self.apply_teacher_label(record, margin, default_tau_opt_in)?;
@@ -492,10 +528,18 @@ impl<const K: usize> Engine<K> {
         let expected = TempoEstimator::lambda_star(self.q, self.r)?;
         let modulus_deficit = self.g_max * self.tempo.log_modulus().exp();
         let ece = self.confidence_labels.error();
+        self.last_estimator_sample_visits = estimator_sample_visits;
+        self.last_calibrator_sample_visits = change_label_visits;
+        self.last_history_copy_items = change_copy_items;
+        self.last_tempo_sample_visits = change_tempo_visits;
         let operations = OperationCount {
             temper_flops: K.saturating_mul(7),
             estimator_sample_visits,
             effort_scalar_ops: 9,
+            detector_search_visits: self.detector.maximum_visits,
+            calibrator_sample_visits: change_label_visits,
+            tempo_sample_visits: change_tempo_visits,
+            history_copy_items: change_copy_items,
         };
         let telem = Telemetry {
             log_affinity_residual,
@@ -618,6 +662,41 @@ impl<const K: usize> Engine<K> {
     }
     pub fn tempo(&self) -> &TempoEstimator {
         &self.tempo
+    }
+
+    /// Counted C5 maximum-search heap pops of the most recent step.
+    pub fn detector_search_visits(&self) -> usize {
+        self.detector.maximum_visits
+    }
+
+    /// Counted C5 alarm-query node visits of the most recent step.
+    pub fn alarm_visits(&self) -> usize {
+        self.detector.alarm_visits
+    }
+
+    /// Counted C2 residual visits made by the most recent change-point refit.
+    pub fn tempo_sample_visits(&self) -> usize {
+        tempo::residual_visits()
+    }
+
+    /// Counted C3 estimator sample visits of the most recent step.
+    pub fn last_estimator_sample_visits(&self) -> usize {
+        self.last_estimator_sample_visits
+    }
+
+    /// Counted C6 calibration visits of the most recent change-point fit.
+    pub fn last_calibrator_sample_visits(&self) -> usize {
+        self.last_calibrator_sample_visits
+    }
+
+    /// Counted elements copied out of the change-point histories.
+    pub fn last_history_copy_items(&self) -> usize {
+        self.last_history_copy_items
+    }
+
+    /// Counted C2 residual visits made by the most recent change-point refit.
+    pub fn last_tempo_sample_visits(&self) -> usize {
+        self.last_tempo_sample_visits
     }
 }
 
