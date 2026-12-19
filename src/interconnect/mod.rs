@@ -9,8 +9,10 @@ use std::cell::Cell;
 
 use crate::meta_cognition::{
     LogBelief,
-    engine::{Engine, EngineConfig, StepInput, StepOutput},
+    detector,
+    engine::{self as engine_mod, Engine, EngineConfig, StepInput, StepOutput},
     teacher::{TeacherRecord, Timestamp},
+    tempo,
     types::{LogEvidence, MetaError},
 };
 use active_inference::engine::EngineStep;
@@ -321,7 +323,7 @@ impl Interconnect {
     ) -> Result<(), MetaError> {
         let before = measure(&self.engine, 0);
         detector::reset_copy_count();
-        crate::meta_cognition::engine::reset_history_copy_count();
+        engine_mod::reset_history_copy_count();
         let mut staged = self.engine.clone();
         let result = staged.observe_teacher_label(record, c6_margin, default_tau_opt_in);
         let work = measure(&staged, 1).minus(&before);
@@ -417,7 +419,7 @@ impl Interconnect {
         let default_tau_opt_in = input.teacher.is_some();
         let before = measure(&engine, 0);
         detector::reset_copy_count();
-        crate::meta_cognition::engine::reset_history_copy_count();
+        engine_mod::reset_history_copy_count();
         let result = engine.preview_step(input, default_tau_opt_in);
         let mut work = measure(&engine, 1).minus(&before);
         work.calibrator_sample_visits = engine.last_calibrator_sample_visits();
@@ -439,7 +441,7 @@ impl Interconnect {
         };
         let before = measure(&self.engine, 0);
         detector::reset_copy_count();
-        crate::meta_cognition::engine::reset_history_copy_count();
+        engine_mod::reset_history_copy_count();
         let output = if input.teacher.is_some() {
             self.engine.step_with_default_tau_opt_in(input)?
         } else {
@@ -470,7 +472,7 @@ fn measure(engine: &Engine<META_STATES>, phase: u8) -> PreviewWork {
         estimator_sample_visits: 0,
         history_copy_items: 0,
         detector_copy_nodes: detector::copy_count(),
-        history_fork_items: crate::meta_cognition::engine::history_copy_count(),
+        history_fork_items: engine_mod::history_copy_count(),
         replayed_frames: 0,
     }
 }
@@ -710,7 +712,6 @@ mod tests {
 
     #[test]
     fn insufficient_label_change_preview_skips_tempo_refit_but_matches_replay_refusal() {
-        use crate::meta_cognition::tempo;
         for labels in [0_u64, 99, 100] {
             for history_len in [128_u64, 512] {
                 let mut live = Interconnect::new().unwrap();
