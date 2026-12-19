@@ -119,6 +119,11 @@ fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
     // following lesson starts from its factors, evidence, Emotion state, memory,
     // and saved episode snapshot rather than from a second CLI-specific model.
     let mut agent = UnifiedAgent::resume(artifacts, config, false)?;
+    // A checkpoint may deliberately preserve a closed gate; resuming this
+    // host-owned demo requires an auditable recovery decision before work.
+    if !agent.action_gate_open {
+        agent.recover_action_gate(Actor::Metacognition, "CLI reviewed checkpoint")?;
+    }
     let episodes_before = agent.memory().stats().episodes;
     let evidence_before = agent.evidence().map_or(0.0, |value| value.total_mass());
     let continued = agent.run_lesson_with(0, 1, 8, |_, pending, _| {
