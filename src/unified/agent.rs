@@ -799,9 +799,11 @@ impl UnifiedAgent {
                         });
                     }
                 } else if let Some(rest) = summary.strip_prefix("readiness-prediction:v2:") {
-                    let key = caused_by.clone().ok_or_else(|| AgentError::RestoreMismatch {
-                        detail: "readiness prediction lacks episode identity".into(),
-                    })?;
+                    let key = caused_by
+                        .clone()
+                        .ok_or_else(|| AgentError::RestoreMismatch {
+                            detail: "readiness prediction lacks episode identity".into(),
+                        })?;
                     let record = decode_prediction_marker(rest)?;
                     if !predictor.restore_prediction(key, record) {
                         return Err(AgentError::RestoreMismatch {
