@@ -34,4 +34,4 @@ External teacher LLM integration, AGI claims, autonomous action/placement author
 
 ## Validation status
 
-Local Rust tools (`cargo`, `rustfmt`, and `rustc`) were unavailable at the start of this work. The final commit must be validated by both repository GitHub Actions workflows; this file must be updated with their actual final-head results before merge. Do not interpret prior PR checks as validation of this increment.
+Local Rust tools (`cargo`, `rustfmt`, and `rustc`) were unavailable in the workspace, so no local compile/test result is claimed. Both repository GitHub Actions workflows have passed on the current PR head, including formatting, strict Clippy, the root debug/release suites, active-inference, Emotion, memory, text-perception, and the CLI demo/resume continuation. The final handoff records the exact validated commit and run links; checks must be re-confirmed after any later change.
