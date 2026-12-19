@@ -783,7 +783,7 @@ impl UnifiedAgent {
                     return Err(AgentError::RestoreMismatch {
                         detail: "unknown placement journal version".to_owned(),
                     });
-                } else if let Some(rest) = summary.strip_prefix("teacher-c7-config:v1:") {
+                } else if let Some(rest) = summary.strip_prefix("teacher-c7-config:v2:") {
                     teacher_reliability = Some(decode_c7_config(rest)?);
                 } else if let Some(rest) = summary.strip_prefix("c7-context:v1:") {
                     let mut fields = rest.split(':');
@@ -840,12 +840,29 @@ impl UnifiedAgent {
                 } else if summary.starts_with("readiness-excluded:v1:") {
                     validate_event_diagnostic(summary, "readiness-excluded:v1:", "neutral")?;
                     saw_readiness_state = true;
-                } else if let Some(rest) = summary.strip_prefix("teacher-c7-arrival:v1:") {
-                    let (event_id, record, c6_margin, default_tau_opt_in, provenance, episode_key) =
-                        decode_c7_arrival(rest)?;
+                } else if let Some(rest) = summary.strip_prefix("teacher-c7-arrival:v2:") {
+                    let (event_id, positive, c6_margin, epoch) = decode_c7_arrival(rest)?;
+                    let episode_key = caused_by.clone().ok_or_else(|| {
+                        AgentError::RestoreMismatch {
+                            detail: "C7 arrival lacks episode identity".into(),
+                        }
+                    })?;
+                    let config = teacher_reliability.as_ref().ok_or_else(|| {
+                        AgentError::RestoreMismatch {
+                            detail: "C7 arrival has no preceding host reliability config".into(),
+                        }
+                    })?;
+                    let record = TeacherRecord {
+                        z: positive,
+                        e: config.error_rate,
+                        n: config.sample_count,
+                        timing: Timestamp::new(epoch),
+                        supplies_confidence: config.supplies_confidence,
+                    };
+                    let default_tau_opt_in = config.default_tau_opt_in;
+                    let provenance = config.provenance.clone();
                     if pending_teacher_events.get(&format!("{event_id:016x}"))
                         != Some(&(episode_key.clone(), if record.z { 1 } else { -1 }))
-                        || caused_by.as_deref() != Some(episode_key.as_slice())
                         || !c7_event_ids.insert(event_id)
                         || teacher_reliability.as_ref().is_none_or(|config| {
                             config.provenance != provenance
@@ -2518,11 +2535,9 @@ impl UnifiedAgent {
                     })?;
                 let marker = encode_c7_arrival_marker(
                     event_id,
-                    &step.episode_key,
-                    record,
+                    record.z,
                     c6_margin,
-                    config.default_tau_opt_in,
-                    &config.provenance,
+                    record.timing.epoch(),
                 );
                 Metacognition::journal_marker(
                     self.memory.journal_mut(),
@@ -3478,6 +3493,64 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+fn base64url_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let first = chunk[0];
+        output.push(ALPHABET[usize::from(first >> 2)] as char);
+        let second = if chunk.len() > 1 { chunk[1] } else { 0 };
+        output.push(ALPHABET[usize::from(((first & 0x03) << 4) | (second >> 4))] as char);
+        if chunk.len() > 1 {
+            let third = if chunk.len() > 2 { chunk[2] } else { 0 };
+            output.push(ALPHABET[usize::from(((second & 0x0f) << 2) | (third >> 6))] as char);
+        }
+        if chunk.len() > 2 {
+            output.push(ALPHABET[usize::from(chunk[2] & 0x3f)] as char);
+        }
+    }
+    output
+}
+
+fn base64url_decode(value: &str) -> AgentResult<Vec<u8>> {
+    if value.len() % 4 == 1 {
+        return Err(AgentError::RestoreMismatch {
+            detail: "malformed base64url journal field".into(),
+        });
+    }
+    let mut output = Vec::with_capacity(value.len() * 3 / 4);
+    let mut buffer = 0_u32;
+    let mut bits = 0_u8;
+    for byte in value.bytes() {
+        let digit = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => {
+                return Err(AgentError::RestoreMismatch {
+                    detail: "malformed base64url journal field".into(),
+                });
+            }
+        };
+        buffer = (buffer << 6) | u32::from(digit);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            output.push((buffer >> bits) as u8);
+            buffer &= (1_u32 << bits) - 1;
+        }
+    }
+    if buffer != 0 {
+        return Err(AgentError::RestoreMismatch {
+            detail: "nonzero trailing base64url bits".into(),
+        });
+    }
+    Ok(output)
+}
+
 fn decode_hex(value: &str) -> AgentResult<Vec<u8>> {
     if !value.len().is_multiple_of(2) {
         return Err(AgentError::RestoreMismatch {
@@ -3541,12 +3614,12 @@ fn parse_bool_digit(value: &str) -> AgentResult<bool> {
 
 fn encode_c7_config_marker(config: &TeacherReliabilityConfig) -> String {
     format!(
-        "teacher-c7-config:v1:{:016x}:{}:{}:{}:{}",
+        "teacher-c7-config:v2:{:016x}:{}:{}:{}:{}",
         config.error_rate.to_bits(),
         config.sample_count,
         u8::from(config.supplies_confidence),
         u8::from(config.default_tau_opt_in),
-        hex_encode(config.provenance.as_bytes())
+        base64url_encode(config.provenance.as_bytes())
     )
 }
 fn decode_c7_config(rest: &str) -> AgentResult<TeacherReliabilityConfig> {
@@ -3562,7 +3635,7 @@ fn decode_c7_config(rest: &str) -> AgentResult<TeacherReliabilityConfig> {
     let supplies_confidence = parse_bool_digit(fields.next().unwrap_or_default())?;
     let default_tau_opt_in = parse_bool_digit(fields.next().unwrap_or_default())?;
     let provenance =
-        String::from_utf8(decode_hex(fields.next().unwrap_or_default())?).map_err(|_| {
+        String::from_utf8(base64url_decode(fields.next().unwrap_or_default())?).map_err(|_| {
             AgentError::RestoreMismatch {
                 detail: "C7 provenance is not UTF-8".into(),
             }
@@ -3651,72 +3724,28 @@ fn decode_prediction_marker(rest: &str) -> AgentResult<super::readiness::Predict
 }
 fn encode_c7_arrival_marker(
     event_id: u64,
-    key: &[u8],
-    record: TeacherRecord,
+    positive: bool,
     margin: f64,
-    opt_in: bool,
-    provenance: &str,
+    epoch: u64,
 ) -> String {
     format!(
-        "teacher-c7-arrival:v1:{event_id:016x}:{}:{}:{:016x}:{}:{}:{}:{:016x}:{}:{}",
-        hex_encode(key),
-        u8::from(record.z),
-        record.e.to_bits(),
-        record.n,
-        record.timing.epoch(),
-        u8::from(record.supplies_confidence),
-        margin.to_bits(),
-        u8::from(opt_in),
-        hex_encode(provenance.as_bytes())
+        "teacher-c7-arrival:v2:{event_id:016x}:{}:{:016x}:{epoch:016x}",
+        u8::from(positive),
+        margin.to_bits()
     )
 }
-fn decode_c7_arrival(rest: &str) -> AgentResult<(u64, TeacherRecord, f64, bool, String, Vec<u8>)> {
+fn decode_c7_arrival(rest: &str) -> AgentResult<(u64, bool, f64, u64)> {
     let mut fields = rest.split(':');
     let id = parse_hex_u64(fields.next().unwrap_or_default())?;
-    let key = decode_hex(fields.next().unwrap_or_default())?;
-    let z = parse_bool_digit(fields.next().unwrap_or_default())?;
-    let e = parse_bits(fields.next().unwrap_or_default())?;
-    let n = fields
-        .next()
-        .and_then(|x| x.parse::<u64>().ok())
-        .ok_or_else(|| AgentError::RestoreMismatch {
-            detail: "malformed C7 n".into(),
-        })?;
-    let epoch = fields
-        .next()
-        .and_then(|x| x.parse::<u64>().ok())
-        .ok_or_else(|| AgentError::RestoreMismatch {
-            detail: "malformed C7 epoch".into(),
-        })?;
-    let supplies = parse_bool_digit(fields.next().unwrap_or_default())?;
+    let positive = parse_bool_digit(fields.next().unwrap_or_default())?;
     let margin = parse_bits(fields.next().unwrap_or_default())?;
-    let opt_in = parse_bool_digit(fields.next().unwrap_or_default())?;
-    let provenance =
-        String::from_utf8(decode_hex(fields.next().unwrap_or_default())?).map_err(|_| {
-            AgentError::RestoreMismatch {
-                detail: "C7 provenance is not UTF-8".into(),
-            }
-        })?;
+    let epoch = parse_hex_u64(fields.next().unwrap_or_default())?;
     if fields.next().is_some() || !margin.is_finite() || margin < 0.0 {
         return Err(AgentError::RestoreMismatch {
             detail: "invalid C7 arrival marker".into(),
         });
     }
-    let record = TeacherRecord {
-        z,
-        e,
-        n,
-        timing: Timestamp::new(epoch),
-        supplies_confidence: supplies,
-    };
-    record
-        .validate_with_opt_in(opt_in)
-        .and_then(|()| record.half_width(0.05).map(|_| ()))
-        .map_err(|error| AgentError::RestoreMismatch {
-            detail: format!("invalid C7 arrival: {error:?}"),
-        })?;
-    Ok((id, record, margin, opt_in, provenance, key))
-}
+    Ok((id, positive, margin, epoch))
 
 fn action_gate_allows(ai_allowed: bool, emotion_allowed: bool, meta_allowed: bool) -> bool {
     ai_allowed && emotion_allowed && meta_allowed

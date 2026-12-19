@@ -96,14 +96,10 @@ fn configured_host_c7_arrival_is_keyed_exactly_once_without_a_new_c1_step() {
         Err(soul_model::unified::AgentError::TeacherEventConflict { .. })
     ));
     assert_eq!(agent.c7_sample_count(), 1);
-    let key_hex: String = pending
-        .step
-        .episode_key
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
     assert!(agent.journal().entries().iter().any(|entry| matches!(entry,
-        JournalEntry::OpMarker { summary, .. } if summary.contains("teacher-c7-arrival:v1:") && summary.contains(&key_hex))));
+        JournalEntry::OpMarker { summary, caused_by, .. }
+            if summary.starts_with("teacher-c7-arrival:v2:")
+                && caused_by.as_deref() == Some(pending.step.episode_key.as_slice()))));
 }
 
 #[test]
@@ -158,18 +154,6 @@ fn neutral_and_delayed_out_of_order_labels_keep_their_original_prediction_identi
         .unwrap();
     let earlier = delayed.prepare_step(0, 0, 0).unwrap();
     let later = delayed.prepare_step(1, 0, 0).unwrap();
-    let earlier_key: String = earlier
-        .step
-        .episode_key
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let later_key: String = later
-        .step
-        .episode_key
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
     delayed.signal_teacher(-1, &later.step).unwrap();
     let epoch_one = delayed.last_c7_arrival_epoch().unwrap();
     delayed.signal_teacher(1, &earlier.step).unwrap();
@@ -183,7 +167,7 @@ fn neutral_and_delayed_out_of_order_labels_keep_their_original_prediction_identi
         .filter_map(|entry| match entry {
             JournalEntry::OpMarker {
                 summary, caused_by, ..
-            } if summary.starts_with("teacher-c7-arrival:v1:") => {
+            } if summary.starts_with("teacher-c7-arrival:v2:") => {
                 Some((summary.clone(), caused_by.clone()))
             }
             _ => None,
@@ -193,14 +177,12 @@ fn neutral_and_delayed_out_of_order_labels_keep_their_original_prediction_identi
     assert!(
         arrivals
             .iter()
-            .any(|(summary, cause)| summary.contains(&earlier_key)
-                && cause.as_deref() == Some(earlier.step.episode_key.as_slice()))
+            .any(|(_, cause)| cause.as_deref() == Some(earlier.step.episode_key.as_slice()))
     );
     assert!(
         arrivals
             .iter()
-            .any(|(summary, cause)| summary.contains(&later_key)
-                && cause.as_deref() == Some(later.step.episode_key.as_slice()))
+            .any(|(_, cause)| cause.as_deref() == Some(later.step.episode_key.as_slice()))
     );
 }
 
@@ -232,7 +214,8 @@ fn configured_c7_flows_through_callback_and_frozen_json_judgement_paths() {
         "run_lesson",
         r#"{"steps":[{"stage":0,"context":7,"observation":1,"world_outcome":1,"teacher_signal":1}]}"#,
     );
-    assert!(result.contains("\"ok\":true"), "{result}");
+    assert!(result.contains("\"episode_keys\":"), "{result}");
+    assert!(!result.contains("\"error\":"), "{result}");
     assert_eq!(json_agent.c7_sample_count(), 1);
     assert_eq!(
         soul_model::unified::TOOL_NAMES,
@@ -263,8 +246,10 @@ fn configured_c7_and_pending_readiness_resume_without_double_admission() {
         std::env::temp_dir().join(format!("soul-c7-predictor-resume-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let mut agent = UnifiedAgent::new().unwrap();
+    let mut reliability = caller_config(0.1, true, false);
+    reliability.provenance = "host-provenance".repeat(8);
     agent
-        .configure_teacher_reliability(Actor::Teacher, caller_config(0.1, true, false))
+        .configure_teacher_reliability(Actor::Teacher, reliability)
         .unwrap();
     let pending = agent.prepare_step(0, 0, 0).unwrap();
     assert!(
