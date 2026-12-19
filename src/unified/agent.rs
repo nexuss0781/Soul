@@ -36,12 +36,12 @@ use active_inference::perceive;
 use active_inference::{EngineConfig, InitialStateFactor};
 
 use crate::interconnect::{Interconnect, InterconnectEvent, InterconnectFrame};
-use crate::meta_cognition::teacher::{TeacherRecord, Timestamp};
 use crate::memory::{
     Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, FLAG_PROBE,
     Journal, JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
     RecallKind, TombstoneReason,
 };
+use crate::meta_cognition::teacher::{TeacherRecord, Timestamp};
 
 use super::checkpoint::{
     MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint, validate_checkpoint_manifest,
