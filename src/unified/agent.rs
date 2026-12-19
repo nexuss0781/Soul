@@ -3050,9 +3050,11 @@ mod gate_checkpoint_tests {
             epochs_before
         );
         assert_eq!(resumed.journal().len(), journal_before + 1);
-        assert!(resumed
-            .recover_action_gate(Actor::Teacher, "reviewed")
-            .is_err());
+        assert!(
+            resumed
+                .recover_action_gate(Actor::Teacher, "reviewed")
+                .is_err()
+        );
         resumed
             .recover_action_gate(Actor::Metacognition, "reviewed and reset")
             .unwrap();
