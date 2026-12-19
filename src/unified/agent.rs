@@ -1970,7 +1970,9 @@ impl UnifiedAgent {
                 let mut fields = rest.split(':');
                 let stored_id = fields.next().unwrap_or_default();
                 let stored_comfort = fields.next().and_then(|field| field.parse::<i16>().ok());
-                let delta_bits = fields.next().and_then(|field| u64::from_str_radix(field, 16).ok());
+                let delta_bits = fields
+                    .next()
+                    .and_then(|field| u64::from_str_radix(field, 16).ok());
                 if stored_id == format!("{event_id:016x}") && stored_comfort == Some(comfort) {
                     if let Some(bits) = delta_bits {
                         return Ok(f64::from_bits(bits));
