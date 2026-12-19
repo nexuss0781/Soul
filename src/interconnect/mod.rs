@@ -226,7 +226,12 @@ impl Interconnect {
     }
 
     /// Fail-before-write validation of a detached C7 arrival.
-    pub fn preview_teacher_label(&self, record: TeacherRecord, c6_margin: f64, default_tau_opt_in: bool) -> Result<(), MetaError> {
+    pub fn preview_teacher_label(
+        &self,
+        record: TeacherRecord,
+        c6_margin: f64,
+        default_tau_opt_in: bool,
+    ) -> Result<(), MetaError> {
         let mut staged = self.engine.clone();
         staged.observe_teacher_label(record, c6_margin, default_tau_opt_in)
     }
