@@ -1,4 +1,31 @@
 //! C5: two-sided GLR on residuals, not prediction errors (Prop 6.6).
+#[cfg(test)]
+thread_local! {
+    static COPIED_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static LAST_MAXIMUM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn fork_mut<T: Clone>(node: &mut std::sync::Arc<T>) -> &mut T {
+    #[cfg(test)]
+    if std::sync::Arc::strong_count(node) > 1 {
+        COPIED_NODES.with(|count| count.set(count.get() + 1));
+    }
+    std::sync::Arc::make_mut(node)
+}
+
+#[cfg(test)]
+pub(crate) fn reset_copy_count() {
+    COPIED_NODES.with(|count| count.set(0));
+}
+#[cfg(test)]
+pub(crate) fn copy_count() -> usize {
+    COPIED_NODES.with(std::cell::Cell::get)
+}
+#[cfg(test)]
+pub(crate) fn last_maximum_visits() -> usize {
+    LAST_MAXIMUM_VISITS.with(std::cell::Cell::get)
+}
+
 mod blocktree;
 mod lichao;
 mod windowed;
@@ -92,8 +119,11 @@ impl Detector {
         }
         self.maximum_visits = 0;
         let cap = ((64.0 * (self.t as f64).log2().powi(2)) as usize).max(self.t / 8);
-        Ok(self
+        let result = self
             .blocks
-            .search(self.t, self.p, cap, &mut self.maximum_visits))
+            .search(self.t, self.p, cap, &mut self.maximum_visits);
+        #[cfg(test)]
+        LAST_MAXIMUM_VISITS.with(|visits| visits.set(self.maximum_visits));
+        Ok(result)
     }
 }

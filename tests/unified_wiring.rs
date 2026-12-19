@@ -411,6 +411,39 @@ fn deterministic_resume_continues_teacher_predictor_gate_probe_and_all_placement
         resumed_next.action_distribution
     );
     assert_eq!(control.model_weights(), resumed.model_weights());
+    assert_eq!(*control.affect(), *resumed.affect());
+    assert_eq!(
+        format!("{:?}", control.evidence()),
+        format!("{:?}", resumed.evidence())
+    );
+    assert_eq!(
+        control.metacognition().engine_stepped_count(),
+        resumed.metacognition().engine_stepped_count()
+    );
+    assert_eq!(control.c7_sample_count(), resumed.c7_sample_count());
+    assert_eq!(
+        control.readiness_sample_count(),
+        resumed.readiness_sample_count()
+    );
+    assert_eq!(control.handover_latched(), resumed.handover_latched());
+    assert_eq!(control.handover_readiness(), resumed.handover_readiness());
+    assert_eq!(control_next.g_values, resumed_next.g_values);
+    assert_eq!(
+        control_next.step.expected_precision.to_bits(),
+        resumed_next.step.expected_precision.to_bits()
+    );
+    assert_eq!(
+        control_next.step.inferred_precision.to_bits(),
+        resumed_next.step.inferred_precision.to_bits()
+    );
+    assert_eq!(
+        control_next.step.log_evidence.to_bits(),
+        resumed_next.step.log_evidence.to_bits()
+    );
+    assert_eq!(
+        control.pending_prediction(&control_next.step.episode_key),
+        resumed.pending_prediction(&resumed_next.step.episode_key)
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -722,13 +755,11 @@ fn checkpoint_commit_marker_before_during_after_boundaries_fail_closed_or_non_ex
         let result = UnifiedAgent::resume(&root, UnifiedConfig::default(), false);
         if boundary == "after" {
             assert!(result.unwrap().open_report().exact);
-        } else {
-            if let Ok(resumed) = result {
-                assert!(
-                    !resumed.open_report().exact,
-                    "{boundary} marker must be non-exact"
-                );
-            }
+        } else if let Ok(resumed) = result {
+            assert!(
+                !resumed.open_report().exact,
+                "{boundary} marker must be non-exact"
+            );
         }
         std::fs::remove_dir_all(root).unwrap();
     }

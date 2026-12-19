@@ -1,6 +1,7 @@
 //! Thm 6.10. Ordered IEEE keys avoid advance knowledge of future prefixes.
 //! Canonical segment nodes and Li Chao descendants share the same dyadic
 //! intervals: a displaced line is valid on the entire child interval.
+use std::sync::Arc;
 fn key(x: f64) -> u64 {
     let b = if x == 0. { 0 } else { x.to_bits() };
     if x < 0. { !b } else { b ^ (1 << 63) }
@@ -53,7 +54,7 @@ impl Line {
 #[derive(Clone, Default)]
 struct Min {
     line: Option<Line>,
-    children: [Option<Box<Min>>; 2],
+    children: [Option<Arc<Min>>; 2],
 }
 impl Min {
     fn add(&mut self, start: u64, end: u64, line: Line) {
@@ -66,11 +67,15 @@ impl Min {
             let m = l + (r - l) / 2;
             let [left, right] = &mut node.children;
             if start <= m {
-                stack.push((left.get_or_insert_with(Default::default).as_mut(), l, m));
+                stack.push((
+                    super::fork_mut(left.get_or_insert_with(Default::default)),
+                    l,
+                    m,
+                ));
             }
             if end > m {
                 stack.push((
-                    right.get_or_insert_with(Default::default).as_mut(),
+                    super::fork_mut(right.get_or_insert_with(Default::default)),
                     m + 1,
                     r,
                 ));
@@ -99,7 +104,8 @@ impl Min {
             } else {
                 return;
             };
-            self_node = self_node.children[side].get_or_insert_with(Default::default);
+            self_node =
+                super::fork_mut(self_node.children[side].get_or_insert_with(Default::default));
         }
     }
     #[allow(clippy::collapsible_if)]
@@ -142,7 +148,7 @@ impl Line {
 #[derive(Clone, Default)]
 struct Max {
     line: Option<Line>,
-    children: [Option<Box<Max>>; 2],
+    children: [Option<Arc<Max>>; 2],
 }
 impl Max {
     fn add(&mut self, start: u64, end: u64, line: Line) {
@@ -155,11 +161,15 @@ impl Max {
             let m = l + (r - l) / 2;
             let [left, right] = &mut node.children;
             if start <= m {
-                stack.push((left.get_or_insert_with(Default::default).as_mut(), l, m));
+                stack.push((
+                    super::fork_mut(left.get_or_insert_with(Default::default)),
+                    l,
+                    m,
+                ));
             }
             if end > m {
                 stack.push((
-                    right.get_or_insert_with(Default::default).as_mut(),
+                    super::fork_mut(right.get_or_insert_with(Default::default)),
                     m + 1,
                     r,
                 ));
@@ -188,7 +198,8 @@ impl Max {
             } else {
                 return;
             };
-            self_node = self_node.children[side].get_or_insert_with(Default::default);
+            self_node =
+                super::fork_mut(self_node.children[side].get_or_insert_with(Default::default));
         }
     }
     #[allow(clippy::collapsible_if)]

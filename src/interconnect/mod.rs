@@ -443,6 +443,93 @@ mod tests {
     }
 
     #[test]
+    fn staging_counts_real_path_and_history_copies_not_only_replayed_frames() {
+        use crate::meta_cognition::{detector, engine};
+        let mut live = Interconnect::new().unwrap();
+        let mut observed = Vec::new();
+        for index in 0..2112_u64 {
+            if index % 4 == 0 {
+                live.observe_teacher_label(
+                    TeacherRecord {
+                        z: index % 8 == 0,
+                        e: 0.1,
+                        n: 100,
+                        timing: Timestamp::new(live.next_teacher_arrival_epoch()),
+                        supplies_confidence: true,
+                    },
+                    0.2,
+                    false,
+                )
+                .unwrap();
+            }
+            if [65, 127, 1025, 2049, 2111].contains(&index) {
+                detector::reset_copy_count();
+                engine::reset_history_copy_count();
+                let preview = live.preview_frame(test_frame(index)).unwrap();
+                let nodes = detector::copy_count();
+                let items = engine::history_copy_count();
+                let reference = live.step_frame(test_frame(index)).unwrap();
+                assert_eq!(preview.action.epoch, reference.action.epoch);
+                assert_eq!(
+                    preview.action.reported_confidence.to_bits(),
+                    reference.action.reported_confidence.to_bits()
+                );
+                assert!(items <= 63, "unbounded history chunk copy: {items}");
+                assert!(nodes <= 1024, "unbounded detector path copy: {nodes}");
+                observed.push((index, nodes, items));
+                engine::reset_history_copy_count();
+                let label = TeacherRecord {
+                    z: true,
+                    e: 0.1,
+                    n: 100,
+                    timing: Timestamp::new(live.next_teacher_arrival_epoch()),
+                    supplies_confidence: true,
+                };
+                live.preview_teacher_label(label, 0.2, false).unwrap();
+                let teacher_items = engine::history_copy_count();
+                assert!(
+                    teacher_items <= 126,
+                    "unbounded C7 staging history copy: {teacher_items}"
+                );
+                live.observe_teacher_label(label, 0.2, false).unwrap();
+            } else {
+                live.step_frame(test_frame(index)).unwrap();
+            }
+        }
+        println!("actual staging node and chunk element copies: {observed:?}");
+        assert_eq!(observed.len(), 5);
+    }
+
+    #[test]
+    fn preview_counts_actual_detector_search_on_adversarial_histories() {
+        use crate::meta_cognition::detector;
+        let mut visits = Vec::new();
+        for n in [128_u64, 512] {
+            let mut live = Interconnect::new().unwrap();
+            for index in 0..n - 1 {
+                let mut frame = test_frame(index);
+                frame.residual = ((n - index) as f64).sqrt() - ((n - index - 1) as f64).sqrt();
+                live.step_frame(frame).unwrap();
+            }
+            let mut candidate = test_frame(n - 1);
+            candidate.residual = 1.0;
+            let preview = live.preview_frame(candidate).unwrap();
+            let preview_visits = detector::last_maximum_visits();
+            let committed = live.step_frame(candidate).unwrap();
+            assert_eq!(preview.action.epoch, committed.action.epoch);
+            assert_eq!(
+                preview.telemetry.glr_statistic.to_bits(),
+                committed.telemetry.glr_statistic.to_bits()
+            );
+            visits.push(preview_visits);
+        }
+        // This is a deliberately adverse series: the existing exact/capped
+        // detector performs history-dependent search despite cheap staging.
+        println!("actual preview maximum-search visits: {visits:?}");
+        assert!(visits.iter().all(|visits| *visits > 0));
+    }
+
+    #[test]
     fn detached_teacher_arrivals_replay_without_c1_decision_epochs() {
         let first = TeacherRecord {
             z: true,

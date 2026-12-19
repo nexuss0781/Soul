@@ -50,7 +50,7 @@ fn sigmoid(x: f64) -> f64 {
 pub struct Calibrator {
     tau_hat: f64,
     ceiling: f64,
-    buffer: Vec<(bool, f64)>,
+    buffer: std::sync::Arc<[(bool, f64)]>,
     is_default: bool,
     /// Bisection refinements used by the most recent successful fit.
     iterations: u32,
@@ -69,7 +69,7 @@ impl Calibrator {
         Ok(Self {
             tau_hat: 1.0,
             ceiling,
-            buffer: Vec::new(),
+            buffer: std::sync::Arc::from([]),
             is_default: true,
             iterations: 0,
         })
@@ -192,7 +192,8 @@ impl Calibrator {
             .iter()
             .zip(d.iter())
             .map(|(&label, &margin)| (label, margin))
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         self.tau_hat = tau;
         self.is_default = false;
         self.iterations = iterations;

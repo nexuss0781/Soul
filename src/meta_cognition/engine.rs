@@ -14,6 +14,134 @@ use super::{
     types::{LogEvidence, MetaError},
 };
 
+#[cfg(test)]
+thread_local! { static HISTORY_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
+pub(crate) fn reset_history_copy_count() {
+    HISTORY_COPIES.with(|count| count.set(0));
+}
+#[cfg(test)]
+pub(crate) fn history_copy_count() -> usize {
+    HISTORY_COPIES.with(std::cell::Cell::get)
+}
+
+// Append-only, path-shared history. Forking a proposal shares completed chunks;
+// appending copies at most one bounded chunk, never the whole history.
+const HISTORY_CHUNK: usize = 64;
+#[derive(Clone)]
+struct HistoryChunk<T> {
+    previous: Option<std::sync::Arc<HistoryChunk<T>>>,
+    values: Vec<T>,
+}
+#[derive(Clone)]
+struct History<T> {
+    tail: Option<std::sync::Arc<HistoryChunk<T>>>,
+    len: usize,
+}
+impl<T: Clone> History<T> {
+    fn new() -> Self {
+        Self { tail: None, len: 0 }
+    }
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn push(&mut self, value: T) {
+        if self
+            .tail
+            .as_ref()
+            .is_none_or(|chunk| chunk.values.len() == HISTORY_CHUNK)
+        {
+            self.tail = Some(std::sync::Arc::new(HistoryChunk {
+                previous: self.tail.take(),
+                values: Vec::new(),
+            }));
+        }
+        let tail = self.tail.as_mut().expect("tail initialized");
+        #[cfg(test)]
+        if std::sync::Arc::strong_count(tail) > 1 {
+            HISTORY_COPIES.with(|count| count.set(count.get() + tail.values.len()));
+        }
+        std::sync::Arc::make_mut(tail).values.push(value);
+        self.len += 1;
+    }
+    fn clear(&mut self) {
+        self.drop_chunks();
+        self.len = 0;
+    }
+    fn to_vec(&self) -> Vec<T> {
+        let mut chunks = Vec::new();
+        let mut current = self.tail.as_deref();
+        while let Some(chunk) = current {
+            chunks.push(&chunk.values);
+            current = chunk.previous.as_deref();
+        }
+        let mut result = Vec::with_capacity(self.len);
+        for chunk in chunks.into_iter().rev() {
+            result.extend_from_slice(chunk);
+        }
+        result
+    }
+}
+
+impl<T> History<T> {
+    fn drop_chunks(&mut self) {
+        let mut current = self.tail.take();
+        while let Some(chunk) = current {
+            match std::sync::Arc::try_unwrap(chunk) {
+                Ok(mut chunk) => current = chunk.previous.take(),
+                Err(_) => break,
+            }
+        }
+    }
+}
+impl<T> Drop for History<T> {
+    fn drop(&mut self) {
+        self.drop_chunks();
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct CalibrationBin {
+    count: usize,
+    positive: usize,
+    confidence_sum: f64,
+}
+#[derive(Clone, Default)]
+struct CalibrationSummary {
+    bins: [CalibrationBin; 10],
+    count: usize,
+}
+impl CalibrationSummary {
+    fn push(&mut self, confidence: f64, label: bool) {
+        // Mirror the original bin predicate, including its boundary behavior.
+        for (index, bin) in self.bins.iter_mut().enumerate() {
+            let lo = index as f64 / 10.0;
+            let hi = (index + 1) as f64 / 10.0;
+            if confidence >= lo && (confidence < hi || index == 9 && confidence <= hi) {
+                bin.count += 1;
+                bin.positive += usize::from(label);
+                bin.confidence_sum += confidence;
+                break;
+            }
+        }
+        self.count += 1;
+    }
+    fn error(&self) -> f64 {
+        if self.count == 0 {
+            return f64::NAN;
+        }
+        self.bins
+            .iter()
+            .filter(|bin| bin.count > 0)
+            .map(|bin| {
+                let confidence = bin.confidence_sum / bin.count as f64;
+                let accuracy = bin.positive as f64 / bin.count as f64;
+                bin.count as f64 / self.count as f64 * (confidence - accuracy).abs()
+            })
+            .sum()
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct EngineConfig {
     pub q: f64,
@@ -85,9 +213,9 @@ pub struct Engine<const K: usize> {
     teacher: TeacherErrorPosterior,
     effort_constants: (f64, f64, f64),
     samples: Vec<f64>,
-    increments: Vec<f64>,
-    labels: Vec<bool>,
-    calibration_margins: Vec<f64>,
+    increments: History<f64>,
+    labels: History<bool>,
+    calibration_margins: History<f64>,
     last_teacher_timing: Option<super::teacher::Timestamp>,
     epoch: u64,
     alarm_count: u64,
@@ -102,7 +230,7 @@ pub struct Engine<const K: usize> {
     minimum_margin: f64,
     min_lambda: f64,
     max_lambda: f64,
-    confidence_labels: Vec<(f64, bool)>,
+    confidence_labels: CalibrationSummary,
     estimator_violations: usize,
     estimator_audit_trials: usize,
 }
@@ -145,9 +273,9 @@ impl<const K: usize> Engine<K> {
             teacher: TeacherErrorPosterior::new(),
             effort_constants: effort,
             samples: Vec::new(),
-            increments: Vec::new(),
-            labels: Vec::new(),
-            calibration_margins: Vec::new(),
+            increments: History::new(),
+            labels: History::new(),
+            calibration_margins: History::new(),
             last_teacher_timing: None,
             epoch: 0,
             alarm_count: 0,
@@ -162,7 +290,7 @@ impl<const K: usize> Engine<K> {
             minimum_margin: initial_margin,
             min_lambda: lambda,
             max_lambda: lambda,
-            confidence_labels: Vec::new(),
+            confidence_labels: CalibrationSummary::default(),
             estimator_violations: 0,
             estimator_audit_trials: 0,
         })
@@ -214,7 +342,8 @@ impl<const K: usize> Engine<K> {
         // 5: re-estimation/refit on a detected boundary, only with sufficient data.
         if change_point {
             self.pending_change = false;
-            if let Ok((q_hat, r_hat)) = TempoEstimator::estimate_from_residuals(&self.increments)
+            if let Ok((q_hat, r_hat)) =
+                TempoEstimator::estimate_from_residuals(&self.increments.to_vec())
                 && q_hat.is_finite()
                 && q_hat > 1e-4
                 && r_hat.is_finite()
@@ -230,7 +359,7 @@ impl<const K: usize> Engine<K> {
             }
             let tau = self
                 .calibrator
-                .fit(&self.labels, &self.calibration_margins)?;
+                .fit(&self.labels.to_vec(), &self.calibration_margins.to_vec())?;
             self.calibrator.admit(tau, 0.25)?;
             self.increments.clear();
         }
@@ -323,7 +452,7 @@ impl<const K: usize> Engine<K> {
         let reported_confidence = 1.0 / (1.0 + (-self.calibrator.tau() * margin).exp());
         if let Some(record) = input.teacher {
             self.apply_teacher_label(record, margin, default_tau_opt_in)?;
-            self.confidence_labels.push((reported_confidence, record.z));
+            self.confidence_labels.push(reported_confidence, record.z);
         }
         // 10: effort action.
         let controller = EffortController::with_calibrator(
@@ -342,7 +471,7 @@ impl<const K: usize> Engine<K> {
         };
         let expected = TempoEstimator::lambda_star(self.q, self.r)?;
         let modulus_deficit = self.g_max * self.tempo.log_modulus().exp();
-        let ece = expected_calibration_error(&self.confidence_labels);
+        let ece = self.confidence_labels.error();
         let operations = OperationCount {
             temper_flops: K.saturating_mul(7),
             estimator_sample_visits,
@@ -420,7 +549,7 @@ impl<const K: usize> Engine<K> {
     ) -> Result<(), MetaError> {
         self.apply_teacher_label(record, c6_margin, default_tau_opt_in)?;
         let confidence = 1.0 / (1.0 + (-self.calibrator.tau() * c6_margin).exp());
-        self.confidence_labels.push((confidence, record.z));
+        self.confidence_labels.push(confidence, record.z);
         Ok(())
     }
 
@@ -483,27 +612,6 @@ fn hilbert_distance<const K: usize>(a: &[f64; K], b: &[f64; K]) -> f64 {
     hi - lo
 }
 
-fn expected_calibration_error(samples: &[(f64, bool)]) -> f64 {
-    if samples.is_empty() {
-        return f64::NAN;
-    }
-    let mut total = 0.0;
-    for bin in 0..10 {
-        let lo = bin as f64 / 10.0;
-        let hi = (bin + 1) as f64 / 10.0;
-        let group: Vec<_> = samples
-            .iter()
-            .filter(|(p, _)| *p >= lo && (*p < hi || bin == 9 && *p <= hi))
-            .collect();
-        if !group.is_empty() {
-            let confidence = group.iter().map(|(p, _)| *p).sum::<f64>() / group.len() as f64;
-            let accuracy = group.iter().filter(|(_, z)| *z).count() as f64 / group.len() as f64;
-            total += group.len() as f64 / samples.len() as f64 * (confidence - accuracy).abs();
-        }
-    }
-    total
-}
-
 #[cfg(test)]
 mod delayed_teacher_tests {
     use super::*;
@@ -525,6 +633,51 @@ mod delayed_teacher_tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn shared_history_forks_and_reconstructs_in_order() {
+        let mut original = History::new();
+        for value in 0..10_000 {
+            original.push(value);
+        }
+        let mut staged = original.clone();
+        staged.push(10_000);
+        assert_eq!(original.len(), 10_000);
+        assert_eq!(staged.len(), 10_001);
+        assert_eq!(original.to_vec(), (0..10_000).collect::<Vec<_>>());
+        assert_eq!(staged.to_vec(), (0..=10_000).collect::<Vec<_>>());
+        staged.clear();
+        assert_eq!(staged.len(), 0);
+        assert_eq!(original.len(), 10_000);
+    }
+
+    #[test]
+    fn incremental_calibration_summary_matches_original_bin_calculation() {
+        let mut summary = CalibrationSummary::default();
+        let mut samples = Vec::new();
+        for index in 0..1001 {
+            let value = (index % 101) as f64 / 100.0;
+            let label = index % 3 == 0;
+            summary.push(value, label);
+            samples.push((value, label));
+        }
+        let mut original = 0.0;
+        for bin in 0..10 {
+            let lo = bin as f64 / 10.0;
+            let hi = (bin + 1) as f64 / 10.0;
+            let group: Vec<_> = samples
+                .iter()
+                .filter(|(p, _)| *p >= lo && (*p < hi || bin == 9 && *p <= hi))
+                .collect();
+            if !group.is_empty() {
+                let confidence = group.iter().map(|(p, _)| *p).sum::<f64>() / group.len() as f64;
+                let accuracy = group.iter().filter(|(_, z)| *z).count() as f64 / group.len() as f64;
+                original +=
+                    group.len() as f64 / samples.len() as f64 * (confidence - accuracy).abs();
+            }
+        }
+        assert_eq!(summary.error().to_bits(), original.to_bits());
     }
 
     #[test]

@@ -1,38 +1,80 @@
 use super::*;
 use std::collections::BinaryHeap;
+use std::sync::Arc;
+
+#[derive(Clone)]
+struct Node {
+    bounds: (f64, f64),
+    children: [Option<Arc<Node>>; 2],
+}
+impl Default for Node {
+    fn default() -> Self {
+        Self {
+            bounds: (f64::INFINITY, f64::NEG_INFINITY),
+            children: [None, None],
+        }
+    }
+}
+
+/// Path-copying segment tree: preview forks share all unchanged historical nodes.
 #[derive(Clone, Default)]
 pub(super) struct Tree {
-    nodes: Vec<(f64, f64)>,
+    root: Option<Arc<Node>>,
+    capacity: usize,
 }
 impl Tree {
     pub(super) fn add(&mut self, t: usize, p: f64) {
         let n = (t + 1).next_power_of_two();
-        if self.nodes.len() < 2 * n {
-            let old = std::mem::replace(
-                &mut self.nodes,
-                vec![(f64::INFINITY, f64::NEG_INFINITY); 2 * n],
-            );
-            let mut i = 1;
-            while i < n {
-                self.nodes[2 * i..3 * i].copy_from_slice(&old[i..2 * i]);
-                i *= 2;
+        if n > self.capacity {
+            if let Some(old) = self.root.take() {
+                let bounds = old.bounds;
+                self.root = Some(Arc::new(Node {
+                    bounds,
+                    children: [Some(old), None],
+                }));
+            } else {
+                self.root = Some(Arc::new(Node::default()));
             }
-            if n > 1 {
-                self.nodes[1] = self.nodes[2];
+            self.capacity = n;
+        }
+        let mut node = super::fork_mut(self.root.as_mut().expect("root initialized"));
+        let mut lo = 0;
+        let mut hi = n;
+        loop {
+            node.bounds = (node.bounds.0.min(p), node.bounds.1.max(p));
+            if hi - lo == 1 {
+                break;
             }
+            let mid = (lo + hi) / 2;
+            let side = usize::from(t >= mid);
+            if side == 0 {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+            node = super::fork_mut(node.children[side].get_or_insert_with(Default::default));
         }
-        let mut i = n + t;
-        while i > 0 {
-            let (a, b) = self.nodes[i];
-            self.nodes[i] = (a.min(p), b.max(p));
-            i /= 2;
+    }
+
+    fn bounds(&self, index: usize) -> (f64, f64) {
+        let Some(mut node) = self.root.as_deref() else {
+            return (f64::INFINITY, f64::NEG_INFINITY);
+        };
+        let highest = usize::BITS - 1 - index.leading_zeros();
+        for bit in (0..highest).rev() {
+            let side = (index >> bit) & 1;
+            let Some(child) = node.children[side].as_deref() else {
+                return (f64::INFINITY, f64::NEG_INFINITY);
+            };
+            node = child;
         }
+        node.bounds
     }
     /// Use the latest *included* index for a tighter bound. Exact pruning;
     /// the number of surviving blocks is data dependent (Thm 6.11).
     pub(super) fn search(&self, t: usize, x: f64, cap: usize, count: &mut usize) -> ExactMaximum {
-        let n = self.nodes.len() / 2;
-        let mut best = peak(x, t, self.nodes[n].0, 0);
+        let n = self.capacity;
+        let mut best = peak(x, t, self.bounds(n).0, 0);
         // The singleton has a zero budget and is already solved by tau=0.
         if t == 1 {
             return ExactMaximum::Exact(best);
@@ -55,7 +97,7 @@ impl Tree {
                 break;
             }
             if r - l == 1 {
-                best = peak(x, t, self.nodes[i].0, l);
+                best = peak(x, t, self.bounds(i).0, l);
                 continue;
             }
             let m = (l + r) / 2;
@@ -63,7 +105,7 @@ impl Tree {
                 if a >= t {
                     continue;
                 }
-                let (low, high) = self.nodes[j];
+                let (low, high) = self.bounds(j);
                 let hi = b.min(t) - 1;
                 let bound = peak(x, t, low, hi)
                     .statistic
@@ -94,7 +136,7 @@ mod tests {
                 let score = (x - prefix).powi(2) / (2 * (t - tau)) as f64;
                 let mut width = 1;
                 while width <= n {
-                    let (lo, hi) = tree.nodes[(n + tau) / width];
+                    let (lo, hi) = tree.bounds((n + tau) / width);
                     let last = ((tau / width + 1) * width).min(t) - 1;
                     let bound =
                         (x - lo).abs().max((x - hi).abs()).powi(2) / (2 * (t - last)) as f64;
