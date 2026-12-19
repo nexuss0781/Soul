@@ -3482,8 +3482,8 @@ fn decode_hex(value: &str) -> AgentResult<Vec<u8>> {
         });
     }
     let mut bytes = Vec::with_capacity(value.len() / 2);
-    for pair in value.as_bytes().array_chunks::<2>() {
-        let text = std::str::from_utf8(pair).map_err(|_| AgentError::RestoreMismatch {
+    for pair in value.as_bytes().iter().copied().array_chunks::<2>() {
+        let text = std::str::from_utf8(&pair).map_err(|_| AgentError::RestoreMismatch {
             detail: "invalid hex journal field".into(),
         })?;
         bytes.push(
@@ -3754,7 +3754,12 @@ mod gate_checkpoint_tests {
         let pending = agent.prepare_step(0, 0, 0).unwrap();
         let key = pending.step.episode_key.clone();
         let margin = agent.predictor.prediction(&key).unwrap().c6_margin;
-        assert!(agent.predictor.pending.remove(&key).is_some());
+        for index in 0_u64..4097 {
+            agent
+                .predictor
+                .capture(index.to_be_bytes().to_vec(), 0, 0, 0.1);
+        }
+        assert!(agent.pending_prediction(&key).is_none());
         assert_eq!(agent.captured_c6_margin(&key).unwrap(), Some(margin));
     }
 
@@ -3821,7 +3826,7 @@ mod gate_checkpoint_tests {
         assert!(!callback_invoked.get());
         assert_eq!(
             lesson.memory.stats().episodes,
-            u64::from(lesson.config.probe_steps)
+            usize::try_from(lesson.config.probe_steps).unwrap()
         );
         assert!(!lesson.action_gate_open);
     }
