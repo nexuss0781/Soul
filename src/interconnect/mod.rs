@@ -221,7 +221,8 @@ impl Interconnect {
         c6_margin: f64,
         default_tau_opt_in: bool,
     ) -> Result<(), MetaError> {
-        self.engine.observe_teacher_label(record, c6_margin, default_tau_opt_in)
+        self.engine
+            .observe_teacher_label(record, c6_margin, default_tau_opt_in)
     }
 
     /// Fail-before-write validation of a detached C7 arrival.
