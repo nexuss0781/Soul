@@ -451,14 +451,18 @@ impl<const K: usize> Engine<K> {
     }
 
     /// The number of active C1 decision epochs (detached C7 arrivals do not change it).
-    pub const fn epoch(&self) -> u64 { self.epoch }
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
+    }
 
     /// The last C7 arrival timestamp, if any.
     pub const fn last_teacher_timing(&self) -> Option<super::teacher::Timestamp> {
         self.last_teacher_timing
     }
 
-    pub const fn teacher_sample_count(&self) -> u64 { self.teacher.samples() }
+    pub const fn teacher_sample_count(&self) -> u64 {
+        self.teacher.samples()
+    }
 
     pub fn belief(&self) -> &LogBelief<K> {
         &self.belief
