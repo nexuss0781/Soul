@@ -51,33 +51,53 @@ fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
             )
             .is_err()
     );
-    assert!(agent
+    assert!(
+        agent
+            .place_teacher_knowledge(
+                Actor::Teacher,
+                placement(
+                    PlacementKind::Fact,
+                    b"x",
+                    &[0; soul_model::unified::MAX_PLACEMENT_FIELD_BYTES + 1],
+                ),
+            )
+            .is_err()
+    );
+    agent
         .place_teacher_knowledge(
             Actor::Teacher,
-            placement(
-                PlacementKind::Fact,
-                b"x",
-                &[0; soul_model::unified::MAX_PLACEMENT_FIELD_BYTES + 1],
-            ),
+            placement(PlacementKind::Fact, b"fact:sky", b"blue"),
         )
-        .is_err());
-    agent
-        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Fact, b"fact:sky", b"blue"))
         .expect("semantic placement");
     agent
-        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Fact, b"fact:sky", b"blue"))
+        .place_teacher_knowledge(
+            Actor::Teacher,
+            placement(PlacementKind::Fact, b"fact:sky", b"blue"),
+        )
         .expect("repeated identical placement has a distinct transaction id");
     agent
-        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Skill, b"skill:reach", b""))
+        .place_teacher_knowledge(
+            Actor::Teacher,
+            placement(PlacementKind::Skill, b"skill:reach", b""),
+        )
         .expect("procedural placement");
     agent
-        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Event, b"event:bell", b"bell rang"))
+        .place_teacher_knowledge(
+            Actor::Teacher,
+            placement(PlacementKind::Event, b"event:bell", b"bell rang"),
+        )
         .expect("episodic placement");
     agent
-        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::Temporary, b"item", b"temporary"))
+        .place_teacher_knowledge(
+            Actor::Teacher,
+            placement(PlacementKind::Temporary, b"item", b"temporary"),
+        )
         .expect("short-term placement");
     agent
-        .place_teacher_knowledge(Actor::Teacher, placement(PlacementKind::CurrentTask, b"task", b"sorting"))
+        .place_teacher_knowledge(
+            Actor::Teacher,
+            placement(PlacementKind::CurrentTask, b"task", b"sorting"),
+        )
         .expect("working-memory placement");
 
     assert_eq!(
