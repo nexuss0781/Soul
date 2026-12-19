@@ -216,14 +216,14 @@ mod tests {
         negative_misses: usize,
     ) -> SignedPredictor {
         let mut predictor = SignedPredictor::default();
-        for index in 0..4_u64 {
+        for index in 0..20_u64 {
             let positive_key = format!("warm-positive-{index}").into_bytes();
             predictor.capture(positive_key.clone(), 0, 0, 0.1);
             predictor.score_label(index, &positive_key, true).unwrap();
             let negative_key = format!("warm-negative-{index}").into_bytes();
             predictor.capture(negative_key.clone(), 0, 1, 0.1);
             predictor
-                .score_label(index + 10, &negative_key, false)
+                .score_label(index + 100, &negative_key, false)
                 .unwrap();
         }
         for index in 0..32_u64 {
@@ -231,7 +231,7 @@ mod tests {
             let positive_prediction = predictor.capture(positive_key.clone(), 0, 0, 0.1);
             predictor
                 .score_label(
-                    index + 20,
+                    index + 1000,
                     &positive_key,
                     positive_prediction.positive && index >= positive_misses as u64,
                 )
@@ -241,7 +241,7 @@ mod tests {
             let negative_prediction = predictor.capture(negative_key.clone(), 0, 1, 0.1);
             predictor
                 .score_label(
-                    index + 60,
+                    index + 2000,
                     &negative_key,
                     negative_prediction.positive || index < negative_misses as u64,
                 )
