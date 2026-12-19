@@ -3959,6 +3959,89 @@ mod gate_checkpoint_tests {
     }
 
     #[test]
+    fn each_gate_fault_is_rejected_through_probe_callback_and_json_lesson() {
+        fn assert_authoritative_state_eq(actual: &UnifiedAgent, expected: &UnifiedAgent) {
+            assert_eq!(actual.model_weights(), expected.model_weights());
+            assert_eq!(
+                format!("{:?}", actual.evidence),
+                format!("{:?}", expected.evidence)
+            );
+            assert_eq!(actual.affect, expected.affect);
+            assert_eq!(
+                format!("{:?}", actual.pending_snapshot),
+                format!("{:?}", expected.pending_snapshot)
+            );
+            assert_eq!(actual.env_rng, expected.env_rng);
+            assert_eq!(
+                actual.memory.stats().episodes,
+                expected.memory.stats().episodes
+            );
+            assert_eq!(actual.layers.digest(), expected.layers.digest());
+            assert_eq!(actual.interconnect.epoch(), expected.interconnect.epoch());
+            assert_eq!(
+                actual.metacognition.engine_stepped_count(),
+                expected.metacognition.engine_stepped_count()
+            );
+        }
+
+        for fault in [
+            ProposalGateFault::Ai,
+            ProposalGateFault::Emotion,
+            ProposalGateFault::C9Stop,
+            ProposalGateFault::C9Continue,
+        ] {
+            let mut probe = UnifiedAgent::new().unwrap();
+            probe.proposal_gate_fault = Some(fault);
+            assert!(matches!(
+                probe.request_probe(0, 1, Actor::Teacher),
+                Err(AgentError::ActionGated)
+            ));
+            assert_eq!(probe.memory.stats().episodes, 0);
+            assert_eq!(probe.interconnect.epoch(), 0);
+            assert!(!probe.action_gate_open);
+            assert_authoritative_state_eq(&probe, &UnifiedAgent::new().unwrap());
+
+            let mut baseline = UnifiedAgent::new().unwrap();
+            baseline.config.probe_steps = 2;
+            baseline.request_probe(0, 2, Actor::Teacher).unwrap();
+
+            let mut callback = UnifiedAgent::new().unwrap();
+            callback.config.probe_steps = 2;
+            callback.proposal_gate_fault = Some(fault);
+            callback.proposal_gate_fault_after = 2;
+            let invoked = std::cell::Cell::new(false);
+            assert!(matches!(
+                callback.run_lesson_with(0, 1, 1, |_, _, _| {
+                    invoked.set(true);
+                    Some(1)
+                }),
+                Err(AgentError::ActionGated)
+            ));
+            assert!(!invoked.get());
+            assert_eq!(callback.memory.stats().episodes, 2);
+            assert_eq!(callback.interconnect.epoch(), 2);
+            assert!(!callback.action_gate_open);
+            assert_authoritative_state_eq(&callback, &baseline);
+
+            let mut json = UnifiedAgent::new().unwrap();
+            json.config.probe_steps = 2;
+            json.proposal_gate_fault = Some(fault);
+            json.proposal_gate_fault_after = 2;
+            let response = crate::unified::tools::dispatch(
+                &mut json,
+                Actor::Teacher,
+                "run_lesson",
+                r#"{"steps":[{"stage":0,"context":0,"observation":0,"world_outcome":0,"teacher_signal":1}]}"#,
+            );
+            assert!(response.contains("ACTION_GATED"), "{response}");
+            assert_eq!(json.memory.stats().episodes, 2);
+            assert_eq!(json.interconnect.epoch(), 2);
+            assert!(!json.action_gate_open);
+            assert_authoritative_state_eq(&json, &baseline);
+        }
+    }
+
+    #[test]
     fn explicit_json_lesson_refuses_staged_step_after_its_baseline_probe() {
         let mut agent = UnifiedAgent::new().unwrap();
         agent.proposal_gate_fault = Some(ProposalGateFault::Ai);

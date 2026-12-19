@@ -322,11 +322,8 @@ impl Interconnect {
             increment: frame.increment,
             teacher: frame.teacher,
         };
-        if input.teacher.is_some() {
-            engine.step_with_default_tau_opt_in(input)
-        } else {
-            engine.step(input)
-        }
+        let default_tau_opt_in = input.teacher.is_some();
+        engine.preview_step(input, default_tau_opt_in)
     }
 
     /// Replay one exact C1–C9 input frame.
@@ -443,6 +440,66 @@ mod tests {
     }
 
     #[test]
+    fn preview_matches_full_replay_across_rejections_and_ordered_label_restore() {
+        fn assert_output_eq(left: &StepOutput, right: &StepOutput) {
+            // Debug formatting compares all fields including the intentionally
+            // undefined NaN ECE before the first teacher label.
+            assert_eq!(format!("{:?}", left.action), format!("{:?}", right.action));
+            assert_eq!(
+                format!("{:?}", left.telemetry),
+                format!("{:?}", right.telemetry)
+            );
+            assert_eq!(left.operations, right.operations);
+        }
+
+        let mut live = Interconnect::new().unwrap();
+        let mut events = Vec::new();
+        for index in 0..96_u64 {
+            if index > 0 && index % 11 == 0 {
+                let record = TeacherRecord {
+                    z: index % 2 == 0,
+                    e: 0.1,
+                    n: 100,
+                    timing: Timestamp::new(live.next_teacher_arrival_epoch()),
+                    supplies_confidence: true,
+                };
+                let margin = (index as f64) / 100.0;
+                live.observe_teacher_label(record, margin, false).unwrap();
+                events.push(InterconnectEvent::TeacherLabel {
+                    record,
+                    c6_margin: margin,
+                    default_tau_opt_in: false,
+                });
+            }
+            if index == 48 {
+                // Equivalent to the ordered C1/C7 journal reconstruction on
+                // checkpoint restore; do not reuse the live engine's state.
+                live = Interconnect::restore_events(events.iter().copied()).unwrap();
+            }
+            let mut rejected = test_frame(index);
+            rejected.evidence_logits = [0.3, -0.1, -0.2, 0.0];
+            let before = live.epoch();
+            let rejected_preview = live.preview_frame(rejected).unwrap();
+            let mut rejected_reference =
+                Interconnect::restore_events(events.iter().copied()).unwrap();
+            let rejected_result = rejected_reference.step_frame(rejected).unwrap();
+            assert_output_eq(&rejected_preview, &rejected_result);
+            assert_eq!(live.epoch(), before);
+
+            let candidate = test_frame(index);
+            let preview = live.preview_frame(candidate).unwrap();
+            let mut reference = Interconnect::restore_events(events.iter().copied()).unwrap();
+            let replayed = reference.step_frame(candidate).unwrap();
+            assert_output_eq(&preview, &replayed);
+            let committed = live.step_frame(candidate).unwrap();
+            assert_output_eq(&preview, &committed);
+            events.push(InterconnectEvent::Frame(
+                InterconnectFrame::decode(&candidate.encode()).unwrap(),
+            ));
+        }
+    }
+
+    #[test]
     fn staging_counts_real_path_and_history_copies_not_only_replayed_frames() {
         use crate::meta_cognition::{detector, engine};
         let mut live = Interconnect::new().unwrap();
@@ -498,6 +555,81 @@ mod tests {
         }
         println!("actual staging node and chunk element copies: {observed:?}");
         assert_eq!(observed.len(), 5);
+    }
+
+    #[test]
+    fn insufficient_label_change_preview_skips_tempo_refit_but_matches_replay_refusal() {
+        use crate::meta_cognition::tempo;
+        for labels in [0_u64, 99, 100] {
+            for history_len in [128_u64, 512] {
+                let mut live = Interconnect::new().unwrap();
+                let mut events = Vec::new();
+                for index in 0..history_len {
+                    let mut frame = test_frame(index);
+                    frame.residual = 0.0;
+                    frame.increment = (index as f64 * 0.37).sin();
+                    live.step_frame(frame).unwrap();
+                    events.push(InterconnectEvent::Frame(frame));
+                }
+                for index in 0..labels {
+                    let record = TeacherRecord {
+                        z: index % 4 != 0,
+                        e: 0.1,
+                        n: 100,
+                        timing: Timestamp::new(live.next_teacher_arrival_epoch()),
+                        supplies_confidence: true,
+                    };
+                    live.observe_teacher_label(record, 0.2, false).unwrap();
+                    events.push(InterconnectEvent::TeacherLabel {
+                        record,
+                        c6_margin: 0.2,
+                        default_tau_opt_in: false,
+                    });
+                }
+                let mut candidate = test_frame(history_len);
+                candidate.residual = 1500.0;
+                candidate.increment = 0.5;
+                tempo::reset_residual_visits();
+                let preview = live.preview_frame(candidate);
+                let preview_visits = tempo::residual_visits();
+                assert_eq!(live.epoch(), history_len);
+
+                let mut reference = Interconnect::restore_events(events).unwrap();
+                tempo::reset_residual_visits();
+                let replayed = reference.step_frame(candidate);
+                let reference_visits = tempo::residual_visits();
+                assert!(reference_visits >= history_len as usize);
+                if labels < 100 {
+                    assert!(matches!(preview, Err(MetaError::InsufficientSamples)));
+                    assert!(matches!(replayed, Err(MetaError::InsufficientSamples)));
+                    assert_eq!(preview_visits, 0);
+                } else {
+                    assert_eq!(preview_visits, reference_visits);
+                    assert!(
+                        preview.is_ok(),
+                        "100-label case should perform a successful refit"
+                    );
+                    match (preview, replayed) {
+                        (Ok(actual), Ok(expected)) => {
+                            assert_eq!(
+                                format!("{:?}", actual.action),
+                                format!("{:?}", expected.action)
+                            );
+                            assert_eq!(
+                                format!("{:?}", actual.telemetry),
+                                format!("{:?}", expected.telemetry)
+                            );
+                            assert_eq!(actual.operations, expected.operations);
+                        }
+                        (Err(actual), Err(expected)) => assert_eq!(actual, expected),
+                        _ => panic!("preview and reference disagree at the refit threshold"),
+                    }
+                }
+                println!(
+                    "labels={labels} frames={history_len}: preview={preview_visits}, reference={reference_visits} tempo visits"
+                );
+            }
+        }
     }
 
     #[test]
