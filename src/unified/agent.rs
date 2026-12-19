@@ -842,11 +842,11 @@ impl UnifiedAgent {
                     saw_readiness_state = true;
                 } else if let Some(rest) = summary.strip_prefix("teacher-c7-arrival:v2:") {
                     let (event_id, positive, c6_margin, epoch) = decode_c7_arrival(rest)?;
-                    let episode_key = caused_by.clone().ok_or_else(|| {
-                        AgentError::RestoreMismatch {
+                    let episode_key = caused_by
+                        .clone()
+                        .ok_or_else(|| AgentError::RestoreMismatch {
                             detail: "C7 arrival lacks episode identity".into(),
-                        }
-                    })?;
+                        })?;
                     let config = teacher_reliability.as_ref().ok_or_else(|| {
                         AgentError::RestoreMismatch {
                             detail: "C7 arrival has no preceding host reliability config".into(),
