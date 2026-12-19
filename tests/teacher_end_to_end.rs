@@ -78,6 +78,9 @@ fn teacher_can_use_the_frozen_tool_surface_end_to_end() {
         &format!("{{\"dir\":\"{}\"}}", root.display()),
     );
     assert!(checkpoint.contains("checkpoint_id"), "{checkpoint}");
+    agent
+        .resume_in_place(std::path::Path::new(&root), false, Actor::Teacher)
+        .unwrap_or_else(|error| panic!("direct resume diagnostic: {error:?}"));
     let resumed = call(
         &mut agent,
         "resume",
