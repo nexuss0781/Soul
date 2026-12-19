@@ -3045,7 +3045,10 @@ mod gate_checkpoint_tests {
         assert_eq!(*resumed.affect(), affect_before);
         assert_eq!(resumed.memory().stats().episodes, episodes_before);
         assert_eq!(resumed.layers().digest(), layers_before);
-        assert_eq!(resumed.metacognition().engine_stepped_count(), epochs_before);
+        assert_eq!(
+            resumed.metacognition().engine_stepped_count(),
+            epochs_before
+        );
         assert_eq!(resumed.journal().len(), journal_before + 1);
         assert!(resumed
             .recover_action_gate(Actor::Teacher, "reviewed")
