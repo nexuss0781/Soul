@@ -3058,15 +3058,9 @@ mod gate_checkpoint_tests {
             .unwrap();
         assert!(resumed.action_gate_open);
         resumed
-            .place_teacher_knowledge(
-                Actor::Teacher,
-                super::super::placement::TeacherPlacementRequest {
-                    kind: super::super::placement::PlacementKind::Fact,
-                    key: b"gate recovery".to_vec(),
-                    value: b"verified".to_vec(),
-                },
-            )
+            .prepare_step(0, resumed.next_trial(), 0)
             .unwrap();
+        assert!(resumed.action_gate_open);
         drop(resumed);
         let _ = std::fs::remove_dir_all(root);
     }

@@ -789,7 +789,7 @@ fn teacher_judgements_preserve_c_and_flow_through_emotion_before_habit() {
     assert_ne!(expected_before_teaching, agent.affect().expected.to_bits());
     let affect_after = agent.affect().expected.to_bits();
     let single = agent
-        .reinforce(&outcome.episodes[0], -1, Actor::Metacognition)
+        .reinforce(&outcome.episodes[1], -1, Actor::Metacognition)
         .unwrap();
     assert!((single + 0.25).abs() < 1e-12);
     assert_ne!(
