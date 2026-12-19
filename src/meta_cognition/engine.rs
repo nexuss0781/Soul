@@ -489,16 +489,33 @@ mod delayed_teacher_tests {
     use crate::meta_cognition::teacher::Timestamp;
 
     fn engine() -> Engine<4> {
-        Engine::new(LogBelief::from_logits([0.0; 4]).unwrap(), EngineConfig {
-            q: 1.01e-2, r: 1.0001, g_max: 1e6, threshold: 1e6, alpha: 0.05,
-            lambda_e: 0.05, s2: 1.0, effort: (1.0, 0.5, 1.0), delta: 0.1,
-        }).unwrap()
+        Engine::new(
+            LogBelief::from_logits([0.0; 4]).unwrap(),
+            EngineConfig {
+                q: 1.01e-2,
+                r: 1.0001,
+                g_max: 1e6,
+                threshold: 1e6,
+                alpha: 0.05,
+                lambda_e: 0.05,
+                s2: 1.0,
+                effort: (1.0, 0.5, 1.0),
+                delta: 0.1,
+            },
+        )
+        .unwrap()
     }
 
     #[test]
     fn detached_c7_label_uses_captured_margin_without_advancing_c1() {
         let mut engine = engine();
-        let record = TeacherRecord { z: true, e: 0.07, n: 100, timing: Timestamp::new(1), supplies_confidence: true };
+        let record = TeacherRecord {
+            z: true,
+            e: 0.07,
+            n: 100,
+            timing: Timestamp::new(1),
+            supplies_confidence: true,
+        };
         engine.observe_teacher_label(record, 0.25, false).unwrap();
         assert_eq!(engine.epoch(), 0);
         assert_eq!(engine.teacher_sample_count(), 1);
