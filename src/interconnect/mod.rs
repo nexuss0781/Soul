@@ -203,9 +203,10 @@ impl Interconnect {
     /// Strictly increasing C7 arrival time independent of AI action creation.
     pub fn next_teacher_arrival_epoch(&self) -> u64 {
         let next_c1 = self.engine.epoch().saturating_add(1);
-        let next_c7 = self.engine.last_teacher_timing().map_or(0, |timestamp| {
-            timestamp.epoch().saturating_add(1)
-        });
+        let next_c7 = self
+            .engine
+            .last_teacher_timing()
+            .map_or(0, |timestamp| timestamp.epoch().saturating_add(1));
         next_c1.max(next_c7)
     }
 
