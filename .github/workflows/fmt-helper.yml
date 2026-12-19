@@ -1,0 +1,26 @@
+name: temporary-rustfmt-patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.0
+          components: rustfmt
+      - name: Generate rustfmt patch
+        run: |
+          cargo fmt --package soul-model
+          git diff --binary > rustfmt.patch
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustfmt-patch
+          path: rustfmt.patch
+          if-no-files-found: error
