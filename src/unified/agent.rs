@@ -388,7 +388,8 @@ impl UnifiedAgent {
         let mut notes = Vec::new();
         if !manifest_valid {
             notes.push(
-                "checkpoint has no valid whole-directory commit manifest; restore is non-exact".to_owned(),
+                "checkpoint has no valid whole-directory commit manifest; restore is non-exact"
+                    .to_owned(),
             );
         }
         let mut config_override = false;
