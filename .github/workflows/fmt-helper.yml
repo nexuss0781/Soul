@@ -1,7 +1,8 @@
 name: temporary-rustfmt-patch
 
 on:
-  workflow_dispatch:
+  push:
+    branches: ["arena/b365833f-soul"]
 
 permissions:
   contents: read
