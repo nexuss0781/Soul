@@ -42,7 +42,10 @@ use crate::memory::{
     RecallKind, TombstoneReason,
 };
 
-use super::checkpoint::{MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint};
+use super::checkpoint::{
+    MODEL_SYMBOLS_FILE, OpenReport, UnifiedCheckpoint, validate_checkpoint_manifest,
+    write_checkpoint_manifest,
+};
 use super::config::UnifiedConfig;
 use super::error::{AgentError, AgentResult};
 use super::metacognition::{Metacognition, OpEnvelope, ProbeBlock, ProbeGate, TOOL_NAMES};
@@ -381,7 +384,14 @@ impl UnifiedAgent {
         validate_config(&config)?;
         // 1–4: parse and validate every artifact before anything is built.
         let checkpoint = UnifiedCheckpoint::read(dir)?;
+        let manifest_valid = validate_checkpoint_manifest(dir)?;
         let mut notes = Vec::new();
+        if !manifest_valid {
+            notes.push(
+                "checkpoint has no valid whole-directory commit manifest; restore is non-exact"
+                    .to_owned(),
+            );
+        }
         let mut config_override = false;
         if checkpoint.config_digest != 0 && checkpoint.config_digest != config.digest() {
             if !allow_config_change {
@@ -459,7 +469,15 @@ impl UnifiedAgent {
             );
         }
         let layers = MemoryLayers::open(&dir.join("layers"))?;
-        let exact = checkpoint.is_exact() && checkpoint.config_digest == config.digest();
+        // Manifest validation happened before opening/synchronizing the stores;
+        // do not re-scan it here after `open_memory` may have replayed journal state.
+        let exact = checkpoint.snapshot.is_some()
+            && checkpoint
+                .emotion
+                .as_ref()
+                .is_some_and(|emotion| emotion.exact)
+            && checkpoint.config_digest == config.digest()
+            && manifest_valid;
         let mut report = OpenReport {
             exact,
             legacy_emotion: checkpoint
@@ -526,7 +544,7 @@ impl UnifiedAgent {
         evidence: Option<LearningEvidence>,
         memory: LessonMemory,
         layers: MemoryLayers,
-        report: OpenReport,
+        mut report: OpenReport,
         affect: Option<EmotionSnapshot>,
         snapshot: Option<EpisodeSnapshot>,
     ) -> AgentResult<Self> {
@@ -555,35 +573,201 @@ impl UnifiedAgent {
         {
             passive.belief = snapshot.belief.clone();
         }
-        let mut metacognition = Metacognition::new(
-            config.habit_clamp,
-            config.reinforcement_delta,
-            config.clamp_burst_threshold,
-        );
-        let mut handover_samples = Vec::new();
-        let mut handover_latched = false;
+        // Confidence alone is not a signed acceptance predictor; all legacy
+        // handover accuracy markers are deliberately ignored and readiness stays
+        // disabled until a pre-label predictor is implemented and validated.
         let mut interconnect_frames = Vec::new();
+        let mut restored_gate = None;
+        let mut restored_runtime_state = None;
+        let mut pending_teacher_events = std::collections::BTreeSet::new();
+        let mut pending_placements = std::collections::BTreeMap::new();
         for entry in memory.journal_entries() {
             if let JournalEntry::OpMarker { summary, .. } = entry {
-                if let Some(value) = summary.strip_prefix("handover-sample:") {
-                    match value {
-                        "1" => handover_samples.push(true),
-                        "0" => handover_samples.push(false),
-                        _ => {}
+                if summary == "action-gate:v1:open" {
+                    restored_gate = Some(true);
+                } else if summary.starts_with("action-gate:v1:closed:") {
+                    restored_gate = Some(false);
+                } else if summary.starts_with("action-gate:") {
+                    return Err(AgentError::RestoreMismatch {
+                        detail: "unknown action-gate journal version or state".to_owned(),
+                    });
+                } else if let Some(rest) = summary.strip_prefix("runtime-state:v1:") {
+                    let mut fields = rest.split(':');
+                    let next_op_id = fields.next().and_then(|value| value.parse::<u64>().ok());
+                    let clamp_events = fields.next().and_then(|value| value.parse::<u64>().ok());
+                    let halted = fields.next().and_then(|value| match value {
+                        "0" => Some(false),
+                        "1" => Some(true),
+                        _ => None,
+                    });
+                    if fields.next().is_some() {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed runtime-state checkpoint marker".to_owned(),
+                        });
                     }
-                } else if summary.starts_with("handover-latched:") {
-                    handover_latched = true;
+                    let (Some(next_op_id), Some(clamp_events), Some(halted)) =
+                        (next_op_id, clamp_events, halted)
+                    else {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed runtime-state checkpoint marker".to_owned(),
+                        });
+                    };
+                    restored_runtime_state = Some((next_op_id, clamp_events, halted));
+                } else if let Some(rest) = summary.strip_prefix("teacher-event:v1:intent:") {
+                    let id = rest.split(':').next().unwrap_or_default();
+                    if id.len() != 16 || u64::from_str_radix(id, 16).is_err() {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed teacher event intent".to_owned(),
+                        });
+                    }
+                    if !pending_teacher_events.insert(id.to_owned()) {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "duplicate teacher event intent id in journal".to_owned(),
+                        });
+                    }
+                } else if let Some(rest) = summary.strip_prefix("teacher-event:v1:committed:") {
+                    let id = rest.split(':').next().unwrap_or_default();
+                    if id.len() != 16 || u64::from_str_radix(id, 16).is_err() {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed teacher event completion".to_owned(),
+                        });
+                    }
+                    if !pending_teacher_events.remove(id) {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "teacher event completion has no matching intent".to_owned(),
+                        });
+                    }
+                } else if summary.starts_with("teacher-event:")
+                    || summary.starts_with("signal_teacher ")
+                {
+                    return Err(AgentError::RestoreMismatch {
+                        detail: "legacy or unknown teacher event lacks replay-safe identity; explicit migration is required".to_owned(),
+                    });
+                } else if let Some(rest) = summary.strip_prefix("placement-intent:v1:") {
+                    let Some((transaction_id, detail)) = rest.split_once(':') else {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed placement intent".to_owned(),
+                        });
+                    };
+                    let Some(digest) = detail.split("digest=").nth(1) else {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed placement intent".to_owned(),
+                        });
+                    };
+                    let digest = digest.split(':').next().unwrap_or_default();
+                    if transaction_id.len() != 16
+                        || u64::from_str_radix(transaction_id, 16).is_err()
+                        || digest.len() != 16
+                        || u64::from_str_radix(digest, 16).is_err()
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed placement intent identity or digest".to_owned(),
+                        });
+                    }
+                    if pending_placements
+                        .insert(transaction_id.to_owned(), digest.to_owned())
+                        .is_some()
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "duplicate placement transaction id in journal".to_owned(),
+                        });
+                    }
+                } else if let Some(rest) = summary.strip_prefix("placement-committed:v1:") {
+                    let Some((transaction_id, digest)) = rest.split_once(':') else {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed placement completion".to_owned(),
+                        });
+                    };
+                    if transaction_id.len() != 16
+                        || u64::from_str_radix(transaction_id, 16).is_err()
+                        || digest.len() != 16
+                        || u64::from_str_radix(digest, 16).is_err()
+                    {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "malformed placement completion identity or digest".to_owned(),
+                        });
+                    }
+                    if pending_placements.remove(transaction_id).as_deref() != Some(digest) {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "placement completion has no matching intent or digest"
+                                .to_owned(),
+                        });
+                    }
+                } else if summary.starts_with("placement-") {
+                    return Err(AgentError::RestoreMismatch {
+                        detail: "unknown placement journal version".to_owned(),
+                    });
                 } else if summary.starts_with("c1-input:") {
                     let frame = InterconnectFrame::decode(summary).map_err(|error| {
                         AgentError::RestoreMismatch {
                             detail: format!("invalid C1–C9 journal frame: {error:?}"),
                         }
                     })?;
+                    if frame.teacher_record().is_some() {
+                        return Err(AgentError::RestoreMismatch {
+                            detail: "legacy C1 frame embeds a teacher record without event identity; explicit migration is required".to_owned(),
+                        });
+                    }
                     interconnect_frames.push(frame);
                 }
             }
         }
-        metacognition.restore_handover(handover_samples, handover_latched);
+        if !pending_teacher_events.is_empty() {
+            return Err(AgentError::RestoreMismatch {
+                detail: "checkpoint contains an uncommitted teacher event; refusing partial state"
+                    .to_owned(),
+            });
+        }
+        if !pending_placements.is_empty() {
+            return Err(AgentError::RestoreMismatch {
+                detail: "checkpoint contains an uncommitted placement; refusing partial state"
+                    .to_owned(),
+            });
+        }
+        let runtime_state = if report.session_only {
+            None
+        } else {
+            restored_runtime_state
+        };
+        if !report.session_only && runtime_state.is_none() {
+            report.exact = false;
+            report.notes.push(
+                "checkpoint lacks the versioned supervisor counter/clamp state; restore is non-exact"
+                    .to_owned(),
+            );
+        }
+        if runtime_state.is_some_and(|(_, _, halted)| halted) {
+            return Err(AgentError::RestoreMismatch {
+                detail: "checkpoint records a supervisor halt; explicit halt recovery is required"
+                    .to_owned(),
+            });
+        }
+        let mut metacognition = Metacognition::new(
+            config.habit_clamp,
+            config.reinforcement_delta,
+            config.clamp_burst_threshold,
+        );
+        for (action, value) in model.factor_e().action_logits().iter().copied().enumerate() {
+            if let Ok(action) = u16::try_from(action) {
+                metacognition.restore_habit(action, value);
+            }
+        }
+        if let Some((next_op_id, clamp_events, _)) = runtime_state {
+            metacognition.restore_next_op_id(next_op_id);
+            report.clamp_events = clamp_events;
+        }
+        let action_gate_open = if report.session_only {
+            true
+        } else if let Some(open) = restored_gate {
+            open
+        } else {
+            report.exact = false;
+            report.notes.push(
+                "checkpoint predates versioned action-gate journal state; restored closed (use the explicit host recovery operation after review)"
+                    .to_owned(),
+            );
+            false
+        };
         for frame in &interconnect_frames {
             metacognition.note_engine_step();
             if let Some(record) = frame.teacher_record() {
@@ -605,7 +789,7 @@ impl UnifiedAgent {
             text: TextChannel::new(config.text_alphabet_capacity),
             metacognition,
             interconnect,
-            action_gate_open: true,
+            action_gate_open,
             passive,
             passive_trial,
             passive_step,
@@ -683,21 +867,97 @@ impl UnifiedAgent {
     /// the frozen JSON teacher surface intentionally remains unchanged.
     pub fn place_teacher_knowledge(
         &mut self,
-        kind: super::placement::PlacementKind,
-        key: &[u8],
-        value: &[u8],
+        actor: Actor,
+        request: super::placement::TeacherPlacementRequest,
     ) -> AgentResult<()> {
+        if !matches!(actor, Actor::Teacher | Actor::Metacognition) {
+            return Err(AgentError::Permission {
+                actor,
+                tool: "host_teacher_placement".to_owned(),
+                permission: "teacher_or_metacognition_host",
+            });
+        }
+        self.require_action_gate("host_teacher_placement")?;
+        let limit = super::placement::MAX_PLACEMENT_FIELD_BYTES;
+        if request.key.is_empty()
+            || request.key.len() > limit
+            || request.value.len() > limit
+            || (request.kind == super::placement::PlacementKind::Skill && !request.value.is_empty())
+        {
+            return Err(AgentError::Model(
+                "placement key/value exceeds bounds or skill value must be empty".to_owned(),
+            ));
+        }
         let at_ns = self.memory.tick();
-        super::placement::place(&mut self.layers, kind, key, value, at_ns)?;
-        self.memory.journal_mut().append(JournalEntry::OpMarker {
-            kind: OpMarkerKind::Tool,
-            actor: Actor::Teacher,
+        let digest =
+            crate::memory::fnv1a64(&[request.key.as_slice(), request.value.as_slice()].concat());
+        let transaction_id = crate::memory::fnv1a64(format!("{at_ns}:{digest:016x}").as_bytes());
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
             at_ns,
-            caused_by: None,
-            summary: format!("placement {:?} key_bytes={}", kind, key.len()),
-        })?;
+            None,
+            format!(
+                "placement-intent:v1:{transaction_id:016x}:{:?}:key_bytes={}:value_bytes={}:digest={digest:016x}",
+                request.kind,
+                request.key.len(),
+                request.value.len(),
+            ),
+        )?;
         self.memory.commit()?;
+        super::placement::place(
+            &mut self.layers,
+            request.kind,
+            &request.key,
+            &request.value,
+            at_ns,
+        )?;
         self.layers.commit()?;
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
+            at_ns,
+            None,
+            format!("placement-committed:v1:{transaction_id:016x}:{digest:016x}"),
+        )?;
+        self.memory.commit()?;
+        Ok(())
+    }
+
+    /// Explicit host-only recovery for a closed action gate. This is not part of
+    /// the frozen JSON tool catalog; the metacognition actor must authorize it
+    /// and supply a nonempty, bounded review rationale.
+    pub fn recover_action_gate(&mut self, actor: Actor, rationale: &str) -> AgentResult<()> {
+        self.metacognition.authorize(actor, "replay")?;
+        if rationale.trim().is_empty() || rationale.len() > 128 {
+            return Err(AgentError::Model(
+                "gate recovery rationale must be 1..=128 bytes".to_owned(),
+            ));
+        }
+        if self.action_gate_open {
+            return Ok(());
+        }
+        let at_ns = self.memory.tick();
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
+            at_ns,
+            None,
+            format!("action-gate-recovery:v1:{rationale}"),
+        )?;
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            actor,
+            at_ns,
+            None,
+            "action-gate:v1:open",
+        )?;
+        self.memory.commit()?;
+        self.action_gate_open = true;
         Ok(())
     }
 
@@ -720,6 +980,12 @@ impl UnifiedAgent {
     /// The text channel, mutably.
     pub const fn text_mut(&mut self) -> &mut TextChannel {
         &mut self.text
+    }
+
+    /// Readiness is intentionally unavailable until a validated signed
+    /// pre-label acceptability predictor exists. This is not a learned takeover.
+    pub const fn handover_readiness(&self) -> &'static str {
+        "not_ready: no signed pre-label predictor"
     }
 
     /// The affect state `γ̄`/`γ̂` (design §1 R3).
@@ -823,6 +1089,7 @@ impl UnifiedAgent {
         F: FnMut(&LessonMemory, &PendingStep, &Metacognition) -> Option<i16>,
     {
         self.metacognition.ensure_running()?;
+        self.require_action_gate("run_lesson")?;
         if steps == 0 {
             return Err(AgentError::Model(
                 "a lesson needs at least one step".to_owned(),
@@ -923,8 +1190,7 @@ impl UnifiedAgent {
                     report.reinforcement = Some(delta);
                     outcome.reinforcements += 1;
                 }
-                let teacher_record = self.metacognition.take_teacher_record();
-                self.feed_interconnect(&prepared, teacher_record)?;
+                self.feed_interconnect(&prepared, None)?;
                 if let Some(slot) = tally.get_mut(usize::from(report.action)) {
                     *slot = slot.saturating_add(1);
                 }
@@ -1023,6 +1289,7 @@ impl UnifiedAgent {
     ) -> AgentResult<LessonOutcome> {
         self.authorize(actor, "run_lesson")?;
         self.metacognition.ensure_running()?;
+        self.require_action_gate("run_lesson")?;
         if inputs.len() > 256 {
             return Err(AgentError::Model("lesson block exceeds 256 steps".into()));
         }
@@ -1095,8 +1362,7 @@ impl UnifiedAgent {
             )?;
             let mut report = prepared.pending.step.clone();
             let delta = self.signal_teacher(input.teacher_signal, &report)?;
-            let teacher_record = self.metacognition.take_teacher_record();
-            self.feed_interconnect(&prepared, teacher_record)?;
+            self.feed_interconnect(&prepared, None)?;
             report.teacher = Some(input.teacher_signal);
             report.reinforcement = Some(delta);
             outcome.reinforcements = outcome.reinforcements.saturating_add(1);
@@ -1175,6 +1441,7 @@ impl UnifiedAgent {
         actor: Actor,
     ) -> AgentResult<ProbeBlock> {
         self.authorize(actor, "request_probe")?;
+        self.require_action_gate("request_probe")?;
         let envelope = self.metacognition.emit(
             actor,
             "request_probe",
@@ -1319,9 +1586,25 @@ impl UnifiedAgent {
             world_outcome_override,
             context_override,
         )?;
-        let teacher_record = self.metacognition.take_teacher_record();
-        self.feed_interconnect(&prepared, teacher_record)?;
+        self.feed_interconnect(&prepared, None)?;
         Ok(prepared.pending)
+    }
+
+    fn require_action_gate(&mut self, operation: &str) -> AgentResult<()> {
+        if self.action_gate_open {
+            return Ok(());
+        }
+        let at_ns = self.memory.tick();
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            None,
+            format!("action-gate:v1:closed:refused:{operation}"),
+        )?;
+        self.memory.commit()?;
+        Err(AgentError::ActionGated)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1336,19 +1619,8 @@ impl UnifiedAgent {
         context_override: Option<Vec<u8>>,
     ) -> AgentResult<PreparedLessonStep> {
         self.metacognition.ensure_running()?;
+        self.require_action_gate("step")?;
         let at_ns = self.memory.tick();
-        if !self.action_gate_open {
-            Metacognition::journal_marker(
-                self.memory.journal_mut(),
-                OpMarkerKind::Tool,
-                Actor::Metacognition,
-                at_ns,
-                None,
-                "action gate refused proposed step",
-            )?;
-            self.memory.commit()?;
-            return Err(AgentError::ActionGated);
-        }
         let context = context_override.unwrap_or_else(|| context_bytes(stage));
         // Recall the newest same-context lesson before this active-inference
         // decision. Its recorded valence gently shapes expected precision, the
@@ -1363,50 +1635,114 @@ impl UnifiedAgent {
         let config = self.config.engine_config();
         let observation =
             observation_override.unwrap_or_else(|| self.environment_observation(stage, step));
-        let step_report = {
-            // The engine lives inside this block only (§1 R1). Continuity across
-            // steps is carried by **data** — the previous engine's snapshot — not
-            // by a stored engine, exactly as §5.2 step 5 describes (flush, drop,
-            // recreate, restore). The learner is seeded with the agent's
-            // authoritative evidence and exports it back before the borrow ends
-            // (§1 R2).
-            let mut engine = Engine::new(&mut self.model, config)?;
-            if let Some(snapshot) = self.pending_snapshot.take() {
-                engine.restore_snapshot(&snapshot)?;
-            }
-            self.restore_pending = false;
-            if let Some(evidence) = &self.evidence {
-                engine.learner_mut().restore_evidence(evidence)?;
-            }
-            if let Some(precision) = recall_precision {
-                engine.coupling_mut().set_expected_precision(precision)?;
-            }
-            let step_report = engine.step(usize::from(observation))?;
-            let evidence = engine.learner().export_evidence();
-            engine.flush()?;
-            self.evidence = Some(evidence);
-            // The snapshot is taken before the engine is dropped, so the next
-            // step resumes this exact belief/action/evidence/RNG.
-            let snapshot = engine.snapshot();
-            // The same snapshot supplies the **whole** affect image for `EMST`:
-            // the discrete precisions and the continuous `(t, u, m, P, ℓ)` all
-            // come from the engine that just ran. Keeping only γ̄/γ̂ here would
-            // make a checkpoint reopen the continuous subsystem at its initial
-            // condition, and the resumed run would diverge from the
-            // uninterrupted one on the very next step's γ̂.
-            self.affect.expected = snapshot.expected_precision;
-            self.affect.inferred = snapshot.inferred_precision;
-            self.affect.continuous = snapshot.continuous;
-            self.affect.coupled = true;
-            self.pending_snapshot = Some(snapshot);
-            step_report
-        };
+        // Stage the complete active-inference mutation on detached model/evidence
+        // state. The authoritative model, evidence, affect, snapshot and RNG are
+        // untouched until the proposal and its C1–C9 advisory pass validation.
+        let mut staged_model = self.model.clone();
+        let mut engine = Engine::new(&mut staged_model, config)?;
+        if let Some(snapshot) = self.pending_snapshot.as_ref() {
+            engine.restore_snapshot(snapshot)?;
+        }
+        if let Some(evidence) = &self.evidence {
+            engine.learner_mut().restore_evidence(evidence)?;
+        }
+        if let Some(precision) = recall_precision {
+            engine.coupling_mut().set_expected_precision(precision)?;
+        }
+        let step_report = engine.step(usize::from(observation))?;
+        let staged_evidence = engine.learner().export_evidence();
+        engine.flush()?;
+        let staged_snapshot = engine.snapshot();
+        drop(engine);
+        let evidence_mass = staged_evidence.total_mass();
+        let (meta_output, _) = self
+            .interconnect
+            .preview(
+                &step_report,
+                observation,
+                previous_precision,
+                evidence_mass,
+                None,
+            )
+            .map_err(|error| AgentError::Model(format!("metacognition proposal: {error:?}")))?;
+        let action_index = step_report.action;
+        let distribution_sum = step_report.action_marginal.iter().sum::<f64>();
+        let action_probability = step_report.action_marginal.get(action_index).copied();
+        let ai_allowed = !step_report.action_marginal.is_empty()
+            && step_report
+                .action_marginal
+                .iter()
+                .all(|probability| probability.is_finite() && (0.0..=1.0).contains(probability))
+            && (distribution_sum - 1.0).abs() <= 1e-9
+            && action_index < self.model.n_actions()
+            && action_probability.is_some_and(|p| p > 0.0)
+            && !step_report.g.is_empty()
+            && step_report.g.iter().all(|value| value.is_finite());
+        let continuous = staged_snapshot.continuous;
+        let emotion_allowed = staged_snapshot.expected_precision.is_finite()
+            && staged_snapshot.expected_precision > 0.0
+            && staged_snapshot.inferred_precision.is_finite()
+            && staged_snapshot.inferred_precision > 0.0
+            && step_report.valence.is_finite()
+            && step_report.charge.is_finite()
+            && continuous.t.is_finite()
+            && continuous.u.iter().all(|value| value.is_finite())
+            && continuous.m.iter().all(|value| value.is_finite())
+            && continuous.p.iter().flatten().all(|value| value.is_finite())
+            && continuous.log_likelihood.is_finite();
+        let meta_action = &meta_output.action;
+        let meta_allowed = meta_action.reported_confidence.is_finite()
+            && (0.0..=1.0).contains(&meta_action.reported_confidence)
+            && meta_action.effort.u.is_finite()
+            && meta_action.effort.cost.is_finite()
+            && meta_output.telemetry.alarm_rate.is_finite()
+            && meta_output.telemetry.glr_statistic.is_finite()
+            && meta_output.telemetry.tempo_lambda.is_finite()
+            // ECE is undefined until at least one labeled calibration sample
+            // exists; it is diagnostic telemetry, not an authorization signal.
+            && meta_action.continue_work
+            && !meta_action.effort.stop;
+        if !action_gate_allows(ai_allowed, emotion_allowed, meta_allowed) {
+            let reason = format!(
+                "action-gate:v1:closed:proposal-refused ai={ai_allowed} emotion={emotion_allowed} meta={meta_allowed} continue={} stop={} alarm={} change={}",
+                meta_action.continue_work,
+                meta_action.effort.stop,
+                meta_action.alarmed,
+                meta_action.change_point,
+            );
+            Metacognition::journal_marker(
+                self.memory.journal_mut(),
+                OpMarkerKind::Tool,
+                Actor::Metacognition,
+                at_ns,
+                None,
+                reason,
+            )?;
+            self.memory.commit()?;
+            self.action_gate_open = false;
+            return Err(AgentError::ActionGated);
+        }
+        // Persist the authorization decision before publishing staged model state.
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            None,
+            "action-gate:v1:open",
+        )?;
+        self.memory.commit()?;
+        // The validated staged generation becomes authoritative exactly once.
+        self.model = staged_model;
+        self.evidence = Some(staged_evidence.clone());
+        self.pending_snapshot = Some(staged_snapshot.clone());
+        self.restore_pending = false;
+        self.affect.expected = staged_snapshot.expected_precision;
+        self.affect.inferred = staged_snapshot.inferred_precision;
+        self.affect.continuous = staged_snapshot.continuous;
+        self.affect.coupled = true;
+        self.action_gate_open = true;
         self.apply_engine_step(&step_report);
-        let evidence_mass = self
-            .evidence
-            .as_ref()
-            .map(LearningEvidence::total_mass)
-            .unwrap_or(0.0);
         let action = step_report.action as u16;
         let world_outcome =
             world_outcome_override.unwrap_or_else(|| self.lesson_world(stage, action, step));
@@ -1525,13 +1861,14 @@ impl UnifiedAgent {
             && prepared.pending.step.expected_precision > 0.0
             && prepared.pending.step.valence.is_finite()
             && prepared.pending.step.charge.is_finite();
-        // C9's effort stop is advice about budget, not a veto from the AI or
-        // Emotion channels; gate only malformed metacognitive proposals here.
+        // C9 stop/continue are vetoes; alarm/change-point remain advisory and
+        // are observable in the audit detail, not treated as votes.
         let meta_allowed = action.reported_confidence.is_finite()
             && (0.0..=1.0).contains(&action.reported_confidence)
             && action.effort.u.is_finite()
-            && action.effort.cost.is_finite();
-        self.action_gate_open = ai_allowed && emotion_allowed && meta_allowed;
+            && action.effort.cost.is_finite()
+            && action.continue_work
+            && !action.effort.stop;
         let detail = format!(
             "C1-C9 epoch={} gate={}/{}/{}/{} continue={} alarm={} change={} confidence={:.3} alarm_rate={:.3} glr={:.3} lambda={:.4} ece={:.3} effort={:.3}/{:.3}/stop={} ops={}/{}/{} teacher={}",
             action.epoch,
@@ -1566,31 +1903,6 @@ impl UnifiedAgent {
             Some(prepared.pending.step.episode_key.clone()),
             detail.clone(),
         );
-        if let Some(record) = teacher {
-            let prediction = action.reported_confidence >= 0.5;
-            let correct = prediction == record.z;
-            self.memory.journal_mut().append(JournalEntry::OpMarker {
-                kind: OpMarkerKind::Tool,
-                actor: Actor::Metacognition,
-                at_ns,
-                caused_by: Some(prepared.pending.step.episode_key.clone()),
-                summary: format!("handover-sample:{}", u8::from(correct)),
-            })?;
-            if let Some((samples, correct)) = self
-                .metacognition
-                .observe_handover_prediction(prediction, record.z)
-            {
-                let summary = format!("handover-latched:{correct}/{samples}");
-                Metacognition::journal_marker(
-                    self.memory.journal_mut(),
-                    OpMarkerKind::Tool,
-                    Actor::Metacognition,
-                    at_ns,
-                    Some(prepared.pending.step.episode_key.clone()),
-                    summary,
-                )?;
-            }
-        }
         Metacognition::journal_marker(
             self.memory.journal_mut(),
             OpMarkerKind::Tool,
@@ -1635,7 +1947,76 @@ impl UnifiedAgent {
         if !(-1..=1).contains(&comfort) {
             return Err(AgentError::InvalidTeacherSignal { comfort });
         }
+        self.require_action_gate("signal_teacher")?;
+        let mut identity = step.episode_key.clone();
+        identity.push(comfort as u8);
+        let event_id = crate::memory::fnv1a64(&identity);
+        let expected_intent = format!("teacher-event:v1:intent:{event_id:016x}:{comfort}");
+        let mut unresolved_intent = false;
+        for entry in self.memory.journal_entries() {
+            let JournalEntry::OpMarker {
+                summary, caused_by, ..
+            } = entry
+            else {
+                continue;
+            };
+            if caused_by.as_deref() != Some(step.episode_key.as_slice()) {
+                continue;
+            }
+            if summary.starts_with("signal_teacher ") {
+                return Err(AgentError::TeacherEventConflict {
+                    episode_key: step.episode_key.clone(),
+                });
+            }
+            if summary.as_str() == expected_intent.as_str() {
+                unresolved_intent = true;
+            } else if let Some(rest) = summary.strip_prefix("teacher-event:v1:committed:") {
+                let mut fields = rest.split(':');
+                let stored_id = fields.next().unwrap_or_default();
+                let stored_comfort = fields.next().and_then(|field| field.parse::<i16>().ok());
+                let delta_bits = fields
+                    .next()
+                    .and_then(|field| u64::from_str_radix(field, 16).ok());
+                if stored_id == format!("{event_id:016x}")
+                    && stored_comfort == Some(comfort)
+                    && let Some(bits) = delta_bits
+                {
+                    return Ok(f64::from_bits(bits));
+                }
+                return Err(AgentError::TeacherEventConflict {
+                    episode_key: step.episode_key.clone(),
+                });
+            } else if summary.starts_with("teacher-event:v1:") {
+                return Err(AgentError::TeacherEventConflict {
+                    episode_key: step.episode_key.clone(),
+                });
+            }
+        }
+        if unresolved_intent {
+            return Err(AgentError::TeacherEventConflict {
+                episode_key: step.episode_key.clone(),
+            });
+        }
         let at_ns = self.memory.tick();
+        let gate_was_open = self.action_gate_open;
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Teacher,
+            at_ns,
+            Some(step.episode_key.clone()),
+            format!("teacher-event:v1:intent:{event_id:016x}:{comfort}"),
+        )?;
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            None,
+            "action-gate:v1:closed:teacher-event-in-progress",
+        )?;
+        self.memory.commit()?;
+        self.action_gate_open = false;
         self.metacognition.emit(
             Actor::Teacher,
             "signal_teacher",
@@ -1644,18 +2025,6 @@ impl UnifiedAgent {
             Some(step.episode_key.clone()),
             format!("comfort {comfort:+} action {}", step.action),
         );
-        // The judgement is journaled before it is applied, so a crash cannot lose
-        // the audit of a signal that changed learning.
-        self.memory.journal_mut().append(JournalEntry::OpMarker {
-            kind: OpMarkerKind::Tool,
-            actor: Actor::Teacher,
-            at_ns,
-            caused_by: Some(step.episode_key.clone()),
-            summary: format!(
-                "signal_teacher {comfort:+} action {} stage {}",
-                step.action, step.stage
-            ),
-        })?;
         // The judgment is persisted on the judged record before the automatic
         // core consumes it, so reads and checkpoint/resume see the same event.
         self.memory
@@ -1727,10 +2096,34 @@ impl UnifiedAgent {
                 .practice(format!("habit/{}", step.action).as_bytes(), at_ns)?;
         }
         self.memory.commit()?;
-        if comfort != 0 {
-            let record = super::automatic::teacher_judgement_to_record(comfort, at_ns)?;
-            self.metacognition.queue_teacher_record(record);
-        }
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Teacher,
+            at_ns,
+            Some(step.episode_key.clone()),
+            format!(
+                "teacher-event:v1:committed:{event_id:016x}:{comfort}:{:016x}",
+                applied.to_bits()
+            ),
+        )?;
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Tool,
+            Actor::Metacognition,
+            at_ns,
+            None,
+            if gate_was_open {
+                "action-gate:v1:open"
+            } else {
+                "action-gate:v1:closed:prior-state"
+            },
+        )?;
+        self.memory.commit()?;
+        self.action_gate_open = gate_was_open;
+        // C7 remains unavailable for this schema: the tool carries polarity but
+        // no calibrated teacher error-rate sample or C1 epoch. Do not synthesize
+        // reliability or queue this label for a later unrelated action.
         Ok(applied)
     }
 
@@ -2015,6 +2408,10 @@ impl UnifiedAgent {
     /// `checkpoint`: write every artifact (§6.1) and journal the marker.
     pub fn checkpoint(&mut self, dir: &Path, actor: Actor) -> AgentResult<UnifiedCheckpoint> {
         self.authorize(actor, "checkpoint")?;
+        let manifest_path = dir.join(super::checkpoint::CHECKPOINT_MANIFEST_FILE);
+        if manifest_path.exists() {
+            std::fs::remove_file(&manifest_path)?;
+        }
         let at_ns = self.memory.tick();
         self.layers.export_to(&dir.join("layers"))?;
         let emotion = Some(self.affect.snapshot(self.config.eta, self.config.coupling));
@@ -2024,7 +2421,7 @@ impl UnifiedAgent {
             self.evidence.as_ref(),
             emotion,
             snapshot,
-            self.opened_from.clone(),
+            Some(dir.to_path_buf()),
             &self.config,
         )?;
         checkpoint.write(dir, Some(&mut self.memory))?;
@@ -2033,10 +2430,14 @@ impl UnifiedAgent {
         // exported into the same directory that `resume` reopens. Without this a
         // resumed agent would have the model and the affect loop but an empty
         // notebook, which is not what §6.1 composes.
-        self.memory.commit()?;
-        self.memory.export_to(dir)?;
         if self.text.symbol_count() > 0 {
             self.text.save(&dir.join(MODEL_SYMBOLS_FILE), at_ns)?;
+        } else {
+            match std::fs::remove_file(dir.join(MODEL_SYMBOLS_FILE)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
         }
         self.metacognition.emit(
             actor,
@@ -2046,6 +2447,46 @@ impl UnifiedAgent {
             None,
             format!("artifacts under {}", dir.display()),
         );
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Checkpoint,
+            Actor::Metacognition,
+            at_ns,
+            None,
+            if self.action_gate_open {
+                "action-gate:v1:open"
+            } else {
+                "action-gate:v1:closed:checkpoint"
+            },
+        )?;
+        let runtime_state = format!(
+            "runtime-state:v1:{}:{}:{}",
+            self.metacognition.next_op_id(),
+            self.report.clamp_events,
+            u8::from(self.metacognition.halted().is_some()),
+        );
+        let state_at = self.memory.now_ns();
+        Metacognition::journal_marker(
+            self.memory.journal_mut(),
+            OpMarkerKind::Checkpoint,
+            Actor::Metacognition,
+            state_at,
+            None,
+            runtime_state,
+        )?;
+        self.memory.commit()?;
+        self.memory.export_to(dir)?;
+        if self.memory.stats().stored_traces == 0 {
+            let traces = dir
+                .join(crate::memory::MEMORY_DIR)
+                .join(crate::memory::TRACES_FILE);
+            match std::fs::remove_file(traces) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        write_checkpoint_manifest(dir)?;
         Ok(checkpoint)
     }
 
@@ -2122,6 +2563,7 @@ impl UnifiedAgent {
     /// `reinforce` (metacognition only): the §5.2 procedure on a recorded episode.
     pub fn reinforce(&mut self, key: &[u8], comfort: i16, actor: Actor) -> AgentResult<f64> {
         self.authorize(actor, "reinforce")?;
+        self.require_action_gate("reinforce")?;
         let episode = self
             .memory
             .recall(key)?
@@ -2183,6 +2625,7 @@ impl UnifiedAgent {
     /// `forget` (metacognition only): journaled tombstone (§3.3).
     pub fn forget(&mut self, key: &[u8], actor: Actor) -> AgentResult<bool> {
         self.authorize(actor, "forget")?;
+        self.require_action_gate("forget")?;
         let at_ns = self.memory.tick();
         let removed = self.memory.forget_as(key, TombstoneReason::User, actor)?;
         self.metacognition.emit(
@@ -2209,6 +2652,7 @@ impl UnifiedAgent {
     /// no experience: the episodes are the ones already recorded.
     pub fn replay(&mut self, actor: Actor) -> AgentResult<usize> {
         self.authorize(actor, "replay")?;
+        self.require_action_gate("replay")?;
         let at_ns = self.memory.tick();
         let episodes = self.memory.all_episodes();
         let config = self.config.learning_config();
@@ -2548,6 +2992,10 @@ fn parse_symbol(bytes: &[u8]) -> usize {
     })
 }
 
+fn action_gate_allows(ai_allowed: bool, emotion_allowed: bool, meta_allowed: bool) -> bool {
+    ai_allowed && emotion_allowed && meta_allowed
+}
+
 fn validate_config(config: &UnifiedConfig) -> AgentResult<()> {
     config
         .validate()
@@ -2563,4 +3011,62 @@ pub fn lesson_engine_config(config: &UnifiedConfig) -> EngineConfig {
 /// The lesson's learning configuration, explicitly (design §2).
 pub fn lesson_learning_config(config: &UnifiedConfig) -> LearningConfig {
     config.learning_config()
+}
+
+#[cfg(test)]
+mod gate_checkpoint_tests {
+    use super::*;
+
+    #[test]
+    fn each_proposal_channel_can_veto_the_precommit_gate() {
+        assert!(action_gate_allows(true, true, true));
+        assert!(!action_gate_allows(false, true, true));
+        assert!(!action_gate_allows(true, false, true));
+        assert!(!action_gate_allows(true, true, false));
+    }
+
+    #[test]
+    fn closed_action_gate_survives_checkpoint_until_explicit_host_recovery() {
+        let root = std::env::temp_dir().join(format!("soul-closed-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut agent = UnifiedAgent::new().unwrap();
+        agent.action_gate_open = false;
+        agent.checkpoint(&root, Actor::Metacognition).unwrap();
+        drop(agent);
+
+        let mut resumed = UnifiedAgent::resume(&root, UnifiedConfig::default(), false).unwrap();
+        assert!(!resumed.action_gate_open);
+        let factors_before = resumed.model_weights();
+        let affect_before = *resumed.affect();
+        let episodes_before = resumed.memory().stats().episodes;
+        let layers_before = resumed.layers().digest();
+        let epochs_before = resumed.metacognition().engine_stepped_count();
+        let journal_before = resumed.journal().len();
+        assert!(matches!(
+            resumed.prepare_step(0, 0, 0),
+            Err(AgentError::ActionGated)
+        ));
+        assert_eq!(resumed.model_weights(), factors_before);
+        assert_eq!(*resumed.affect(), affect_before);
+        assert_eq!(resumed.memory().stats().episodes, episodes_before);
+        assert_eq!(resumed.layers().digest(), layers_before);
+        assert_eq!(
+            resumed.metacognition().engine_stepped_count(),
+            epochs_before
+        );
+        assert_eq!(resumed.journal().len(), journal_before + 1);
+        assert!(
+            resumed
+                .recover_action_gate(Actor::Teacher, "reviewed")
+                .is_err()
+        );
+        resumed
+            .recover_action_gate(Actor::Metacognition, "reviewed and reset")
+            .unwrap();
+        assert!(resumed.action_gate_open);
+        resumed.prepare_step(0, resumed.next_trial(), 0).unwrap();
+        assert!(resumed.action_gate_open);
+        drop(resumed);
+        let _ = std::fs::remove_dir_all(root);
+    }
 }

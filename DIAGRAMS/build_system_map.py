@@ -293,9 +293,9 @@ def p6():
     b.append(box(40, 340, 1520, 92, "SOLID = WIRED TODAY",
                  ["runtime → active inference → emotion; runtime → memory; runtime → text; runtime → rule supervisor"],
                  "runtime", ts=16, ls=15))
-    b.append(box(40, 456, 1520, 120, "DASHED = THE WORK OF FULL INTERCONNECTION",
-                 ["teacher LLM → tool schema; rule supervisor → meta-cognition engine; engine → teacher feedback",
-                  "legacy runtime → unified runtime; outcome-level judgement instead of single-step reward"],
+    b.append(box(40, 456, 1520, 120, "DASHED = ABSENT OR DEFERRED",
+                 ["external teacher LLM and signed pre-label handover predictor are not implemented",
+                  "C7 reliability admission is withheld; passive text is not claimed to feed C1–C9"],
                  "missing", ts=16, ls=15, lh=27))
     return panel("HOW THE APIs CONNECT", "source-checked edges only", "".join(b), 610, 6)
 
@@ -320,7 +320,7 @@ def p7():
         ("1  MAP", ["teacher maps every tool", "and memory by hand"]),
         ("2  APPRENTICE", ["engine predicts;", "teacher ignores at first"]),
         ("3  TRAIN", ["correct reinforced,", "wrong corrected"]),
-        ("4  HANDOVER", ["accuracy 90–100%", "→ engine takes over"]),
+        ("4  HANDOVER", ["not ready:", "predictor absent"]),
         ("5  SCHOOL", ["freeze core, then", "human courses,", "continual learning"]),
     ]
     for i, (t, d) in enumerate(stages):
@@ -328,7 +328,7 @@ def p7():
         b.append(box(x, 470, 286, 130, t, d, "teacher" if i > 2 else "data", ts=15, ls=13, lh=23))
         if i:
             b.append(arrow(x - 20, 535, x, 535, "a"))
-    return panel("TEACHER MAP AND GROWTH PATH", "13 frozen tools · staged handover",
+    return panel("TEACHER MAP AND GROWTH PATH", "13 frozen tools · handover not ready",
                  "".join(b), 640, 7)
 
 
@@ -336,7 +336,7 @@ def p7():
 def p8():
     b = []
     b.append(box(40, 24, 1520, 100, "TEACHER  ·  external LLM  ·  not part of the architecture",
-                 ["judges one specific action (reward / punish)   ·   places knowledge in memory   ·   trains metacognition only later"],
+                 ["toy callback only; no external LLM   ·   keyed judgement   ·   typed placement is host-only"],
                  "teacher", ts=17, ls=14))
     b.append(arrow(390, 124, 390, 176, "a", "comfort / judgement"))
     b.append(arrow(1220, 124, 1220, 176, "a", "knowledge placement"))
@@ -352,16 +352,16 @@ def p8():
                  ["perceive → plan → score G → select → act → learn", "teacher never writes A / B / C / D / E or γ",
                   "minimises free energy; emotion sets how sharply"], "active", ts=17, ls=14, lh=28))
     b.append(box(1080, 386, 480, 190, "META-COGNITION",
-                 ["its actions are shaped by active inference", "learns memory placement later",
-                  "takes over only after handover"], "meta", ts=17, ls=14, lh=28))
-    b.append(arrow(1040, 480, 1080, 480, "bad", "enforces", C["bad"], dash=True))
+                 ["lesson/probe C1–C9 is replayed", "pre-commit gate: stop/continue veto",
+                  "handover not ready; no learned placement"], "meta", ts=17, ls=14, lh=28))
+    b.append(arrow(1040, 480, 1080, 480, "a", "pre-commit gate", C["arrow"]))
     b.append(poly([(1560, 124), (1580, 124), (1580, 560), (1560, 560)], "bad", C["bad"], 1.8, True))
     b.append(text(1180, 548, "teacher ↔ metacognition: after autonomy only", 13, C["muted"], mono=True))
     b.append(box(40, 604, 1520, 82, "THE CHAIN",
                  ["teacher judges an action → Emotion shapes Active Inference → Active Inference constrains metacognition actions"],
                  "runtime", ts=16, ls=15))
-    return panel("TARGET FLOW — HOW THE CHILD IS MEANT TO WORK",
-                 "your topology · solid = intended path · dashed = later / indirect",
+    return panel("RUNTIME FLOW — IMPLEMENTED AND DEFERRED EDGES",
+                 "solid = connected in current runtime · dashed = absent or deferred",
                  "".join(b), 720, 8)
 
 
@@ -393,7 +393,7 @@ def p9():
     b.append(poly([(640, 430), (760, 430), (760, 480)], "bad", C["bad"], 1.8, True))
     b.append(text(660, 420, "learned later", 12.5, C["muted"], mono=True))
     b.append(box(40, 542, 1520, 70, "WHY IT IS PERSISTED",
-                 ["an unforgettable lesson is one written to the right layer under the right owner, not a larger corpus"],
+                 ["stores have layer-specific bounded retention; recall is not a permanence guarantee"],
                  "runtime", ts=16, ls=15))
     return panel("MEMORY PLACEMENT — TEACHER NOW, METACOGNITION LATER",
                  "hierarchical persistence · placement itself becomes a learned act",
@@ -435,8 +435,8 @@ def agi_system():
                   "C1–C9 engine: belief · estimate · alarm · confidence · effort",
                   "its actions are shaped by active inference"],
                  "meta", ts=16, ls=14, lh=30))
-    b.append(box(80, 1000, 800, 100, "HANDOVER GATE  ·  90–100% accuracy",
-                 ["the teacher reaches the engine only after this latch closes"],
+    b.append(box(80, 1000, 800, 100, "HANDOVER  ·  NOT READY",
+                 ["no signed pre-label acceptability predictor; no production latch"],
                  "runtime", ts=15, ls=14, lh=26))
     b.append(box(80, 1160, 800, 110, "INPUT DOOR  ·  text perception",
                  ["opaque bytes → permanent symbol id", "no tokenizer, no alphabet, no images"],
@@ -453,8 +453,8 @@ def agi_system():
                   "one door: MemoryLayers",
                   "right layer, not a bigger corpus"],
                  "memory", ts=16, ls=14, lh=90))
-    b.append(box(1050, 1060, 480, 150, "LATER  ·  META-COGNITION",
-                 ["learns where to put knowledge", "then takes over placement and action"],
+    b.append(box(1050, 1060, 480, 150, "DEFERRED  ·  META-COGNITION",
+                 ["no learned placement policy", "readiness remains disabled"],
                  "meta", ts=15, ls=14, lh=30))
 
     # ---- the designed chain
@@ -469,9 +469,9 @@ def agi_system():
     # ---- the one gated, delayed edge
     b.append(poly([(880, 80), (980, 80), (980, 835), (880, 835)],
                   "bad", C["bad"], 1.6, True))
-    b.append(text(890, 824, "after handover", 12.5, C["muted"], mono=True))
+    b.append(text(890, 824, "disabled: predictor missing", 12.5, C["muted"], mono=True))
 
-    return panel("UNIFIED AGI SYSTEM",
+    return panel("UNIFIED RUNTIME — CURRENT BOUNDARIES",
                  "external teacher · one core emotion · automatic active inference · downstream metacognition · hierarchical memory",
                  "".join(b), 1320, 10)
 
@@ -524,9 +524,8 @@ def page(panels, standalone=False):
                 '<div class="meta">source-only map · solid = wired · dashed = not built / not wired'
                 " · DIAGRAMS/build_system_map.py</div>"
                 f'<div class="legend">{LEGEND}</div></header>')
-    foot = ("<footer>Every name here is a real subsystem or a real part of one, read from the source. "
-            "The teacher, the learning loop for meta-cognition and the handover are shown as missing because "
-            "they are not in the code yet.</footer>")
+    foot = ("<footer>Every name here is a real subsystem or part of one, read from source. "
+            "The external teacher LLM, C7 reliability admission, signed handover predictor, and learned placement policy are absent or deferred; dashed edges mark these boundaries.</footer>")
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             f"<title>Soul system map</title><style>{CSS}</style></head><body>{head}{body}{foot}</body></html>")
 
@@ -534,21 +533,22 @@ def page(panels, standalone=False):
 AGI_LEGEND = (
     '<span><i class="key-block"></i>the child (charcoal = runtime)</span>'
     '<span><i class="key-line"></i>designed chain</span>'
-    '<span><i class="key-line dash"></i>gated / only after handover</span>'
+    '<span><i class="key-line dash"></i>absent or deferred</span>'
 )
 
 
 def agi_page():
-    head = ("<header><h1>Soul — one unified AGI system</h1>"
+    head = ("<header><h1>Soul — one unified runtime</h1>"
             '<div class="meta">the whole child as a single system · the teacher is outside it · '
             "plain-language topology · DIAGRAMS/build_system_map.py</div>"
             f'<div class="legend">{AGI_LEGEND}</div></header>')
     foot = ("<footer>One child system, built from its real subsystems. The teacher is outside: it judges "
             "one action; typed placement stays behind the MemoryLayers host door; it cannot write drives or precision. "
             "Emotion drives active inference, which stays automatic; active inference shapes metacognition. "
-            "Direct teacher access to metacognition is latched until 90–100% accuracy.</footer>")
+            "C7 reliability is withheld without calibration data, and handover is not ready because no signed pre-label predictor exists. "
+            "Memory retention is layer-bounded, not permanent.</footer>")
     return ("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-            f"<title>Soul — unified AGI system</title><style>{CSS}</style></head>"
+            f"<title>Soul — unified runtime</title><style>{CSS}</style></head>"
             f"<body>{head}{AGI[0]}{foot}</body></html>")
 
 

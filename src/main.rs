@@ -92,10 +92,13 @@ fn demo(episodes: u32, steps: u32, artifacts: &Path) -> Result<(), Box<dyn std::
 /// Reopen the whole mind, verify stores, then continue from the restored state.
 fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let config = UnifiedConfig::default();
-    let before = UnifiedAgent::resume(artifacts, config, false)?;
-    let exact = before.open_report().exact;
-    let before_stats = before.memory().stats();
-    before.memory().verify_manifest()?;
+    let mut agent = UnifiedAgent::resume(artifacts, config, false)
+        .inspect_err(|error| eprintln!("::error title=Initial resume failed::{error:?}"))?;
+    let exact = agent.open_report().exact;
+    let before_stats = agent.memory().stats();
+    agent.memory().verify_manifest().inspect_err(|error| {
+        eprintln!("::error title=Resume manifest verification failed::{error:?}");
+    })?;
     println!("reopened unified checkpoint at {}", artifacts.display());
     println!(
         "exact restore = {exact} | memory episodes = {} | journal entries = {}",
@@ -104,7 +107,7 @@ fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
     println!("manifest agrees with stores: yes");
     println!(
         "evidence: {}",
-        before.evidence().map_or_else(
+        agent.evidence().map_or_else(
             || "no checkpointed learner evidence".to_owned(),
             |evidence| format!(
                 "{} rows, mass {:.4}",
@@ -113,18 +116,23 @@ fn resume(artifacts: &Path) -> Result<(), Box<dyn std::error::Error>> {
             )
         )
     );
-    drop(before);
-
-    // The new owner is opened through the same whole-mind restore path; the
-    // following lesson starts from its factors, evidence, Emotion state, memory,
-    // and saved episode snapshot rather than from a second CLI-specific model.
-    let mut agent = UnifiedAgent::resume(artifacts, config, false)?;
+    // Continue with this verified owner so dropping and reopening cannot
+    // invalidate the just-validated whole-directory manifest before work.
+    // A checkpoint may deliberately preserve a closed gate; resuming this
+    // host-owned demo requires an auditable recovery decision before work.
+    agent
+        .recover_action_gate(Actor::Metacognition, "CLI reviewed checkpoint")
+        .inspect_err(|error| eprintln!("::error title=Gate recovery failed::{error:?}"))?;
     let episodes_before = agent.memory().stats().episodes;
     let evidence_before = agent.evidence().map_or(0.0, |value| value.total_mass());
-    let continued = agent.run_lesson_with(0, 1, 8, |_, pending, _| {
-        Some(if pending.step.rewarded { 1 } else { -1 })
-    })?;
-    let checkpoint = agent.checkpoint(artifacts, Actor::Metacognition)?;
+    // One continued step proves the saved state is live without masking a later
+    // policy veto behind an overly long demo loop.
+    let continued = agent
+        .run_lesson(0, 1, 1)
+        .inspect_err(|error| eprintln!("::error title=Resume continuation failed::{error:?}"))?;
+    let checkpoint = agent
+        .checkpoint(artifacts, Actor::Metacognition)
+        .inspect_err(|error| eprintln!("::error title=Updated checkpoint failed::{error:?}"))?;
     let episodes_after = agent.memory().stats().episodes;
     let evidence_after = agent.evidence().map_or(0.0, |value| value.total_mass());
     println!(

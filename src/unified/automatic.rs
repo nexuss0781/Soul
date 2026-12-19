@@ -7,27 +7,12 @@ use active_inference::continuous::{Engine as EmotionEngine, Record};
 use super::agent::AffectState;
 use super::config::UnifiedConfig;
 use super::error::{AgentError, AgentResult};
-use crate::meta_cognition::teacher::{TeacherRecord, Timestamp};
 
 /// A teacher's scalar observation after the Emotion filter update.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TeacherEmotion {
     pub charge: f64,
     pub clamp_events: u64,
-}
-
-/// Convert one validated comfort judgement into C7's exact five-field record.
-pub(crate) fn teacher_judgement_to_record(comfort: i16, at_ns: u64) -> AgentResult<TeacherRecord> {
-    if !(-1..=1).contains(&comfort) {
-        return Err(AgentError::InvalidTeacherSignal { comfort });
-    }
-    Ok(TeacherRecord {
-        z: comfort > 0,
-        e: 1.0 - f64::from(comfort.clamp(0, 1)),
-        n: 1,
-        timing: Timestamp::new(at_ns),
-        supplies_confidence: false,
-    })
 }
 
 /// Deliver the teacher's scalar judgement to the owned Emotion state. The

@@ -56,6 +56,11 @@ pub enum AgentError {
         /// The offending value.
         comfort: i16,
     },
+    /// A teacher attempted a duplicate or conflicting correction for an episode.
+    TeacherEventConflict {
+        /// The already-judged episode key.
+        episode_key: Vec<u8>,
+    },
     /// A restore refused an artifact that does not belong to this agent.
     RestoreMismatch {
         /// What disagreed.
@@ -79,6 +84,7 @@ impl AgentError {
             Self::ActionGated => "agent.action_gated",
             Self::Halted(reason) => reason.code(),
             Self::InvalidTeacherSignal { .. } => "agent.invalid_teacher_signal",
+            Self::TeacherEventConflict { .. } => "agent.teacher_event_conflict",
             Self::RestoreMismatch { .. } => "agent.restore_mismatch",
             Self::Memory(error) => error.code(),
             Self::Model(_) => "agent.model",
@@ -134,6 +140,11 @@ impl fmt::Display for AgentError {
             Self::InvalidTeacherSignal { comfort } => {
                 write!(f, "teacher signal {comfort} is not in {{-1, 0, +1}}")
             }
+            Self::TeacherEventConflict { episode_key } => write!(
+                f,
+                "teacher correction for episode {} is duplicate, conflicting, or incomplete",
+                String::from_utf8_lossy(episode_key)
+            ),
             Self::RestoreMismatch { detail } => write!(f, "restore refused: {detail}"),
             Self::Memory(error) => write!(f, "memory: {error}"),
             Self::Model(detail) => write!(f, "model: {detail}"),

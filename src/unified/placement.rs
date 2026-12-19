@@ -15,6 +15,21 @@ pub enum PlacementKind {
     CurrentTask,
 }
 
+/// Typed request accepted only by the embedding host, never by a JSON tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TeacherPlacementRequest {
+    /// Named destination layer.
+    pub kind: PlacementKind,
+    /// Stable nonempty key, at most [`MAX_PLACEMENT_FIELD_BYTES`].
+    pub key: Vec<u8>,
+    /// Opaque value, at most [`MAX_PLACEMENT_FIELD_BYTES`]. For `Skill`, this
+    /// must be empty because the layer stores practice strength, not a procedure.
+    pub value: Vec<u8>,
+}
+
+/// Bound for each caller-controlled placement field.
+pub const MAX_PLACEMENT_FIELD_BYTES: usize = 4096;
+
 /// Route a teacher-declared item to exactly one named memory layer.
 pub(crate) fn place(
     layers: &mut MemoryLayers,

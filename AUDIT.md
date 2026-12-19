@@ -1,130 +1,78 @@
-# HARTNESS unified-runtime follow-up — final implementation audit
+# Unified runtime continuity and teacher-readiness audit
 
-**Date:** 2026-12-18
-**Branch:** `arena/33c02dc1-soul` (branched from merged PR #53, `db9174d`)
-**Scope:** C1–C9 interconnect, five-field teacher records, MemoryLayers placement, action gate, handover latch, checkpoint/resume, recall-before-step parity, and production host selection.
-**Validation policy:** no local builds or tests were run. `git diff --check` was run; GitHub Actions formatting, lint, and test workflows are the code validation authority.
-**Surface/dependency constraints:** all 13 teacher tool names/schemas remain frozen; no new dependency; no edits to `Emotion/`, active-inference algorithm files, or metacognition math files.
+**Date:** 2026-12-18 UTC
+**Base:** `main` at `0e2254cf4fdee5e539918bddd90d3e902f7eab19` (merged PR #54)
+**Scope:** F1–F8 from the supplied engineering closure report. This file records implementation boundaries and validation status for the current follow-up; green checks on PR #54 are historical evidence only.
 
----
+## Decision
 
-## 1. Final verdict
+The earlier audit overstated pre-effect gating, handover accuracy, C7 teacher-record semantics, and whole-mind exactness. Those claims are withdrawn. The production CLI and frozen dispatcher use `UnifiedAgent`; public `SoulModel` remains an intentionally retained compatibility implementation and is not evidence of a second production host.
 
-The seven requested HARTNESS breaks are integrated through `UnifiedAgent`, and the two previously open follow-ups are closed: the production CLI now uses `UnifiedAgent`, and its simulated teacher judgements enter the same Emotion-first path as the teacher tool adapter. C1–C9 state persists across lesson/probe operations and is reconstructed from journaled input frames on resume. The single production checkpoint contains the model, learner evidence, Emotion state, episode snapshot, config, lesson notebook, symbols, and all four MemoryLayers stores.
+The following are deliberately **not represented as completed**:
 
-`SoulModel` remains a source-compatible library API for existing Lesson L callers and contract tests. It is no longer the executable host or a teacher-tool host; its historical simulated feedback semantics are explicitly scoped to that compatibility API. The production CLI and frozen tool dispatcher share `UnifiedAgent`.
+1. **Handover readiness (F2): `not_ready`.** There is no valid signed pre-label predictor for action acceptability. C6 confidence is not used as a binary prediction, legacy accuracy markers are ignored, and no production latch/takeover can occur.
+2. **C7 teacher reliability (F4): deferred.** The frozen teacher interface reports polarity but not a calibrated error rate, calibration sample size, or C1 arrival epoch. The host does not synthesize those values or pass the judgment to C7. The 13 JSON tool names and schemas remain unchanged.
+3. **External teacher LLM and automatic placement learning: future integration.** Typed placement is host-only. No LLM is attached, and no metacognitive placement learner is implemented.
 
-| Finding | Final state | Evidence in source/tests |
+These are precise scope decisions, not inferred success claims. A request to have the external LLM emit placement JSON would require an explicit change to the frozen catalog contract.
+
+## Implemented corrections
+
+### F1 — pre-commit action gate
+
+- Active-inference execution is staged against a detached model copy, copied evidence, and the saved engine snapshot. Staging carries its RNG and affect state; rejection leaves the authoritative factors, evidence, affect, snapshot, RNG, episode store, and layers untouched.
+- C1–C9 is previewed from replayed input frames before publication of the staged action. The validator checks the selected-action distribution, G values, precision/continuous affect scalars, and C1–C9 confidence/effort telemetry.
+- Policy: C9 `continue_work=false` or `effort.stop=true` vetoes the proposed step; a C4 alarm or change-point is advisory and recorded, not a vote. Teacher signals do not write A–E or precision directly.
+- Rejection records a refusal marker and clock advancement only, closes the persistent action gate, and returns `ActionGated`. Gate state is restored from versioned journal markers. Old checkpoints without a gate marker restore closed and non-exact. Recovery is a separate host API requiring the metacognition actor and a bounded rationale; it is not a JSON tool.
+- The same open-gate check precedes lessons, explicit steps, probes, placements, teacher signals, reinforcement, forget, and replay. Existing actor permissions remain independent.
+
+The gate covers the model's simulated action/learning effects; the repository has no physical actuator. Post-validation I/O failures across separate stores are not rolled back in memory. The checkpoint commit marker prevents such mixed files from being reported exact on a later restore; see F6.
+
+### F3 — teacher-event attribution and retry behavior
+
+- A correction is anchored to its judged episode key. A deterministic event identity is derived from that key and the signed comfort value.
+- An identical committed retry returns its prior delta without repeating Emotion or habit updates. A conflicting correction for the same episode is refused; no implicit revision policy is installed. Different episode keys can be judged out of order.
+- The journal records an intent before applying state changes and a completion marker after them. An unresolved intent, orphan completion, legacy signal without replay-safe identity, or legacy C1 frame carrying an unkeyed teacher record fails restore closed. The gate stays closed if event application exits after intent.
+- Neutral judgments remain auditable but do not create C7 labels. Since C7 reliability semantics are deferred (F4), accepted teacher events currently update the judged episode, Emotion, and bounded habit path only; they are **not** moved to a later unrelated C1 epoch.
+
+A crash after intent is fail-closed rather than automatically rolled back/replayed. Recovery/transactional replay of a partially applied teacher event remains a deferred engineering item; do not call that crash window solved.
+
+### F5 — typed host placement
+
+- `TeacherPlacementRequest` is a host integration API, not a JSON tool. Only `Teacher` and `Metacognition` actors are accepted; fields are limited to 4096 bytes, keys must be nonempty, and skill values must be empty because the procedural layer stores practice strength, not a descriptive procedure.
+- Intent and commit markers are attributed in the lesson journal. Skill readback returns the current strength's exact f64 bits. Temporary and current-task items use their bounded native stores and remain subject to eviction/retention.
+- The tool catalog remains the frozen 13 names/schemas. The adapter does not grant a teacher LLM access until an embedding host explicitly calls it.
+
+## Checkpoint exactness (F6)
+
+- `UNIFIED-CHECKPOINT.v1` is written last and contains a sorted recursive inventory of relative file paths, sizes, and checksums for model, learner evidence, Emotion, snapshot, config, notebook, symbols, and all layer stores. Resume validates it after parsing core artifacts and before constructing the agent.
+- Missing manifest means legacy/non-exact restore. A manifest mismatch, symlink, unknown journal version, incomplete teacher event, or incompatible legacy embedded C7 frame is rejected or explicitly marked non-exact; it cannot silently report exact.
+- The checkpoint journal includes gate state, operation-id counter, clamp count, and event lifecycle. Active-inference and C1–C9 state is replayed from exact-bit journal frames. Habit state is reconstructed from factor E. Envelope history is intentionally transient; the next operation id is restored.
+- Files are written independently and the manifest acts as the final commit marker. This does not retain a previous generation and does not make every multi-store write atomic. An interrupted write may require restore from backup or explicit non-exact recovery. Exactness means the manifest-verified artifacts and listed future-decision state agree; it is not a claim that arbitrary host side effects are transactional.
+
+### F7 — legacy boundary
+
+`SoulModel` and `PracticeOptions` remain source-compatible. Their historical outcome/feedback semantics, ablations, and artifacts do not implement the unified Emotion-first teacher path, the staged action gate, C1–C9 replay, or the unified manifest. They are not used by `src/main.rs` or the frozen tool dispatcher. No semantic migration or deletion was made.
+
+### F8 — documented topology
+
+README, this audit, `SPECS/INTERCONNECTION.md`, and the generated diagram sources distinguish implemented runtime paths, the host-only placement door, retained legacy APIs, and the not-ready/deferred teacher and handover paths. Storage is bounded; no memory is described as permanent or unforgettable.
+
+## Acceptance matrix
+
+| Claim | Evidence/implementation | Status |
 |---|---|---|
-| C1–C9 was unwired | Connected to active-inference lesson, probe, and explicit-step flows; replayable input frames are journaled and restored | `src/interconnect/mod.rs`; `UnifiedAgent::feed_interconnect`; `interconnect_step_wakes_metacognition_and_resumes_from_its_journal` |
-| Teacher signal did not create a C7 record | Adapter creates the exact five-field `TeacherRecord`; records are consumed by the same C1–C9 epoch | `unified::automatic::teacher_judgement_to_record`; `teacher_signal_produces_teacher_record` |
-| Placement was absent/incomplete | All five placement kinds route through `MemoryLayers` and have readback appropriate to each layer | `src/unified/placement.rs`; `src/memory/layers.rs`; placement checkpoint/resume assertions |
-| Action gate absent | Invalid AI, Emotion, or metacognitive proposals are refused before the proposed step is committed | `action_gate_open`; `AgentError::ActionGated`; journaled refusal path |
-| Handover absent | Rolling latest 64 non-neutral predictions; latch at 58 correct; transition/sample journaled and restored | `Metacognition::observe_handover_prediction`; threshold unit test; restore from journal |
-| Layer stores omitted from checkpoint | `MemoryLayers::export_to` writes a detached checkpoint image; resume reopens the four native stores | `UnifiedAgent::checkpoint` / `resume`; checkpoint/resume placement test |
-| Recall did not shape the next step | Latest same-context lesson is recalled before `Engine::step`, then M-14 precision modulation is applied | `prepare_step_inputs_raw`; `lesson_recall_is_attached_before_the_next_same_context_step` |
-| Two production hosts / split CLI path | CLI `demo`, `resume`, and `recall` all use `UnifiedAgent`; `SoulModel` is compatibility-only | `src/main.rs`; crate/type documentation; CI demo-then-resume workflow |
-| Outcome/teacher conflation in the CLI | CLI simulation labels its feedback source explicitly and passes it through the Emotion-first teacher adapter; no separate CLI-side factor-E path | `src/main.rs`; `UnifiedAgent::signal_teacher` |
+| CLI and frozen dispatcher share one unified production host | `src/main.rs`, `src/unified/tools.rs` | Implemented; legacy API remains explicitly separate |
+| Candidate action is staged and gate checked before publish | detached candidate in `src/unified/agent.rs`; C1–C9 `Interconnect::preview` | Implemented; cross-store failure rollback is not atomic |
+| Gate survives restart and requires explicit recovery | versioned gate markers, closed restore behavior, host recovery method | Implemented; targeted CI test added |
+| Teacher event stays on its episode and identical retry is idempotent | intent/commit journal markers and duplicate/conflict handling; regression test for unresolved-intent checkpoint restore | Implemented for completed events; recovery after intent is fail-closed, not automatic replay |
+| C7 reliability/polarity/timing are truthful | no polarity-to-error-rate conversion; C7 withheld absent calibration fields | Deferred pending a valid teacher reliability contract |
+| Handover accuracy is meaningful | production predictor and latch disabled; status is `not_ready` | Deferred pending signed pre-label predictor and validation data |
+| Five placement kinds have real host semantics | bounded authorized adapter + native readback; regression test for unresolved-intent checkpoint restore | Implemented; no teacher JSON placement tool; recovery after intent is fail-closed |
+| Resume cannot silently label mixed artifacts exact | recursive manifest validation, runtime marker, gate state, replayed frames | Implemented; incomplete atomic publication may yield explicit non-exact/error |
+| Legacy `SoulModel` boundary is honest | README/API docs and no production dispatch | Implemented |
+| Diagram and docs match the runtime | generator executed; generated HTML checked for stale handover claims | Updated; Python syntax and diff whitespace checks pass, Rust/CI validation pending |
 
-There are **no unresolved implementation breaks** in the accepted scope below. Decisions D-1 through D-4 are recorded in this file and `SPECS/INTERCONNECTION.md`.
+## Validation record for this follow-up
 
----
-
-## 2. Locked decisions and boundaries
-
-- **D-1 — one production host:** `UnifiedAgent` is the single executable and teacher-tool host. `SoulModel` stays source-compatible so its existing public Lesson L behavior and tests are not deleted or weakened; it is not used by the CLI and is not an alternate tool endpoint.
-- **D-2 — reward path:** select Emotion-first with bounded habit-E reinforcement downstream. A judgment shapes Emotion, then the resulting comfort signal may update E; teachers still cannot write A/B/C/D/E, precision, or raw habit values.
-- **D-3 — placement:** typed host placement writes go only through `MemoryLayers`. The external JSON catalog stays at the frozen 13 names and gains no schema fields. This is the authorized integration boundary, not an open implementation defect.
-- **D-4 — handover:** a sample is a non-neutral teacher-labelled C1–C9 prediction; `reported_confidence >= 0.5` predicts true. Use the rolling latest 64 samples, latch at 58 correct, and journal the transition once.
-- **No dependency/pillar changes:** handwritten journal-frame encoding is used. `Emotion/`, active-inference algorithm files, and metacognition math remain untouched.
-
-The frozen JSON surface remains exactly: `perceive_text`, `observe_passive`, `run_lesson`, `signal_teacher`, `request_probe`, `recall_context`, `recall_by_key`, `memory_health`, `checkpoint`, `resume`, `reinforce`, `forget`, `replay`.
-
----
-
-## 3. Runtime and causal flow
-
-Production path:
-
-```text
-CLI / frozen tool dispatcher
-              │
-              ▼
-       UnifiedAgent (owner)
-        ├─ teacher judgement → Emotion adapter → shaped affect → bounded E update
-        ├─ active-inference step → C1–C9 adapter → gate / telemetry / effort
-        ├─ recall-before-step → precision modulation → next active-inference step
-        ├─ placement door → MemoryLayers (all writes and readback)
-        └─ whole-mind checkpoint + journal-replayed C1–C9 state
-```
-
-`src/main.rs` now opens or resumes `UnifiedAgent` for all three CLI commands. Its demonstration teacher is explicitly a deterministic toy simulation that judges the observed consequence; it calls `run_lesson_with`, so that signal takes the production Emotion-first path rather than directly modifying the model. Real external teacher use remains through the same 13 tool schemas.
-
-`SoulModel` and `PracticeOptions` remain available to avoid breaking existing integrations. Their historical Lesson L field semantics are scoped to that compatibility API; no production command or teacher tool dispatches through them.
-
----
-
-## 4. C1–C9 continuity and checkpoint lifecycle
-
-`InterconnectFrame` is a compact, versioned journal record containing the exact four-bin log-evidence vector, residual, observation, precision increment, and optional five-field teacher record. Floating-point values are stored by their bit patterns, not rounded decimal renderings.
-
-Each C1–C9 step appends its input frame to the lesson journal. `UnifiedAgent::assemble` parses frames in journal order, reconstructs the engine by replay, and restores the supervisor's engine-step and teacher-record counters. Therefore state is continuous across lesson, probe, and explicit-step calls, and a whole-mind checkpoint resumes the same C1–C9 trajectory without adding a separate state file or dependency. Invalid frame versions or malformed frames fail restore closed.
-
-The active-inference `Engine`/`Learner` ownership rule is unchanged: they are still operation-scoped borrows. Only serializable input evidence is retained.
-
----
-
-## 5. Placement behavior
-
-All kinds use `MemoryLayers`:
-
-| Kind | Layer | Readback |
-|---|---|---|
-| Fact | semantic | stored value |
-| Skill | procedural | exact little-endian `f64` bits of current practice strength |
-| Event | episodic | stored value |
-| Temporary | short-term | newest matching key's value, without consuming the queue |
-| CurrentTask | phonological working memory | newest matching key's value, without consuming the item |
-
-The typed host door is deliberately separate from the frozen JSON tool contract. Checkpoint tests cover persistence and readback of all five types.
-
----
-
-## 6. Action gate and handover
-
-The action gate validates the proposed AI action distribution and G values, Emotion precision/valence/charge, and C1–C9 confidence/effort before committing the proposed lesson step. Refusals are journaled and returned as a typed `ActionGated` error. Existing tool permissions continue to govern non-action operations; the gate does not replace the supervisor.
-
-Handover uses the latest 64 non-neutral labels and the locked 58/64 threshold. Samples and the one-time transition marker are journaled; resume rebuilds the rolling window and latch from that journal. Neutral judgments do not count toward either the denominator or prediction.
-
----
-
-## 7. Whole-mind persistence and recall-before-step
-
-The unified checkpoint writes factors (`AIWM`), evidence (`ALPH1`), Emotion state (`EMST`), active episode snapshot (`ESNP`), canonical config, memory episodes/journal/manifest/optional traces, symbols when present, and `layers/memory.smem`, `.stmem`, `.wmem`, `.ltm`. Layer export is detached from the currently running owner so a checkpoint can be reopened without a stale sensory-store lock. In-place resume parks and restores the layer handle on failure.
-
-Before each lesson step, `UnifiedAgent` recalls the latest same-context episode and applies the configured M-14 exponential precision modulation with gain `0.1`; the recalled episode key is attached to the resulting record. The same route is used for normal lesson and probe step preparation.
-
----
-
-## 8. Test and CI coverage
-
-The changed/retained tests cover the frozen teacher surface, five-field teacher records, all five placement kinds and checkpoint readback, action gating, handover threshold/latch, interconnect activation and journal replay, same-context recall-before-step, exact checkpoint resume, and the existing `SoulModel` memory contract. No test was removed or weakened.
-
-The repository CI remains authoritative. The latest branch push must pass both `unified-teacher-tools` and `unified-model-ci`, including the CLI `demo` → `resume` continuation proof. Local validation is limited to formatting and `git diff --check`, per the standing constraint.
-
----
-
-## 9. Closure register
-
-| Risk | Status | Closure |
-|---|---|---|
-| Two production hosts diverge | **Closed** | CLI and JSON host now both use `UnifiedAgent`; legacy library API is explicitly non-host compatibility surface |
-| CLI teacher reward path diverges | **Closed** | Demo judgement uses `run_lesson_with` and the Emotion-first adapter |
-| C1–C9 resets at operation boundaries | **Closed** | Agent-owned adapter persists across calls; input frames are journaled and replayed on restore |
-| MemoryLayers state lost at checkpoint | **Closed** | Detached full layer export, all-kind readback after resume |
-| Placement values not recallable | **Closed** | Non-destructive readback covers semantic, procedural-strength, episodic, short-term, and working-memory values |
-| Action gate absent | **Closed** | Gate is enforced before each proposed lesson action; tool permissions remain independently enforced |
-| Handover lost on restore | **Closed** | Latest-window samples and latch are reconstructed from journal markers |
-| Recall not used by next decision | **Closed** | Recall and modulation occur before active-inference step |
-
-**Implementation status:** complete for the authorized scope. No schema change, new dependency, pillar algorithm edit, local test run, or test weakening was made.
+No local builds or tests are run under the standing repository constraint (`cargo`/`rustfmt` are also absent in this sandbox). The diagram generator ran; its Python syntax check and `git diff --check` pass. Two regression tests now persist unresolved teacher-event and placement intents into a checkpoint and assert restore rejects them fail-closed. They do not claim automatic recovery or exercise every process-kill point. Both GitHub Actions workflows must validate the final commit; no workflow run exists yet. Checks from PR #54 do not validate this follow-up. Full fault injection at every write boundary, deterministic control-vs-resume comparison across every event boundary, passive-text-to-C1–C9 wiring, and a C7 reliability acceptance suite remain named limitations.

@@ -1,6 +1,6 @@
 # Soul unified model — one production runtime
 
-The `soul-model` executable and frozen teacher-tool surface use `unified::UnifiedAgent` as the single production runtime. Lesson steps, teacher feedback, Emotion, active inference, C1–C9, the supervisor, MemoryLayers, and whole-mind checkpoint/resume all run through that owner.
+The `soul-model` executable and frozen teacher-tool surface use `unified::UnifiedAgent` as the single production runtime. Lesson steps, keyed teacher feedback, Emotion, active inference, C1–C9 lesson/probe frames, the supervisor, MemoryLayers, and checkpoint/resume run through that owner. This does not mean every edge is live: C7 teacher reliability admission and learned handover are explicitly unavailable, and passive text is not claimed to feed C1–C9.
 
 `SoulModel` remains as a source-compatible Lesson L library API for existing callers and contract tests. Its legacy simulated feedback semantics are not used by the executable or teacher tools.
 
@@ -22,7 +22,7 @@ cargo run --release -- resume artifacts      # reopen and verify the stores
 cargo run --release -- recall artifacts      # newest remembered steps
 ```
 
-`demo` runs 40 trials × 8 decisions through `UnifiedAgent::run_lesson_with`, sends each simulated teacher judgement through the canonical Emotion-first path, and writes a whole-mind checkpoint (AIWM, evidence, EMST, ESNP, config, notebook, symbols, and MemoryLayers). `resume` reopens that checkpoint through `UnifiedAgent::resume`, verifies the memory manifest, continues training, and reports evidence and episode growth. The CLI therefore exercises the same host and checkpoint implementation used by the frozen teacher tools.
+`demo` runs 40 trials × 8 decisions through `UnifiedAgent::run_lesson_with`, sends each simulated episode-keyed teacher judgement through the Emotion-first path, and writes a checkpoint (AIWM, evidence, EMST, ESNP, config, notebook, symbols, MemoryLayers, and a whole-directory commit manifest). `resume` validates the committed inventory before continuing. The CLI exercises the same unified host used by the frozen teacher tools; its teacher is a deterministic toy callback, not an external LLM.
 
 ## Lesson memory contract
 
@@ -61,9 +61,7 @@ The executable uses the whole-mind `UnifiedAgent` checkpoint. Its files include:
 | `layers/memory.smem`, `.stmem`, `.wmem`, `.ltm` | native MemoryLayers stores | sensory, short-term, working, and long-term state |
 | `symbols.sym` | `SYM1` | symbol table when text perception has been used |
 
-Each artifact is validated before restore; corruption fails closed with the
-failing store named. The CLI resume command restores the complete agent, verifies
-the manifest, runs another judged lesson, and checkpoints the continued state.
+Core artifacts are validated before restore. The `UNIFIED-CHECKPOINT.v1` commit manifest inventories every file beneath the checkpoint root; missing manifests yield a non-exact legacy restore, and a changed/mixed inventory is rejected rather than reported exact. This marker detects inconsistent output but does not retain a previous generation or provide multi-store rollback. The CLI resume command validates the inventory, continues the lesson, and writes a new committed checkpoint.
 
 ```rust
 use soul_model::memory::Actor;
@@ -75,9 +73,17 @@ agent.checkpoint("artifacts".as_ref(), Actor::Metacognition)?;
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
-A pre-unification `SoulModel` artifact directory can still be read through the
-legacy checkpoint reader and is marked non-exact when it lacks the unified
-snapshot/config stores; the next CLI checkpoint writes the complete format.
+#### Readiness and integration boundaries
+
+- Handover reports `not_ready: no signed pre-label predictor`. C6 confidence is not treated as a binary accuracy prediction; no production latch or learned takeover occurs.
+- The frozen teacher payload provides polarity but no calibrated teacher error rate, calibration sample size, or C1 arrival epoch. The host therefore does not fabricate C7 reliability fields or deliver labels to a later unrelated C1 step. Teacher judgments still affect the keyed episode's Emotion/habit path.
+- Typed placement is available only through the embedding-host `TeacherPlacementRequest` API, not through the 13 JSON tools. Skill entries store practice strength, not procedure descriptions; short-term and working memory can evict entries.
+- No external teacher LLM is attached. The demo's callback is a toy simulation.
+
+A pre-unification `SoulModel` artifact directory may still be read through the
+legacy checkpoint reader, but is marked non-exact when required unified stores
+or the versioned whole-directory manifest are absent. See [the interconnection
+spec](SPECS/INTERCONNECTION.md) for the full implemented/deferred matrix.
 
 ### Source-compatible Lesson L API
 
@@ -89,21 +95,7 @@ single checkpoint/feedback path.
 
 ## Verify
 
-```sh
-cargo test --package soul-model
-```
-
-86 `soul-model` tests: 69 unit tests across the memory stores, the episode codec,
-recovery, retention, caps, checkpoints, the affect-loop snapshot and manifest
-agreement, 16 contract integration tests in `tests/memory_contract.rs`, and 1
-doctest. The supporting crates are green too: `active-inference` (91 unit + 120
-integration tests), `emotion-engine` (both the root crate and the copy
-`active_inference` builds), and the `memory` workspace (66 tests). The tests check that practice
-learns to distinguish the rich and lean sites from consequence observations, that
-factors *and* evidence survive a checkpoint, that every store reopens through its
-own format with a manifest that still agrees, that the optional trace store is
-valid or explicitly absent, that corrupted stores fail closed, and that memory on
-vs off changes the report.
+The repository's GitHub Actions workflows are the validation authority for the current change. Check formatting, strict Clippy, tests, optimized tests, the CLI demo/resume continuation, and supporting subsystem suites on the current commit. Do not inherit green status from an earlier PR as proof for a later change. Under the standing repository constraint, no local Rust builds or tests are run; record the actual workflow ids and conclusions in `AUDIT.md` before claiming validation.
 
 ## Standalone sample identity discovery
 
