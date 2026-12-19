@@ -33,9 +33,7 @@ fn teacher_signal_does_not_fabricate_c7_reliability_or_attach_to_a_later_step() 
 
     assert!(agent.metacognition().last_teacher_record().is_none());
     assert!(!agent.metacognition().handover_latched());
-    assert!(agent
-        .handover_readiness()
-        .starts_with("not_ready:"));
+    assert!(agent.handover_readiness().starts_with("not_ready:"));
 }
 
 #[test]
