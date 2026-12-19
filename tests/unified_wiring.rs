@@ -195,7 +195,7 @@ fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
 fn unresolved_teacher_intent_is_rejected_on_checkpoint_resume() {
     let mut agent = UnifiedAgent::new().expect("agent");
     let pending = agent.prepare_step(0, 0, 0).expect("prepared step");
-    let mut identity = pending.episode_key.clone();
+    let mut identity = pending.step.episode_key.clone();
     identity.push(1_u8);
     let event_id = soul_model::memory::fnv1a64(&identity);
     let at_ns = agent.memory_mut().tick();
@@ -206,7 +206,7 @@ fn unresolved_teacher_intent_is_rejected_on_checkpoint_resume() {
             kind: OpMarkerKind::Tool,
             actor: Actor::Teacher,
             at_ns,
-            caused_by: Some(pending.episode_key),
+            caused_by: Some(pending.step.episode_key),
             summary: format!("teacher-event:v1:intent:{event_id:016x}:1"),
         })
         .expect("durable event intent");
