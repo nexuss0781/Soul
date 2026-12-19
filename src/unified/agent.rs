@@ -3629,11 +3629,9 @@ fn decode_c7_config(rest: &str) -> AgentResult<TeacherReliabilityConfig> {
         })?;
     let supplies_confidence = parse_bool_digit(fields.next().unwrap_or_default())?;
     let default_tau_opt_in = parse_bool_digit(fields.next().unwrap_or_default())?;
-    let provenance =
-        String::from_utf8(base64url_decode(fields.next().unwrap_or_default())?).map_err(|_| {
-            AgentError::RestoreMismatch {
-                detail: "C7 provenance is not UTF-8".into(),
-            }
+    let provenance = String::from_utf8(base64url_decode(fields.next().unwrap_or_default())?)
+        .map_err(|_| AgentError::RestoreMismatch {
+            detail: "C7 provenance is not UTF-8".into(),
         })?;
     if fields.next().is_some() {
         return Err(AgentError::RestoreMismatch {
