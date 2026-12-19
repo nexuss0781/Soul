@@ -442,7 +442,7 @@ fn passive_text_resume_keeps_its_own_path_and_symbol_stream() {
     interrupted
         .observe_passive(b"alpha", Actor::Teacher)
         .unwrap();
-    let config = interrupted.config().clone();
+    let config = *interrupted.config();
     interrupted.checkpoint(&root, Actor::Metacognition).unwrap();
     let mut resumed = UnifiedAgent::resume(&root, config, false).unwrap();
     let expected = uninterrupted
@@ -716,12 +716,11 @@ fn checkpoint_commit_marker_before_during_after_boundaries_fail_closed_or_non_ex
         if boundary == "after" {
             assert!(result.unwrap().open_report().exact);
         } else {
-            match result {
-                Ok(resumed) => assert!(
+            if let Ok(resumed) = result {
+                assert!(
                     !resumed.open_report().exact,
                     "{boundary} marker must be non-exact"
-                ),
-                Err(_) => {}
+                );
             }
         }
         std::fs::remove_dir_all(root).unwrap();
