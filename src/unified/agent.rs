@@ -537,7 +537,7 @@ impl UnifiedAgent {
         evidence: Option<LearningEvidence>,
         memory: LessonMemory,
         layers: MemoryLayers,
-        report: OpenReport,
+        mut report: OpenReport,
         affect: Option<EmotionSnapshot>,
         snapshot: Option<EpisodeSnapshot>,
     ) -> AgentResult<Self> {
