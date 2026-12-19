@@ -1691,7 +1691,8 @@ impl UnifiedAgent {
             && meta_output.telemetry.alarm_rate.is_finite()
             && meta_output.telemetry.glr_statistic.is_finite()
             && meta_output.telemetry.tempo_lambda.is_finite()
-            && meta_output.telemetry.ece.is_finite()
+            // ECE is undefined until at least one labeled calibration sample
+            // exists; it is diagnostic telemetry, not an authorization signal.
             && meta_action.continue_work
             && !meta_action.effort.stop;
         if !action_gate_allows(ai_allowed, emotion_allowed, meta_allowed) {
