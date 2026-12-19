@@ -3482,7 +3482,7 @@ fn decode_hex(value: &str) -> AgentResult<Vec<u8>> {
         });
     }
     let mut bytes = Vec::with_capacity(value.len() / 2);
-    for pair in value.as_bytes().chunks_exact(2) {
+    for pair in value.as_bytes().array_chunks::<2>() {
         let text = std::str::from_utf8(pair).map_err(|_| AgentError::RestoreMismatch {
             detail: "invalid hex journal field".into(),
         })?;
@@ -3754,7 +3754,7 @@ mod gate_checkpoint_tests {
         let pending = agent.prepare_step(0, 0, 0).unwrap();
         let key = pending.step.episode_key.clone();
         let margin = agent.predictor.prediction(&key).unwrap().c6_margin;
-        agent.predictor.pending.remove(&key);
+        assert!(agent.predictor.pending.remove(&key).is_some());
         assert_eq!(agent.captured_c6_margin(&key).unwrap(), Some(margin));
     }
 

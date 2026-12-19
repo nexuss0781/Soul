@@ -296,11 +296,11 @@ mod tests {
         let mut predictor = SignedPredictor::default();
         let key = b"episode".to_vec();
         let captured = predictor.capture(key.clone(), 1, 2, 0.3);
-        for index in 0..65 {
+        for index in 0_u64..65 {
             let episode = index.to_be_bytes().to_vec();
             let prediction = predictor.capture(episode.clone(), 1, 2, 0.3);
             predictor
-                .score_label(index as u64, &episode, prediction.positive)
+                .score_label(index, &episode, prediction.positive)
                 .unwrap();
         }
         assert_eq!(captured.score, 0.5);
