@@ -761,7 +761,6 @@ impl UnifiedAgent {
             );
             false
         };
-        metacognition.restore_handover([], false);
         for frame in &interconnect_frames {
             metacognition.note_engine_step();
             if let Some(record) = frame.teacher_record() {
@@ -1184,8 +1183,7 @@ impl UnifiedAgent {
                     report.reinforcement = Some(delta);
                     outcome.reinforcements += 1;
                 }
-                let teacher_record = self.metacognition.take_teacher_record();
-                self.feed_interconnect(&prepared, teacher_record)?;
+                self.feed_interconnect(&prepared, None)?;
                 if let Some(slot) = tally.get_mut(usize::from(report.action)) {
                     *slot = slot.saturating_add(1);
                 }
@@ -1357,8 +1355,7 @@ impl UnifiedAgent {
             )?;
             let mut report = prepared.pending.step.clone();
             let delta = self.signal_teacher(input.teacher_signal, &report)?;
-            let teacher_record = self.metacognition.take_teacher_record();
-            self.feed_interconnect(&prepared, teacher_record)?;
+            self.feed_interconnect(&prepared, None)?;
             report.teacher = Some(input.teacher_signal);
             report.reinforcement = Some(delta);
             outcome.reinforcements = outcome.reinforcements.saturating_add(1);
@@ -1582,8 +1579,7 @@ impl UnifiedAgent {
             world_outcome_override,
             context_override,
         )?;
-        let teacher_record = self.metacognition.take_teacher_record();
-        self.feed_interconnect(&prepared, teacher_record)?;
+        self.feed_interconnect(&prepared, None)?;
         Ok(prepared.pending)
     }
 
@@ -1973,10 +1969,11 @@ impl UnifiedAgent {
                 let delta_bits = fields
                     .next()
                     .and_then(|field| u64::from_str_radix(field, 16).ok());
-                if stored_id == format!("{event_id:016x}") && stored_comfort == Some(comfort) {
-                    if let Some(bits) = delta_bits {
-                        return Ok(f64::from_bits(bits));
-                    }
+                if stored_id == format!("{event_id:016x}")
+                    && stored_comfort == Some(comfort)
+                    && let Some(bits) = delta_bits
+                {
+                    return Ok(f64::from_bits(bits));
                 }
                 return Err(AgentError::TeacherEventConflict {
                     episode_key: step.episode_key.clone(),
