@@ -3059,8 +3059,8 @@ mod gate_checkpoint_tests {
         resumed
             .place_teacher_knowledge(
                 Actor::Teacher,
-                super::placement::TeacherPlacementRequest {
-                    kind: super::placement::PlacementKind::Fact,
+                super::super::placement::TeacherPlacementRequest {
+                    kind: super::super::placement::PlacementKind::Fact,
                     key: b"gate recovery".to_vec(),
                     value: b"verified".to_vec(),
                 },
