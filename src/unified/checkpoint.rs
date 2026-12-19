@@ -354,7 +354,8 @@ pub fn validate_checkpoint_manifest(directory: &Path) -> AgentResult<bool> {
     if !manifest.exists() {
         return Ok(false);
     }
-    let recorded = std::fs::read_to_string(&manifest).map_err(|error| store_error(CHECKPOINT_MANIFEST_FILE, error))?;
+    let recorded = std::fs::read_to_string(&manifest)
+        .map_err(|error| store_error(CHECKPOINT_MANIFEST_FILE, error))?;
     let mut entries = Vec::new();
     collect_manifest_entries(directory, directory, &mut entries)?;
     entries.sort();
