@@ -56,12 +56,32 @@ fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
             .expect("episodic recall"),
         Some(b"bell rang".to_vec())
     );
-    assert!(
+    let strength = agent
+        .layers()
+        .procedure_strength(b"skill:reach")
+        .unwrap()
+        .expect("procedural strength");
+    let recalled_strength = agent
+        .recall_teacher_placement(PlacementKind::Skill, b"skill:reach")
+        .expect("skill recall")
+        .expect("skill strength is recallable");
+    assert_eq!(
+        f64::from_bits(u64::from_le_bytes(
+            recalled_strength.try_into().expect("f64 bytes")
+        )),
+        strength
+    );
+    assert_eq!(
         agent
-            .layers()
-            .procedure_strength(b"skill:reach")
-            .unwrap()
-            .is_some()
+            .recall_teacher_placement(PlacementKind::Temporary, b"item")
+            .unwrap(),
+        Some(b"temporary".to_vec())
+    );
+    assert_eq!(
+        agent
+            .recall_teacher_placement(PlacementKind::CurrentTask, b"task")
+            .unwrap(),
+        Some(b"sorting".to_vec())
     );
 
     let root =
@@ -91,6 +111,24 @@ fn teacher_placement_routes_through_memorylayers_without_tool_schema_changes() {
             .unwrap()
             .is_some()
     );
+    assert_eq!(
+        resumed
+            .recall_teacher_placement(PlacementKind::Temporary, b"item")
+            .unwrap(),
+        Some(b"temporary".to_vec())
+    );
+    assert_eq!(
+        resumed
+            .recall_teacher_placement(PlacementKind::CurrentTask, b"task")
+            .unwrap(),
+        Some(b"sorting".to_vec())
+    );
+    assert!(
+        resumed
+            .recall_teacher_placement(PlacementKind::Skill, b"skill:reach")
+            .unwrap()
+            .is_some()
+    );
     let digest = resumed.layers().digest();
     assert!(digest.short_term_chunks > 0);
     assert!(digest.working_items > 0);
@@ -111,11 +149,12 @@ fn lesson_recall_is_attached_before_the_next_same_context_step() {
 }
 
 #[test]
-fn interconnect_step_wakes_metacognition() {
+fn interconnect_step_wakes_metacognition_and_resumes_from_its_journal() {
     let mut agent = UnifiedAgent::new().expect("agent");
     agent.run_lesson(0, 1, 1).expect("one-step lesson");
 
-    assert!(agent.metacognition().engine_stepped_count() > 0);
+    let epochs = agent.metacognition().engine_stepped_count();
+    assert!(epochs > 0);
     assert!(agent.journal().entries().iter().any(|entry| matches!(
         entry,
         JournalEntry::OpMarker {
@@ -125,4 +164,24 @@ fn interconnect_step_wakes_metacognition() {
             ..
         } if summary.starts_with("C1-C9 epoch=") && summary.contains("alarm_rate=")
     )));
+    assert!(agent.journal().entries().iter().any(|entry| matches!(
+        entry,
+        JournalEntry::OpMarker { summary, .. } if summary.starts_with("c1-input:v1;")
+    )));
+
+    let root =
+        std::env::temp_dir().join(format!("soul-interconnect-resume-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    agent
+        .checkpoint(&root, Actor::Metacognition)
+        .expect("checkpoint C1-C9 journal frames");
+    drop(agent);
+
+    let mut resumed = UnifiedAgent::resume(&root, UnifiedConfig::default(), false)
+        .expect("replay C1-C9 state from checkpoint journal");
+    assert_eq!(resumed.metacognition().engine_stepped_count(), epochs);
+    resumed.run_lesson(0, 1, 1).expect("continued lesson");
+    assert!(resumed.metacognition().engine_stepped_count() > epochs);
+    drop(resumed);
+    std::fs::remove_dir_all(root).expect("remove temporary checkpoint");
 }

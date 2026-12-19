@@ -285,6 +285,17 @@ impl MemoryLayers {
         Ok(id)
     }
 
+    /// Looks up the newest temporary placement by its first chunk item without
+    /// consuming the short-term queue.
+    pub fn short_term_recall(&self, key: &[u8]) -> MemoryResult<Option<Vec<u8>>> {
+        let chunks = self.system.short_term_status().map_err(facade)?;
+        Ok(chunks.iter().rev().find_map(|chunk| {
+            (chunk.items.first().map(Vec::as_slice) == Some(key))
+                .then(|| chunk.items.get(1).cloned())
+                .flatten()
+        }))
+    }
+
     /// Pops the oldest **short-term** chunk's payload.
     pub fn short_term_pop(&mut self) -> MemoryResult<Option<Vec<u8>>> {
         Ok(self
@@ -350,6 +361,20 @@ impl MemoryLayers {
     ) -> MemoryResult<()> {
         self.advance_to(at_ns);
         self.system.inhibit(modality, blocked).map_err(facade)
+    }
+
+    /// Looks up the newest current-task placement by its first phonological
+    /// atom, without mutating the working-memory queue.
+    pub fn working_recall(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.system
+            .working_items(WorkingModality::Phonological)
+            .into_iter()
+            .rev()
+            .find_map(|item| {
+                (item.atoms.first().map(Vec::as_slice) == Some(key))
+                    .then(|| item.atoms.get(1).cloned())
+                    .flatten()
+            })
     }
 
     /// The **working-memory** executive state (focus, inhibition, load).

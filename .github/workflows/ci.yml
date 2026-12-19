@@ -31,7 +31,27 @@ jobs:
             exit "$status"
           fi
       - name: Lint unified model
-        run: cargo clippy --package soul-model --all-targets -- -D warnings
+        shell: bash
+        run: |
+          export CARGO_TERM_COLOR=never
+          set +e
+          output="$(cargo clippy --package soul-model --all-targets -- -D warnings 2>&1)"
+          status=$?
+          set -e
+          printf '%s\n' "$output"
+          if [ "$status" -ne 0 ]; then
+            while IFS= read -r line; do
+              case "$line" in
+                *warning:*|*error:*|*'--> '*)
+                  safe_line=${line//'%'/'%25'}
+                  safe_line=${safe_line//$'\r'/'%0D'}
+                  safe_line=${safe_line//$'\n'/'%0A'}
+                  echo "::error title=Clippy failure::$safe_line"
+                  ;;
+              esac
+            done <<< "$output"
+            exit "$status"
+          fi
       - name: Test unified model
         shell: bash
         run: |

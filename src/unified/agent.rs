@@ -35,7 +35,7 @@ use active_inference::model::{
 use active_inference::perceive;
 use active_inference::{EngineConfig, InitialStateFactor};
 
-use crate::interconnect::Interconnect;
+use crate::interconnect::{Interconnect, InterconnectFrame};
 use crate::memory::{
     Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, FLAG_PROBE,
     Journal, JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
@@ -256,6 +256,8 @@ pub struct UnifiedAgent {
     affect: AffectState,
     text: TextChannel,
     metacognition: Metacognition,
+    /// Stateful C1–C9 bridge; restored by replaying its journaled input frames.
+    interconnect: Interconnect,
     /// Whether the previous C1–C9 proposal passed the combined action gate.
     action_gate_open: bool,
     passive: PassiveState,
@@ -560,6 +562,7 @@ impl UnifiedAgent {
         );
         let mut handover_samples = Vec::new();
         let mut handover_latched = false;
+        let mut interconnect_frames = Vec::new();
         for entry in memory.journal_entries() {
             if let JournalEntry::OpMarker { summary, .. } = entry {
                 if let Some(value) = summary.strip_prefix("handover-sample:") {
@@ -570,10 +573,28 @@ impl UnifiedAgent {
                     }
                 } else if summary.starts_with("handover-latched:") {
                     handover_latched = true;
+                } else if summary.starts_with("c1-input:") {
+                    let frame = InterconnectFrame::decode(summary).map_err(|error| {
+                        AgentError::RestoreMismatch {
+                            detail: format!("invalid C1–C9 journal frame: {error:?}"),
+                        }
+                    })?;
+                    interconnect_frames.push(frame);
                 }
             }
         }
         metacognition.restore_handover(handover_samples, handover_latched);
+        for frame in &interconnect_frames {
+            metacognition.note_engine_step();
+            if let Some(record) = frame.teacher_record() {
+                metacognition.note_teacher_record(record);
+            }
+        }
+        let interconnect = Interconnect::restore(interconnect_frames).map_err(|error| {
+            AgentError::RestoreMismatch {
+                detail: format!("could not replay C1–C9 journal state: {error:?}"),
+            }
+        })?;
         Ok(Self {
             config,
             model,
@@ -583,6 +604,7 @@ impl UnifiedAgent {
             affect: state,
             text: TextChannel::new(config.text_alphabet_capacity),
             metacognition,
+            interconnect,
             action_gate_open: true,
             passive,
             passive_trial,
@@ -657,8 +679,8 @@ impl UnifiedAgent {
         &mut self.layers
     }
 
-    /// Internal typed placement door reserved for the future teacher adapter.
-    /// The JSON teacher surface intentionally remains unchanged.
+    /// Typed host placement door. Every write routes through `MemoryLayers`;
+    /// the frozen JSON teacher surface intentionally remains unchanged.
     pub fn place_teacher_knowledge(
         &mut self,
         kind: super::placement::PlacementKind,
@@ -679,7 +701,9 @@ impl UnifiedAgent {
         Ok(())
     }
 
-    /// Read explicit teacher placements through the same MemoryLayers door.
+    /// Read teacher placements through the same MemoryLayers door. Skills
+    /// return the procedural strength's little-endian `f64` bits; temporary and
+    /// current-task items return their stored value without consuming the item.
     pub fn recall_teacher_placement(
         &self,
         kind: super::placement::PlacementKind,
@@ -854,8 +878,6 @@ impl UnifiedAgent {
             format!("baseline {}", baseline.summary()),
         ));
         outcome.probe_blocks.push(baseline);
-        let mut interconnect = Interconnect::new()
-            .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
 
         for _ in 0..trials {
             // A trial claims the durable cursor (§3.4): never reused, even across
@@ -902,7 +924,7 @@ impl UnifiedAgent {
                     outcome.reinforcements += 1;
                 }
                 let teacher_record = self.metacognition.take_teacher_record();
-                self.feed_interconnect(&mut interconnect, &prepared, teacher_record)?;
+                self.feed_interconnect(&prepared, teacher_record)?;
                 if let Some(slot) = tally.get_mut(usize::from(report.action)) {
                     *slot = slot.saturating_add(1);
                 }
@@ -1036,8 +1058,6 @@ impl UnifiedAgent {
         let baseline = self.run_probe_block(first_stage, self.config.probe_steps)?;
         combine_probe_profile(&mut reference, &baseline.rates, 1);
         outcome.probe_blocks.push(baseline.clone());
-        let mut interconnect = Interconnect::new()
-            .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
         outcome.envelopes.push(self.metacognition.emit(
             Actor::Metacognition,
             "request_probe",
@@ -1076,7 +1096,7 @@ impl UnifiedAgent {
             let mut report = prepared.pending.step.clone();
             let delta = self.signal_teacher(input.teacher_signal, &report)?;
             let teacher_record = self.metacognition.take_teacher_record();
-            self.feed_interconnect(&mut interconnect, &prepared, teacher_record)?;
+            self.feed_interconnect(&prepared, teacher_record)?;
             report.teacher = Some(input.teacher_signal);
             report.reinforcement = Some(delta);
             outcome.reinforcements = outcome.reinforcements.saturating_add(1);
@@ -1222,12 +1242,10 @@ impl UnifiedAgent {
         let mut episodes = Vec::with_capacity(steps as usize);
         let mut first_observation = None;
         let clamp_before_trial = self.report.clamp_events;
-        let mut interconnect = Interconnect::new()
-            .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
         for step in 0..steps {
             let prepared =
                 self.prepare_step_inputs_raw(stage, trial, step, true, None, None, None)?;
-            self.feed_interconnect(&mut interconnect, &prepared, None)?;
+            self.feed_interconnect(&prepared, None)?;
             // No teacher callback is ever invoked here: the probe's signal is
             // zero, its episode is flagged, and `signal_teacher` is not called.
             first_observation.get_or_insert(prepared.pending.step.observation);
@@ -1292,8 +1310,6 @@ impl UnifiedAgent {
         world_outcome_override: Option<u16>,
         context_override: Option<Vec<u8>>,
     ) -> AgentResult<PendingStep> {
-        let mut interconnect = Interconnect::new()
-            .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
         let prepared = self.prepare_step_inputs_raw(
             stage,
             trial,
@@ -1304,7 +1320,7 @@ impl UnifiedAgent {
             context_override,
         )?;
         let teacher_record = self.metacognition.take_teacher_record();
-        self.feed_interconnect(&mut interconnect, &prepared, teacher_record)?;
+        self.feed_interconnect(&prepared, teacher_record)?;
         Ok(prepared.pending)
     }
 
@@ -1466,11 +1482,11 @@ impl UnifiedAgent {
     /// Forward the committed AI result (and any same-step judgement) into C1–C9.
     fn feed_interconnect(
         &mut self,
-        interconnect: &mut Interconnect,
         prepared: &PreparedLessonStep,
         teacher: Option<crate::meta_cognition::teacher::TeacherRecord>,
     ) -> AgentResult<()> {
-        let output = interconnect
+        let (output, frame) = self
+            .interconnect
             .step(
                 &prepared.engine_step,
                 prepared.pending.step.observation,
@@ -1484,6 +1500,13 @@ impl UnifiedAgent {
             self.metacognition.note_teacher_record(record);
         }
         let at_ns = self.memory.now_ns();
+        self.memory.journal_mut().append(JournalEntry::OpMarker {
+            kind: OpMarkerKind::Tool,
+            actor: Actor::Metacognition,
+            at_ns,
+            caused_by: Some(prepared.pending.step.episode_key.clone()),
+            summary: frame.encode(),
+        })?;
         let telemetry = &output.telemetry;
         let action = &output.action;
         let operations = &output.operations;
