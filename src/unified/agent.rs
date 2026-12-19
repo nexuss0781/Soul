@@ -2533,12 +2533,8 @@ impl UnifiedAgent {
                     .map_err(|error| {
                         AgentError::Model(format!("C7 teacher arrival refused: {error:?}"))
                     })?;
-                let marker = encode_c7_arrival_marker(
-                    event_id,
-                    record.z,
-                    c6_margin,
-                    record.timing.epoch(),
-                );
+                let marker =
+                    encode_c7_arrival_marker(event_id, record.z, c6_margin, record.timing.epoch());
                 Metacognition::journal_marker(
                     self.memory.journal_mut(),
                     OpMarkerKind::Tool,
