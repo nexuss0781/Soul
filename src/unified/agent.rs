@@ -325,6 +325,10 @@ pub struct UnifiedAgent {
     proposal_gate_fault: Option<ProposalGateFault>,
     #[cfg(test)]
     proposal_gate_fault_after: usize,
+    #[cfg(test)]
+    checkpoint_fault: Option<CheckpointFault>,
+    #[cfg(test)]
+    intent_fault: Option<IntentFault>,
 }
 
 impl std::fmt::Debug for UnifiedAgent {
@@ -1022,6 +1026,10 @@ impl UnifiedAgent {
             proposal_gate_fault: None,
             #[cfg(test)]
             proposal_gate_fault_after: 0,
+            #[cfg(test)]
+            checkpoint_fault: None,
+            #[cfg(test)]
+            intent_fault: None,
         })
     }
 
@@ -1129,6 +1137,10 @@ impl UnifiedAgent {
             ),
         )?;
         self.memory.commit()?;
+        #[cfg(test)]
+        if self.intent_fault == Some(IntentFault::Placement) {
+            return Err(std::io::Error::other("injected after placement intent").into());
+        }
         super::placement::place(
             &mut self.layers,
             request.kind,
@@ -2381,6 +2393,10 @@ impl UnifiedAgent {
         )?;
         self.memory.commit()?;
         self.action_gate_open = false;
+        #[cfg(test)]
+        if self.intent_fault == Some(IntentFault::Teacher) {
+            return Err(std::io::Error::other("injected after teacher intent").into());
+        }
         self.metacognition.emit(
             Actor::Teacher,
             "signal_teacher",
@@ -2972,7 +2988,20 @@ impl UnifiedAgent {
                 Err(error) => return Err(error.into()),
             }
         }
+        #[cfg(test)]
+        if self.checkpoint_fault == Some(CheckpointFault::Before) {
+            return Err(std::io::Error::other("injected before marker").into());
+        }
+        #[cfg(test)]
+        if self.checkpoint_fault == Some(CheckpointFault::During) {
+            std::fs::write(&manifest_path, b"interrupted checkpoint marker")?;
+            return Err(std::io::Error::other("injected during marker").into());
+        }
         write_checkpoint_manifest(dir)?;
+        #[cfg(test)]
+        if self.checkpoint_fault == Some(CheckpointFault::After) {
+            return Err(std::io::Error::other("injected after marker").into());
+        }
         Ok(checkpoint)
     }
 
@@ -3758,8 +3787,85 @@ pub fn lesson_learning_config(config: &UnifiedConfig) -> LearningConfig {
 }
 
 #[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CheckpointFault {
+    Before,
+    During,
+    After,
+}
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum IntentFault {
+    Teacher,
+    Placement,
+}
+
+#[cfg(test)]
 mod gate_checkpoint_tests {
     use super::*;
+
+    #[test]
+    fn checkpoint_actual_write_failures_are_never_mixed_exact_states() {
+        for fault in [
+            CheckpointFault::Before,
+            CheckpointFault::During,
+            CheckpointFault::After,
+        ] {
+            let root = std::env::temp_dir().join(format!(
+                "soul-checkpoint-fault-{}-{fault:?}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let mut agent = UnifiedAgent::new().unwrap();
+            agent.prepare_step(0, 0, 0).unwrap();
+            agent.checkpoint_fault = Some(fault);
+            assert!(agent.checkpoint(&root, Actor::Metacognition).is_err());
+            drop(agent);
+            let resumed = UnifiedAgent::resume(&root, UnifiedConfig::default(), false);
+            match (fault, resumed) {
+                (CheckpointFault::After, Ok(agent)) => assert!(agent.open_report().exact),
+                (CheckpointFault::After, Err(error)) => {
+                    panic!("completed marker should reopen: {error}")
+                }
+                (_, Ok(agent)) => assert!(!agent.open_report().exact),
+                (_, Err(_)) => {}
+            }
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
+
+    #[test]
+    fn actual_teacher_and_placement_intent_failures_refuse_resume() {
+        for fault in [IntentFault::Teacher, IntentFault::Placement] {
+            let root = std::env::temp_dir().join(format!(
+                "soul-intent-fault-{}-{fault:?}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&root);
+            let mut agent = UnifiedAgent::new().unwrap();
+            let pending = agent.prepare_step(0, 0, 0).unwrap();
+            agent.intent_fault = Some(fault);
+            let result = match fault {
+                IntentFault::Teacher => agent.signal_teacher(1, &pending.step).map(|_| ()),
+                IntentFault::Placement => agent.place_teacher_knowledge(
+                    Actor::Teacher,
+                    super::super::placement::TeacherPlacementRequest {
+                        kind: super::super::placement::PlacementKind::Fact,
+                        key: b"key".to_vec(),
+                        value: b"value".to_vec(),
+                    },
+                ),
+            };
+            assert!(result.is_err());
+            agent.checkpoint(&root, Actor::Metacognition).unwrap();
+            drop(agent);
+            assert!(matches!(
+                UnifiedAgent::resume(&root, UnifiedConfig::default(), false),
+                Err(AgentError::RestoreMismatch { .. })
+            ));
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
 
     #[test]
     fn each_proposal_channel_can_veto_the_precommit_gate() {
