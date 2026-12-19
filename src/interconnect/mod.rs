@@ -169,12 +169,20 @@ impl Interconnect {
     }
 
     /// Rebuild from the total ordered journal of C1 decisions and detached C7 labels.
-    pub fn restore_events(events: impl IntoIterator<Item = InterconnectEvent>) -> Result<Self, MetaError> {
+    pub fn restore_events(
+        events: impl IntoIterator<Item = InterconnectEvent>,
+    ) -> Result<Self, MetaError> {
         let mut interconnect = Self::new()?;
         for event in events {
             match event {
-                InterconnectEvent::Frame(frame) => { interconnect.step_frame(frame)?; }
-                InterconnectEvent::TeacherLabel { record, c6_margin, default_tau_opt_in } => {
+                InterconnectEvent::Frame(frame) => {
+                    interconnect.step_frame(frame)?;
+                }
+                InterconnectEvent::TeacherLabel {
+                    record,
+                    c6_margin,
+                    default_tau_opt_in,
+                } => {
                     interconnect.observe_teacher_label(record, c6_margin, default_tau_opt_in)?;
                 }
             }
@@ -183,10 +191,14 @@ impl Interconnect {
     }
 
     /// C1 decision epoch; detached C7 labels do not advance this value.
-    pub fn epoch(&self) -> u64 { self.engine.epoch() }
+    pub fn epoch(&self) -> u64 {
+        self.engine.epoch()
+    }
 
     /// Historical frames replayed by the most recent preview (zero for staged-state preview).
-    pub fn last_preview_replayed_frames(&self) -> usize { self.last_preview_replayed_frames.get() }
+    pub fn last_preview_replayed_frames(&self) -> usize {
+        self.last_preview_replayed_frames.get()
+    }
 
     /// Strictly increasing C7 arrival time independent of AI action creation.
     pub fn next_teacher_arrival_epoch(&self) -> u64 {
