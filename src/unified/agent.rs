@@ -682,7 +682,8 @@ impl UnifiedAgent {
                     }
                     if pending_placements.remove(transaction_id).as_deref() != Some(digest) {
                         return Err(AgentError::RestoreMismatch {
-                            detail: "placement completion has no matching intent or digest".to_owned(),
+                            detail: "placement completion has no matching intent or digest"
+                                .to_owned(),
                         });
                     }
                 } else if summary.starts_with("placement-") {
