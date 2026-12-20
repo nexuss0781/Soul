@@ -814,21 +814,27 @@ mod tests {
                         _ => panic!("preview and reference disagree at the refit threshold"),
                     }
                 }
+                // Tuples implement Debug only through 12 elements, so preview and
+                // reference counters are grouped as nested 5-tuples.
                 evidence.push((
                     labels,
                     history_len,
                     preview_visits,
                     reference_visits,
-                    preview_work.total(),
-                    preview_work.tempo_sample_visits,
-                    preview_work.calibrator_sample_visits,
-                    preview_work.history_copy_items,
-                    preview_work.detector_search_visits,
-                    reference_work.total(),
-                    reference_work.tempo_sample_visits,
-                    reference_work.calibrator_sample_visits,
-                    reference_work.history_copy_items,
-                    reference_work.detector_search_visits,
+                    (
+                        preview_work.total(),
+                        preview_work.tempo_sample_visits,
+                        preview_work.calibrator_sample_visits,
+                        preview_work.history_copy_items,
+                        preview_work.detector_search_visits,
+                    ),
+                    (
+                        reference_work.total(),
+                        reference_work.tempo_sample_visits,
+                        reference_work.calibrator_sample_visits,
+                        reference_work.history_copy_items,
+                        reference_work.detector_search_visits,
+                    ),
                 ));
             }
         }
