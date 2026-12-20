@@ -169,10 +169,12 @@ impl WorkReport {
         // Each Li Chao side walks at most one node per machine-word bit plus
         // the root. This is a bound on queries, not on the separate maximum
         // search above.
-        let alarm_cap = 2 * (usize::BITS as usize + 1);
-        // A tempo estimate has one finite-check pass, two endpoint/initial
-        // passes, 77 golden-section passes, and one final pass: at most 82
-        // residual passes. See tempo::MAX_ESTIMATE_RESIDUAL_PASSES.
+        let word_nodes = usize::BITS as usize + 1;
+        let alarm_cap = 2 * word_nodes;
+        // A tempo estimate has one finite-check pass, one initial-moments
+        // pass, two endpoint evaluations, 77 golden-section iterations, and
+        // one final-moments pass: at most 82 residual passes. See
+        // tempo::MAX_ESTIMATE_RESIDUAL_PASSES.
         let tempo_cap = if change_point_refit {
             super::tempo::MAX_ESTIMATE_RESIDUAL_PASSES.saturating_mul(t)
         } else {
@@ -210,10 +212,12 @@ impl WorkReport {
             estimator_order_comparisons: comparison_cap,
             estimator_copy_items: estimator_copy_cap,
             history_copy_items: history_cap,
-            // Path copying is bounded by the fixed-width dyadic trees. This
-            // generous implementation budget is checked by the scaling tests;
+            // Two fixed-width Li Chao insertions can each visit a quadratic
+            // number of canonical/path nodes in the worst case. Twice the
+            // squared word-node count plus one block-tree path is a
+            // conservative implementation bound, checked by the scaling tests;
             // it is not a claim that detector search itself is constant work.
-            detector_copy_nodes: 4096,
+            detector_copy_nodes: 2 * word_nodes * word_nodes + word_nodes,
             // One increment history and, conservatively, a same-frame teacher
             // label/margin pair; each shared tail has at most 63 old items.
             history_fork_items: 3 * (super::engine::HISTORY_CHUNK - 1),

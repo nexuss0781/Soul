@@ -54,6 +54,8 @@ jobs:
             done <<< "$output"
             exit "$status"
           fi
+      - name: Print deterministic preview-work evidence
+        run: cargo test --package soul-model --lib -- --nocapture
       - name: Test optimized unified model
         run: cargo test --release --package soul-model --tests
       - name: Print Stage 8 measured acceptance metrics

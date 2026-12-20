@@ -3961,6 +3961,7 @@ mod gate_checkpoint_tests {
             assert_eq!(work.replayed_frames, 0);
             assert!(work.total() > 0);
             assert!(work.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
+            println!("rejected {fault:?} proposal work={work:?}");
             assert_eq!(agent.model_weights(), factors);
             assert_eq!(format!("{:?}", agent.evidence), evidence);
             assert_eq!(agent.affect, affect);
@@ -4135,6 +4136,9 @@ mod gate_checkpoint_tests {
         assert_eq!(restore.engine_steps, 1);
         assert!(restore.total_including_replay() > 0);
         assert_eq!(resumed.interconnect.epoch(), 1);
+        println!(
+            "accepted preview work={preview:?}; commit work={commit:?}; restore work={restore:?}"
+        );
         drop(resumed);
         let _ = std::fs::remove_dir_all(root);
     }

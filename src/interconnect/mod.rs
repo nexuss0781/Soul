@@ -498,6 +498,7 @@ mod tests {
     #[test]
     fn preview_matches_replay_reference_without_advancing_live_state() {
         let mut operation_counts = Vec::new();
+        let mut work_counts = Vec::new();
         for history_len in [2_u64, 80] {
             let history: Vec<_> = (0..history_len).map(test_frame).collect();
             let mut live = Interconnect::restore(history.iter().copied()).unwrap();
@@ -506,6 +507,7 @@ mod tests {
             let preview = live.preview_frame(candidate).unwrap();
             assert_eq!(live.last_preview_replayed_frames(), 0);
             let preview_work = live.last_preview_work();
+            work_counts.push((history_len, preview_work));
             assert_proposal_work(preview_work, history_len as usize, 0, false);
             assert_eq!(preview_work.tempo_sample_visits, 0);
             assert_eq!(preview_work.calibrator_sample_visits, 0);
@@ -541,6 +543,7 @@ mod tests {
             operation_counts[0], operation_counts[1],
             "preview component work grew with historical frame count"
         );
+        println!("ordinary preview work (history, report): {work_counts:?}");
     }
 
     #[test]
@@ -630,6 +633,10 @@ mod tests {
                 InterconnectFrame::decode(&candidate.encode()).unwrap(),
             ));
         }
+        println!(
+            "96 accepted and 96 rejected proposal budgets passed; ordered restore work={:?}",
+            live.last_restore_work()
+        );
     }
 
     #[test]
@@ -878,6 +885,7 @@ mod tests {
         assert_eq!(restore_work.engine_steps, 1);
         assert_eq!(restore_work.teacher_label_ops, 2);
         assert!(restore_work.total_including_replay() > 0);
+        println!("detached C1/C7 restore work={restore_work:?}");
     }
 
     #[test]
