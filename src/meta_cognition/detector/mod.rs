@@ -15,9 +15,11 @@ fn fork_mut<T: Clone>(node: &mut std::sync::Arc<T>) -> &mut T {
     std::sync::Arc::make_mut(node)
 }
 
+#[cfg(test)]
 pub(crate) fn reset_copy_count() {
     COPIED_NODES.with(|count| count.set(0));
 }
+#[cfg(test)]
 pub(crate) fn copy_count() -> usize {
     COPIED_NODES.with(std::cell::Cell::get)
 }

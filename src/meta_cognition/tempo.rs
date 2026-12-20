@@ -7,9 +7,11 @@ use super::types::MetaError;
 use super::work;
 
 thread_local! { static RESIDUAL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
 pub(crate) fn reset_residual_visits() {
     RESIDUAL_VISITS.with(|visits| visits.set(0));
 }
+#[cfg(test)]
 pub(crate) fn residual_visits() -> usize {
     RESIDUAL_VISITS.with(std::cell::Cell::get)
 }

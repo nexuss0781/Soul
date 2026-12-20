@@ -16,19 +16,13 @@ use super::{
 };
 
 thread_local! { static HISTORY_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(test)]
 pub(crate) fn reset_history_copy_count() {
     HISTORY_COPIES.with(|count| count.set(0));
 }
+#[cfg(test)]
 pub(crate) fn history_copy_count() -> usize {
     HISTORY_COPIES.with(std::cell::Cell::get)
-}
-
-thread_local! { static HISTORY_MATERIALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-pub(crate) fn reset_history_materialization_count() {
-    HISTORY_MATERIALIZATIONS.with(|count| count.set(0));
-}
-pub(crate) fn history_materialization_count() -> usize {
-    HISTORY_MATERIALIZATIONS.with(std::cell::Cell::get)
 }
 
 // Append-only, path-shared history. Forking a proposal shares completed chunks;
@@ -85,7 +79,6 @@ impl<T: Clone> History<T> {
         for chunk in chunks.into_iter().rev() {
             result.extend_from_slice(chunk);
         }
-        HISTORY_MATERIALIZATIONS.with(|count| count.set(count.get() + result.len()));
         work::record_history_copy(result.len());
         result
     }
