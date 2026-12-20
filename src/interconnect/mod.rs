@@ -819,14 +819,20 @@ mod tests {
                     history_len,
                     preview_visits,
                     reference_visits,
-                    preview_work,
-                    reference_work,
+                    preview_work.total(),
+                    preview_work.tempo_sample_visits,
+                    preview_work.calibrator_sample_visits,
+                    preview_work.history_copy_items,
+                    preview_work.detector_search_visits,
+                    reference_work.total(),
+                    reference_work.tempo_sample_visits,
+                    reference_work.calibrator_sample_visits,
+                    reference_work.history_copy_items,
+                    reference_work.detector_search_visits,
                 ));
             }
         }
-        println!(
-            "refit evidence (labels, frames, preview tempo, reference tempo, preview work, reference work): {evidence:?}"
-        );
+        println!("refit evidence (labels, frames, legacy preview/reference tempo, preview total/tempo/calibration/history/detector, reference total/tempo/calibration/history/detector): {evidence:?}");
     }
 
     #[test]
