@@ -25,14 +25,17 @@ jobs:
           printf 'clippy status: '; cat /tmp/clippy.status
           printf 'test status: '; cat /tmp/test.status
           exit 0
-      - name: Upload diagnostic logs
+      - name: Emit clippy diagnostic chunks
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: diagnostic-logs
-          path: |
-            /tmp/clippy.log
-            /tmp/clippy.status
-            /tmp/test.log
-            /tmp/test.status
-          if-no-files-found: ignore
+        shell: bash
+        run: |
+          if [ -f /tmp/clippy.log ]; then
+            gzip -c /tmp/clippy.log | base64 -w0 | fold -w 2000 | awk '{printf "::error title=Clippy chunk %d::%s\n", NR, $0}'
+          fi
+      - name: Emit test diagnostic chunks
+        if: always()
+        shell: bash
+        run: |
+          if [ -f /tmp/test.log ]; then
+            gzip -c /tmp/test.log | base64 -w0 | fold -w 2000 | awk '{printf "::error title=Test chunk %d::%s\n", NR, $0}'
+          fi
