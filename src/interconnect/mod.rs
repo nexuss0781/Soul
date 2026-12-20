@@ -485,7 +485,10 @@ mod tests {
             false,
         );
         assert_eq!(work.engine_steps, 1, "one frame-step attempt is counted");
-        assert_eq!(work.replayed_frames, 0, "a proposal never replays the journal");
+        assert_eq!(
+            work.replayed_frames, 0,
+            "a proposal never replays the journal"
+        );
         assert!(
             work.within_budget(&budget),
             "measured work {work:?} exceeds declared budget {budget:?}"
@@ -534,7 +537,7 @@ mod tests {
                 committed.action.reported_confidence.to_bits()
             );
         }
-        assert_eq=(
+        assert_eq!(
             operation_counts[0], operation_counts[1],
             "preview component work grew with historical frame count"
         );
@@ -750,12 +753,7 @@ mod tests {
                 let reference_visits = tempo::residual_visits();
                 let reference_work = reference.last_commit_work();
                 assert_eq!(reference_work.tempo_sample_visits, reference_visits);
-                assert_proposal_work(
-                    reference_work,
-                    history_len as usize,
-                    labels as usize,
-                    true,
-                );
+                assert_proposal_work(reference_work, history_len as usize, labels as usize, true);
                 assert!(reference_visits >= history_len as usize);
                 if labels < 100 {
                     assert!(matches!(preview, Err(MetaError::InsufficientSamples)));
