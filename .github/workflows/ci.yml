@@ -54,6 +54,14 @@ jobs:
             done <<< "$output"
             exit "$status"
           fi
+      - name: Print deterministic preview-work evidence
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --package soul-model --lib -- --nocapture 2>&1 | tee /tmp/preview-work.log
+          grep -E 'ordinary preview work|actual preview work|refit evidence|accepted preview work|rejected proposal work|restore work|actual staging' /tmp/preview-work.log | while IFS= read -r line; do
+            echo "::notice::$line"
+          done
       - name: Test optimized unified model
         run: cargo test --release --package soul-model --tests
       - name: Print Stage 8 measured acceptance metrics

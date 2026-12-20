@@ -12,8 +12,12 @@ use crate::meta_cognition::{
     engine::{Engine, EngineConfig, StepInput, StepOutput},
     teacher::{TeacherRecord, Timestamp},
     types::{LogEvidence, MetaError},
+    work::{self, WorkReport},
 };
 use active_inference::engine::EngineStep;
+
+/// Measured work of a staged proposal, commit, or journal restore.
+pub type PreviewWork = WorkReport;
 
 /// Number of bins used by the metacognition evidence belief. The lesson model
 /// currently has four hidden states; other model dimensions are deterministically
@@ -131,7 +135,11 @@ impl InterconnectFrame {
 pub struct Interconnect {
     engine: Engine<META_STATES>,
     frames: Vec<InterconnectFrame>,
+    // Retain the original scalar accessor for compatibility.
     last_preview_replayed_frames: Cell<usize>,
+    last_preview_work: Cell<PreviewWork>,
+    last_commit_work: Cell<PreviewWork>,
+    last_restore_work: Cell<PreviewWork>,
 }
 
 impl Interconnect {
@@ -160,6 +168,9 @@ impl Interconnect {
             engine,
             frames: Vec::new(),
             last_preview_replayed_frames: Cell::new(0),
+            last_preview_work: Cell::new(PreviewWork::default()),
+            last_commit_work: Cell::new(PreviewWork::default()),
+            last_restore_work: Cell::new(PreviewWork::default()),
         })
     }
 
@@ -173,10 +184,13 @@ impl Interconnect {
         events: impl IntoIterator<Item = InterconnectEvent>,
     ) -> Result<Self, MetaError> {
         let mut interconnect = Self::new()?;
+        let mut restore_work = PreviewWork::default();
+        let mut replayed_frames = 0_usize;
         for event in events {
             match event {
                 InterconnectEvent::Frame(frame) => {
                     interconnect.step_frame(frame)?;
+                    replayed_frames = replayed_frames.saturating_add(1);
                 }
                 InterconnectEvent::TeacherLabel {
                     record,
@@ -186,7 +200,12 @@ impl Interconnect {
                     interconnect.observe_teacher_label(record, c6_margin, default_tau_opt_in)?;
                 }
             }
+            restore_work = restore_work.plus(&interconnect.last_commit_work.get());
         }
+        // Restore is the one intentionally linear journal operation. Keep its
+        // frame count separate from the component work accumulated above.
+        restore_work.replayed_frames = replayed_frames;
+        interconnect.last_restore_work.set(restore_work);
         Ok(interconnect)
     }
 
@@ -198,6 +217,21 @@ impl Interconnect {
     /// Historical frames replayed by the most recent preview (zero for staged-state preview).
     pub fn last_preview_replayed_frames(&self) -> usize {
         self.last_preview_replayed_frames.get()
+    }
+
+    /// Measured work of the most recent staged C1 or detached C7 proposal.
+    pub fn last_preview_work(&self) -> PreviewWork {
+        self.last_preview_work.get()
+    }
+
+    /// Measured work of the most recent committed frame or detached C7 label.
+    pub fn last_commit_work(&self) -> PreviewWork {
+        self.last_commit_work.get()
+    }
+
+    /// Measured work of the most recent successful journal restore.
+    pub fn last_restore_work(&self) -> PreviewWork {
+        self.last_restore_work.get()
     }
 
     /// Strictly increasing C7 arrival time independent of AI action creation.
@@ -221,8 +255,12 @@ impl Interconnect {
         c6_margin: f64,
         default_tau_opt_in: bool,
     ) -> Result<(), MetaError> {
-        self.engine
-            .observe_teacher_label(record, c6_margin, default_tau_opt_in)
+        work::reset();
+        let result = self
+            .engine
+            .observe_teacher_label(record, c6_margin, default_tau_opt_in);
+        self.last_commit_work.set(measured_work(0));
+        result
     }
 
     /// Fail-before-write validation of a detached C7 arrival.
@@ -232,8 +270,12 @@ impl Interconnect {
         c6_margin: f64,
         default_tau_opt_in: bool,
     ) -> Result<(), MetaError> {
+        work::reset();
         let mut staged = self.engine.clone();
-        staged.observe_teacher_label(record, c6_margin, default_tau_opt_in)
+        let result = staged.observe_teacher_label(record, c6_margin, default_tau_opt_in);
+        self.last_preview_work.set(measured_work(0));
+        self.last_preview_replayed_frames.set(0);
+        result
     }
 
     /// Feed one committed active-inference result into C1–C9 and return the
@@ -313,36 +355,67 @@ impl Interconnect {
     /// is also useful for validating replay equivalence without fabricating an
     /// active-inference `EngineStep`.
     pub fn preview_frame(&self, frame: InterconnectFrame) -> Result<StepOutput, MetaError> {
-        self.last_preview_replayed_frames.set(0);
+        work::reset();
         let mut engine = self.engine.clone();
-        let input = StepInput {
-            evidence: LogEvidence::new(frame.evidence_logits)?,
-            residual: frame.residual,
-            observation: frame.observation,
-            increment: frame.increment,
-            teacher: frame.teacher,
+        let mut attempted = false;
+        let result = match LogEvidence::new(frame.evidence_logits) {
+            Ok(evidence) => {
+                let input = StepInput {
+                    evidence,
+                    residual: frame.residual,
+                    observation: frame.observation,
+                    increment: frame.increment,
+                    teacher: frame.teacher,
+                };
+                let default_tau_opt_in = input.teacher.is_some();
+                attempted = true;
+                engine.preview_step(input, default_tau_opt_in)
+            }
+            Err(error) => Err(error),
         };
-        let default_tau_opt_in = input.teacher.is_some();
-        engine.preview_step(input, default_tau_opt_in)
+        self.last_preview_work
+            .set(measured_work(usize::from(attempted)));
+        self.last_preview_replayed_frames.set(0);
+        result
     }
 
     /// Replay one exact C1–C9 input frame.
     pub fn step_frame(&mut self, frame: InterconnectFrame) -> Result<StepOutput, MetaError> {
-        let input = StepInput {
-            evidence: LogEvidence::new(frame.evidence_logits)?,
-            residual: frame.residual,
-            observation: frame.observation,
-            increment: frame.increment,
-            teacher: frame.teacher,
+        work::reset();
+        let mut attempted = false;
+        let result = match LogEvidence::new(frame.evidence_logits) {
+            Ok(evidence) => {
+                let input = StepInput {
+                    evidence,
+                    residual: frame.residual,
+                    observation: frame.observation,
+                    increment: frame.increment,
+                    teacher: frame.teacher,
+                };
+                attempted = true;
+                if input.teacher.is_some() {
+                    self.engine.step_with_default_tau_opt_in(input)
+                } else {
+                    self.engine.step(input)
+                }
+            }
+            Err(error) => Err(error),
         };
-        let output = if input.teacher.is_some() {
-            self.engine.step_with_default_tau_opt_in(input)?
-        } else {
-            self.engine.step(input)?
-        };
+        self.last_commit_work
+            .set(measured_work(usize::from(attempted)));
+        let output = result?;
         self.frames.push(frame);
         Ok(output)
     }
+}
+
+/// Capture the production counters after an operation. Journal replay is
+/// added by `restore_events`, never by an individual staged proposal.
+fn measured_work(engine_steps: usize) -> PreviewWork {
+    let mut report = work::snapshot();
+    report.engine_steps = engine_steps;
+    report.replayed_frames = 0;
+    report
 }
 
 fn parse_f64(value: &str) -> Result<f64, MetaError> {
@@ -397,9 +470,35 @@ mod tests {
         }
     }
 
+    fn assert_proposal_work(
+        work: PreviewWork,
+        history_frames: usize,
+        teacher_labels: usize,
+        change_point_refit: bool,
+    ) {
+        let estimator_samples = history_frames.saturating_add(1).min(1000);
+        let budget = PreviewWork::proposal_budget(
+            history_frames,
+            teacher_labels,
+            estimator_samples,
+            change_point_refit,
+            false,
+        );
+        assert_eq!(work.engine_steps, 1, "one frame-step attempt is counted");
+        assert_eq!(
+            work.replayed_frames, 0,
+            "a proposal never replays the journal"
+        );
+        assert!(
+            work.within_budget(&budget),
+            "measured work {work:?} exceeds declared budget {budget:?}"
+        );
+    }
+
     #[test]
     fn preview_matches_replay_reference_without_advancing_live_state() {
         let mut operation_counts = Vec::new();
+        let mut work_counts = Vec::new();
         for history_len in [2_u64, 80] {
             let history: Vec<_> = (0..history_len).map(test_frame).collect();
             let mut live = Interconnect::restore(history.iter().copied()).unwrap();
@@ -407,6 +506,12 @@ mod tests {
 
             let preview = live.preview_frame(candidate).unwrap();
             assert_eq!(live.last_preview_replayed_frames(), 0);
+            let preview_work = live.last_preview_work();
+            work_counts.push((history_len, preview_work));
+            assert_proposal_work(preview_work, history_len as usize, 0, false);
+            assert_eq!(preview_work.tempo_sample_visits, 0);
+            assert_eq!(preview_work.calibrator_sample_visits, 0);
+            assert_eq!(preview_work.history_copy_items, 0);
             let mut replay_reference = Interconnect::restore(history.iter().copied()).unwrap();
             let reference = replay_reference.step_frame(candidate).unwrap();
             assert_eq!(preview.action.epoch, reference.action.epoch);
@@ -427,6 +532,7 @@ mod tests {
                 repeated.action.reported_confidence.to_bits()
             );
             let committed = live.step_frame(candidate).unwrap();
+            assert_proposal_work(live.last_commit_work(), history_len as usize, 0, false);
             assert_eq!(preview.action.epoch, committed.action.epoch);
             assert_eq!(
                 preview.action.reported_confidence.to_bits(),
@@ -437,6 +543,7 @@ mod tests {
             operation_counts[0], operation_counts[1],
             "preview component work grew with historical frame count"
         );
+        println!("ordinary preview work (history, report): {work_counts:?}");
     }
 
     #[test]
@@ -475,11 +582,28 @@ mod tests {
                 // Equivalent to the ordered C1/C7 journal reconstruction on
                 // checkpoint restore; do not reuse the live engine's state.
                 live = Interconnect::restore_events(events.iter().copied()).unwrap();
+                let restore_work = live.last_restore_work();
+                let expected_frames = events
+                    .iter()
+                    .filter(|event| matches!(event, InterconnectEvent::Frame(_)))
+                    .count();
+                assert_eq!(restore_work.replayed_frames, expected_frames);
+                assert!(restore_work.total_including_replay() >= expected_frames);
             }
+            let teacher_labels = events
+                .iter()
+                .filter(|event| matches!(event, InterconnectEvent::TeacherLabel { .. }))
+                .count();
             let mut rejected = test_frame(index);
             rejected.evidence_logits = [0.3, -0.1, -0.2, 0.0];
             let before = live.epoch();
             let rejected_preview = live.preview_frame(rejected).unwrap();
+            assert_proposal_work(
+                live.last_preview_work(),
+                index as usize,
+                teacher_labels,
+                false,
+            );
             let mut rejected_reference =
                 Interconnect::restore_events(events.iter().copied()).unwrap();
             let rejected_result = rejected_reference.step_frame(rejected).unwrap();
@@ -488,15 +612,31 @@ mod tests {
 
             let candidate = test_frame(index);
             let preview = live.preview_frame(candidate).unwrap();
+            assert_proposal_work(
+                live.last_preview_work(),
+                index as usize,
+                teacher_labels,
+                false,
+            );
             let mut reference = Interconnect::restore_events(events.iter().copied()).unwrap();
             let replayed = reference.step_frame(candidate).unwrap();
             assert_output_eq(&preview, &replayed);
             let committed = live.step_frame(candidate).unwrap();
+            assert_proposal_work(
+                live.last_commit_work(),
+                index as usize,
+                teacher_labels,
+                false,
+            );
             assert_output_eq(&preview, &committed);
             events.push(InterconnectEvent::Frame(
                 InterconnectFrame::decode(&candidate.encode()).unwrap(),
             ));
         }
+        println!(
+            "96 accepted and 96 rejected proposal budgets passed; ordered restore work={:?}",
+            live.last_restore_work()
+        );
     }
 
     #[test]
@@ -525,6 +665,11 @@ mod tests {
                 let preview = live.preview_frame(test_frame(index)).unwrap();
                 let nodes = detector::copy_count();
                 let items = engine::history_copy_count();
+                let work = live.last_preview_work();
+                assert_proposal_work(work, index as usize, (index / 4 + 1) as usize, false);
+                assert_eq!(work.detector_copy_nodes, nodes);
+                assert_eq!(work.history_fork_items, items);
+                assert!(work.history_fork_items <= 63);
                 let reference = live.step_frame(test_frame(index)).unwrap();
                 assert_eq!(preview.action.epoch, reference.action.epoch);
                 assert_eq!(
@@ -544,11 +689,21 @@ mod tests {
                 };
                 live.preview_teacher_label(label, 0.2, false).unwrap();
                 let teacher_items = engine::history_copy_count();
+                let teacher_work = live.last_preview_work();
+                // Staging a detached label still clones the bounded C3
+                // window, so declare that window size in the budget.
+                let window = (live.epoch() as usize).min(1000);
+                let teacher_budget = PreviewWork::proposal_budget(0, 0, window, false, true);
+                assert!(teacher_work.within_budget(&teacher_budget));
+                assert_eq!(teacher_work.engine_steps, 0);
+                assert_eq!(teacher_work.replayed_frames, 0);
+                assert_eq!(teacher_work.history_fork_items, teacher_items);
                 assert!(
                     teacher_items <= 126,
                     "unbounded C7 staging history copy: {teacher_items}"
                 );
                 live.observe_teacher_label(label, 0.2, false).unwrap();
+                assert!(live.last_commit_work().within_budget(&teacher_budget));
             } else {
                 live.step_frame(test_frame(index)).unwrap();
             }
@@ -560,6 +715,7 @@ mod tests {
     #[test]
     fn insufficient_label_change_preview_skips_tempo_refit_but_matches_replay_refusal() {
         use crate::meta_cognition::tempo;
+        let mut evidence = Vec::new();
         for labels in [0_u64, 99, 100] {
             for history_len in [128_u64, 512] {
                 let mut live = Interconnect::new().unwrap();
@@ -589,22 +745,58 @@ mod tests {
                 let mut candidate = test_frame(history_len);
                 candidate.residual = 1500.0;
                 candidate.increment = 0.5;
+                let refit_samples = history_len as usize + 1;
                 tempo::reset_residual_visits();
                 let preview = live.preview_frame(candidate);
                 let preview_visits = tempo::residual_visits();
+                let preview_work = live.last_preview_work();
+                if labels >= 100 {
+                    assert_eq!(
+                        preview_work.tempo_sample_visits,
+                        preview_visits + refit_samples
+                    );
+                } else {
+                    assert_eq!(preview_work.tempo_sample_visits, 0);
+                }
+                assert_proposal_work(
+                    preview_work,
+                    history_len as usize,
+                    labels as usize,
+                    labels >= 100,
+                );
                 assert_eq!(live.epoch(), history_len);
 
                 let mut reference = Interconnect::restore_events(events).unwrap();
                 tempo::reset_residual_visits();
                 let replayed = reference.step_frame(candidate);
                 let reference_visits = tempo::residual_visits();
+                let reference_work = reference.last_commit_work();
+                assert_eq!(
+                    reference_work.tempo_sample_visits,
+                    reference_visits + refit_samples
+                );
+                assert_proposal_work(reference_work, history_len as usize, labels as usize, true);
                 assert!(reference_visits >= history_len as usize);
                 if labels < 100 {
                     assert!(matches!(preview, Err(MetaError::InsufficientSamples)));
                     assert!(matches!(replayed, Err(MetaError::InsufficientSamples)));
                     assert_eq!(preview_visits, 0);
+                    assert_eq!(preview_work.calibrator_sample_visits, 0);
+                    assert_eq!(preview_work.history_copy_items, 0);
+                    assert!(reference_work.history_copy_items > 0);
                 } else {
                     assert_eq!(preview_visits, reference_visits);
+                    assert_eq!(
+                        preview_work.calibrator_sample_visits,
+                        reference_work.calibrator_sample_visits
+                    );
+                    assert_eq!(
+                        preview_work.history_copy_items,
+                        reference_work.history_copy_items
+                    );
+                    assert!(preview_work.tempo_sample_visits > 0);
+                    assert!(preview_work.calibrator_sample_visits > 0);
+                    assert!(preview_work.history_copy_items > 0);
                     assert!(
                         preview.is_ok(),
                         "100-label case should perform a successful refit"
@@ -625,18 +817,40 @@ mod tests {
                         _ => panic!("preview and reference disagree at the refit threshold"),
                     }
                 }
-                println!(
-                    "labels={labels} frames={history_len}: preview={preview_visits}, reference={reference_visits} tempo visits"
-                );
+                // Tuples implement Debug only through 12 elements, so preview and
+                // reference counters are grouped as nested 5-tuples.
+                evidence.push((
+                    labels,
+                    history_len,
+                    preview_visits,
+                    reference_visits,
+                    (
+                        preview_work.total(),
+                        preview_work.tempo_sample_visits,
+                        preview_work.calibrator_sample_visits,
+                        preview_work.history_copy_items,
+                        preview_work.detector_search_visits,
+                    ),
+                    (
+                        reference_work.total(),
+                        reference_work.tempo_sample_visits,
+                        reference_work.calibrator_sample_visits,
+                        reference_work.history_copy_items,
+                        reference_work.detector_search_visits,
+                    ),
+                ));
             }
         }
+        println!(
+            "refit evidence (labels, frames, legacy preview/reference tempo, preview total/tempo/calibration/history/detector, reference total/tempo/calibration/history/detector): {evidence:?}"
+        );
     }
 
     #[test]
     fn preview_counts_actual_detector_search_on_adversarial_histories() {
         use crate::meta_cognition::detector;
         let mut visits = Vec::new();
-        for n in [128_u64, 512] {
+        for n in [128_u64, 512, 2048] {
             let mut live = Interconnect::new().unwrap();
             for index in 0..n - 1 {
                 let mut frame = test_frame(index);
@@ -647,18 +861,29 @@ mod tests {
             candidate.residual = 1.0;
             let preview = live.preview_frame(candidate).unwrap();
             let preview_visits = detector::last_maximum_visits();
+            let work = live.last_preview_work();
+            assert_eq!(work.detector_search_visits, preview_visits);
+            assert_proposal_work(work, (n - 1) as usize, 0, false);
+            assert_eq!(work.tempo_sample_visits, 0);
+            assert_eq!(work.calibrator_sample_visits, 0);
+            assert_eq!(work.history_copy_items, 0);
             let committed = live.step_frame(candidate).unwrap();
+            assert_proposal_work(live.last_commit_work(), (n - 1) as usize, 0, false);
             assert_eq!(preview.action.epoch, committed.action.epoch);
             assert_eq!(
                 preview.telemetry.glr_statistic.to_bits(),
                 committed.telemetry.glr_statistic.to_bits()
             );
-            visits.push(preview_visits);
+            visits.push((n, work.total(), work.detector_search_visits));
         }
         // This is a deliberately adverse series: the existing exact/capped
         // detector performs history-dependent search despite cheap staging.
-        println!("actual preview maximum-search visits: {visits:?}");
-        assert!(visits.iter().all(|visits| *visits > 0));
+        // The declared budget includes that work; it is not relabelled as
+        // sublinear. At t=262144 the pinned t/8 term is exactly 32768 visits.
+        let linear_budget = PreviewWork::proposal_budget(262_143, 0, 1000, false, false);
+        assert_eq!(linear_budget.detector_search_visits, 32_768);
+        println!("actual preview work (frames, total, detector visits): {visits:?}");
+        assert!(visits.iter().all(|(_, _, visits)| *visits > 0));
     }
 
     #[test]
@@ -692,6 +917,12 @@ mod tests {
         assert_eq!(restored.epoch(), 1);
         assert_eq!(restored.teacher_sample_count(), 2);
         assert_eq!(restored.next_teacher_arrival_epoch(), 3);
+        let restore_work = restored.last_restore_work();
+        assert_eq!(restore_work.replayed_frames, 1);
+        assert_eq!(restore_work.engine_steps, 1);
+        assert_eq!(restore_work.teacher_label_ops, 2);
+        assert!(restore_work.total_including_replay() > 0);
+        println!("detached C1/C7 restore work={restore_work:?}");
     }
 
     #[test]

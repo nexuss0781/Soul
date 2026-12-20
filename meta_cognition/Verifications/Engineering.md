@@ -469,6 +469,8 @@ The engine must **refuse** rather than degrade. Each refusal is derived from a t
 | Calibration buffer | `O(n_τ)` | Thm 7.9 | refit requires `n_τ ≥ 100` for a usable bracket |
 | Effective tempo | `O(1)` (one accumulator) | Thm 2.14 | **refuse** if the log accumulator is non-finite, and refuse the product form outright (it underflows: measured `λ̄=1` vs true `0.378`) |
 
+**Staged-proposal accounting.** The implementation's `meta_cognition::work::WorkReport` separately measures detector alarm/maximum visits, tempo/calibration/estimator scans, history materialization, detector path copies, history fork copies, detached C7 work, and restore replay. `WorkReport::proposal_budget` declares conservative per-proposal caps from retained-state sizes. These implementation counters do not change the theorem budgets above: the exact-maximum cap still contains its `T/8` term and successful change-point refits can scan retained history, so the declared proposal budget can be linear in `T`. It is not evidence of a universal sublinear worst case. Ordered journal restore remains a separate, explicitly counted linear operation.
+
 **The one budget that is a theorem and not a resource:** conservation (Thm 4.2). `Σ TV = (T − (R_T − R_0))/2`, so at `T = 10⁶` the total lifetime revision is `≤ 5×10⁵`. This is a *hard cap on total change*, and a component that requests more revision than the budget allows is requesting something the mathematics forbids. The engine must expose this as a monotone counter (§2.1, `revision_total`) and treat its approach to the cap as a first-class telemetry signal.
 
 ---

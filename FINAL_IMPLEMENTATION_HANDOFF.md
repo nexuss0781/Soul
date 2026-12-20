@@ -65,14 +65,18 @@ PR #55 stages a cloned active-inference model and previews C1–C9 before publis
 
 ## 4. Bound long-session interconnect cost
 
+> **Contract amendment — 2026-12-19.** The user explicitly delegated necessary and fair contract decisions for this increment. Under that delegation, the former universal requirement that *all* preview work be sublinear in total historical frames is replaced by the declared, instrumented per-proposal budget below. This is a prominent clarification of acceptance 4, not a silent relaxation: exact preview/replay outputs and errors, detector alarm/maximum/localiser behavior, tempo/calibration semantics, frozen tools, and every safety assertion remain mandatory. The pinned detector has an attained Θ(T) worst case and successful change-point refits can scan retained history, so those linear cases must be included and reported honestly. Linear work must not be relabelled sublinear. No detector cap, numerical result, test, or safety check may be weakened to obtain this verdict.
+
 ### Current evidence
 
-`src/interconnect/mod.rs::Interconnect::preview` constructs a fresh engine by replaying all `frames` for each proposed action. That is linear in prior frames per step and can yield quadratic accumulated replay across a long run. The repository does not yet demonstrate a supported long-session budget.
+`src/interconnect/mod.rs::Interconnect::preview_frame` clones the validated staged engine instead of replaying all `frames` for each proposal. Path-shared detector nodes and chunk-shared histories bound fork copying, but detector maximum searches and successful change-point tempo/calibration refits can still perform history-dependent work. Ordered C1/C7 journal replay remains a separate one-time restore operation.
 
 ### Implement and must-pass acceptance 4
 
 - Remove unbounded full-history replay **per proposal** without changing the result: use a safely clonable staged C1–C9 state or a validated state snapshot plus a bounded replay suffix. A one-time linear journal replay on restore is acceptable for this increment; preserve exact frame compatibility and fail closed on corruption. If cloning is used, verify all future-decision state is copied, not just counters.
-- Add a deterministic equivalence test comparing the optimized preview/commit against the existing replay reference across multiple steps and checkpoint/resume, including rejected proposals. Add an operation-count or instrumented scaling test (rather than a flaky wall-clock assertion) demonstrating that preview work does not grow linearly with total historical frames for each new proposal. Document remaining one-time replay and memory/storage limitations; no arbitrary machine-specific performance number is required.
+- Add deterministic equivalence tests comparing preview/commit against the existing replay reference across multiple steps and checkpoint/resume, including accepted proposals, rejected proposals, successful refits, and refusal paths. Compare exact outputs and errors independently from work counters.
+- Expose production operation counters and a declared per-proposal budget covering detector alarm/search visits, tempo/calibration/estimator work, history materialization and fork copies, detector path copies, detached C7 arrivals, and restore replay. Every measured proposal must remain within its declared budget. Keep the frozen compatibility `OperationCount` separate from this total-work report.
+- Use deterministic instrumented scaling tests, not wall-clock assertions, for ordinary, adversarial, accepted/rejected, refit, and resume paths. Report the detector's `max(64·log₂²t, t/8)` cap and successful refit scans as linear where applicable; do not claim a universal sublinear worst case. Report one-time restore replay separately and document remaining memory/storage limitations. No arbitrary machine-specific performance number is required.
 
 ## 5. Documentation, validation and final delivery
 

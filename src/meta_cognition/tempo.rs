@@ -4,6 +4,7 @@
 //! `update` only computes the closed form. Estimation and numerical minimisation
 //! are explicit offline operations, never hidden work in the production update.
 use super::types::MetaError;
+use super::work;
 
 #[cfg(test)]
 thread_local! { static RESIDUAL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
@@ -15,6 +16,11 @@ pub(crate) fn reset_residual_visits() {
 pub(crate) fn residual_visits() -> usize {
     RESIDUAL_VISITS.with(std::cell::Cell::get)
 }
+
+/// Maximum number of residual passes in a successful estimate. The finite
+/// check, initial moments, 79 golden-section evaluations, and final moments
+/// give 82 passes; early refusals perform fewer.
+pub const MAX_ESTIMATE_RESIDUAL_PASSES: usize = 82;
 
 /// The design point, its derived gain, and the logarithm of the applied modulus.
 ///
@@ -168,8 +174,11 @@ impl TempoEstimator {
         if resid.len() < 32 {
             return Err(MetaError::InsufficientResiduals);
         }
-        if resid.iter().any(|x| !x.is_finite()) {
-            return Err(MetaError::NonFinite);
+        for &value in resid {
+            work::record_tempo_visit();
+            if !value.is_finite() {
+                return Err(MetaError::NonFinite);
+            }
         }
         innovation_moments(resid, 0.5)?;
         let k =
@@ -229,6 +238,7 @@ fn innovation_moments(resid: &[f64], k: f64) -> Result<(f64, f64), MetaError> {
     for (i, &dy) in resid.iter().enumerate() {
         #[cfg(test)]
         RESIDUAL_VISITS.with(|visits| visits.set(visits.get() + 1));
+        work::record_tempo_visit();
         e = (1.0 - k) * e + dy;
         let delta = e - mean;
         mean += delta / (i + 1) as f64;

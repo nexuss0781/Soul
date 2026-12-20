@@ -1,5 +1,6 @@
 //! Stage 8 ordered composition of the ten meta-cognition components.
 use super::telemetry::Telemetry;
+use super::work;
 use super::{
     affect::Affect,
     alarm::EProcess,
@@ -27,7 +28,7 @@ pub(crate) fn history_copy_count() -> usize {
 
 // Append-only, path-shared history. Forking a proposal shares completed chunks;
 // appending copies at most one bounded chunk, never the whole history.
-const HISTORY_CHUNK: usize = 64;
+pub(crate) const HISTORY_CHUNK: usize = 64;
 #[derive(Clone)]
 struct HistoryChunk<T> {
     previous: Option<std::sync::Arc<HistoryChunk<T>>>,
@@ -57,9 +58,10 @@ impl<T: Clone> History<T> {
             }));
         }
         let tail = self.tail.as_mut().expect("tail initialized");
-        #[cfg(test)]
         if std::sync::Arc::strong_count(tail) > 1 {
+            #[cfg(test)]
             HISTORY_COPIES.with(|count| count.set(count.get() + tail.values.len()));
+            work::record_history_fork(tail.values.len());
         }
         std::sync::Arc::make_mut(tail).values.push(value);
         self.len += 1;
@@ -79,6 +81,7 @@ impl<T: Clone> History<T> {
         for chunk in chunks.into_iter().rev() {
             result.extend_from_slice(chunk);
         }
+        work::record_history_copy(result.len());
         result
     }
 }
@@ -97,6 +100,45 @@ impl<T> History<T> {
 impl<T> Drop for History<T> {
     fn drop(&mut self) {
         self.drop_chunks();
+    }
+}
+
+/// Bounded C3 observation window: at most 1000 retained samples.
+///
+/// A staged proposal obtains its working engine by cloning this window, and a
+/// full window shifts out its oldest element on every later step. Both are
+/// real element copies, so `Clone` and `remove_oldest` meter them as estimator
+/// copy work instead of letting them hide inside derived trait impls.
+struct SampleWindow {
+    values: Vec<f64>,
+}
+
+impl SampleWindow {
+    fn new() -> Self {
+        Self { values: Vec::new() }
+    }
+    fn len(&self) -> usize {
+        self.values.len()
+    }
+    fn push(&mut self, observation: f64) {
+        self.values.push(observation);
+    }
+    /// Drop the oldest sample, metering the `len - 1` element shift.
+    fn remove_oldest(&mut self) {
+        work::record_estimator_copies(self.values.len().saturating_sub(1));
+        self.values.remove(0);
+    }
+    fn as_slice(&self) -> &[f64] {
+        &self.values
+    }
+}
+
+impl Clone for SampleWindow {
+    fn clone(&self) -> Self {
+        work::record_estimator_copies(self.values.len());
+        Self {
+            values: self.values.clone(),
+        }
     }
 }
 
@@ -212,7 +254,7 @@ pub struct Engine<const K: usize> {
     calibrator: Calibrator,
     teacher: TeacherErrorPosterior,
     effort_constants: (f64, f64, f64),
-    samples: Vec<f64>,
+    samples: SampleWindow,
     increments: History<f64>,
     labels: History<bool>,
     calibration_margins: History<f64>,
@@ -272,7 +314,7 @@ impl<const K: usize> Engine<K> {
             calibrator: Calibrator::new(lambda)?,
             teacher: TeacherErrorPosterior::new(),
             effort_constants: effort,
-            samples: Vec::new(),
+            samples: SampleWindow::new(),
             increments: History::new(),
             labels: History::new(),
             calibration_margins: History::new(),
@@ -418,12 +460,12 @@ impl<const K: usize> Engine<K> {
         // 7: robust location/scale certificate; fit at first valid sample and
         // then every hundred epochs on the most recent 1000 residual increments.
         if self.samples.len() > 1000 {
-            self.samples.remove(0);
+            self.samples.remove_oldest();
         }
         let estimator_refit = self.samples.len() >= 32
             && (self.cached_estimate.is_none() || self.epoch.is_multiple_of(100));
         if estimator_refit {
-            self.cached_estimate = Some(self.estimator.fit(&self.samples)?);
+            self.cached_estimate = Some(self.estimator.fit(self.samples.as_slice())?);
         }
         let estimate = self.cached_estimate.unwrap_or(Estimate {
             location: 0.0,
@@ -446,8 +488,8 @@ impl<const K: usize> Engine<K> {
         if self.samples.len() >= 64 && self.epoch > 0 && self.epoch.is_multiple_of(100) {
             let midpoint = self.samples.len() / 2;
             let audit_estimator = SaturatingEstimator::new(self.delta / 2.0)?;
-            let first = audit_estimator.fit(&self.samples[..midpoint])?;
-            let second = audit_estimator.fit(&self.samples[midpoint..])?;
+            let first = audit_estimator.fit(&self.samples.as_slice()[..midpoint])?;
+            let second = audit_estimator.fit(&self.samples.as_slice()[midpoint..])?;
             let first_visits = midpoint.saturating_mul(
                 (first.iterations as usize)
                     .saturating_mul(2)
@@ -579,6 +621,7 @@ impl<const K: usize> Engine<K> {
         c6_margin: f64,
         default_tau_opt_in: bool,
     ) -> Result<(), MetaError> {
+        work::record_teacher_label();
         record.validate_with_opt_in(default_tau_opt_in)?;
         record.half_width(0.05)?;
         if !c6_margin.is_finite() {

@@ -4,6 +4,8 @@ The `soul-model` executable and frozen teacher-tool surface use `unified::Unifie
 
 `SoulModel` remains as a source-compatible Lesson L library API for existing callers and contract tests. Its legacy simulated feedback semantics are not used by the executable or teacher tools.
 
+Staged C1–C9 previews clone validated state rather than replaying the journal. `UnifiedAgent` and `Interconnect` expose deterministic preview, commit, and restore work reports with declared per-proposal budgets. These reports include detector searches, refit scans, and copy work; linear detector/refit worst cases and one-time restore replay are reported honestly, not described as universally sublinear. Numerical outputs, errors, frozen tools, and safety behavior are unchanged.
+
 The root crate connects the repository's **already shipped** systems; it does not replace or redesign them:
 
 - `active_inference`: perception → planning → affect → action → model learning;

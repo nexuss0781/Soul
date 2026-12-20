@@ -35,7 +35,7 @@ use active_inference::model::{
 use active_inference::perceive;
 use active_inference::{EngineConfig, InitialStateFactor};
 
-use crate::interconnect::{Interconnect, InterconnectEvent, InterconnectFrame};
+use crate::interconnect::{Interconnect, InterconnectEvent, InterconnectFrame, PreviewWork};
 use crate::memory::{
     Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, FLAG_PROBE,
     Journal, JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
@@ -310,6 +310,14 @@ pub struct UnifiedAgent {
     predictor: super::readiness::SignedPredictor,
     /// Whether the previous C1–C9 proposal passed the combined action gate.
     action_gate_open: bool,
+    /// Measured work of the most recent staged C1–C9 proposal.
+    last_preview_work: PreviewWork,
+    /// Measured work of the most recent committed C1–C9 step or C7 label.
+    last_commit_work: PreviewWork,
+    /// Measured work of the most recent detached C7 arrival preview.
+    last_c7_preview_work: PreviewWork,
+    /// Measured one-time journal replay performed while assembling this agent.
+    last_restore_work: PreviewWork,
     passive: PassiveState,
     passive_trial: u32,
     passive_step: u32,
@@ -1000,6 +1008,7 @@ impl UnifiedAgent {
             .map_err(|error| AgentError::RestoreMismatch {
                 detail: format!("could not replay C1–C9 journal state: {error:?}"),
             })?;
+        let last_restore_work = interconnect.last_restore_work();
         Ok(Self {
             config,
             model,
@@ -1013,6 +1022,10 @@ impl UnifiedAgent {
             teacher_reliability,
             predictor,
             action_gate_open,
+            last_preview_work: PreviewWork::default(),
+            last_commit_work: PreviewWork::default(),
+            last_c7_preview_work: PreviewWork::default(),
+            last_restore_work,
             passive,
             passive_trial,
             passive_step,
@@ -1260,6 +1273,26 @@ impl UnifiedAgent {
     /// Number of non-neutral C7 arrivals currently admitted.
     pub fn c7_sample_count(&self) -> u64 {
         self.interconnect.teacher_sample_count()
+    }
+
+    /// Counted work of the most recent staged C1–C9 proposal.
+    pub fn last_preview_work(&self) -> PreviewWork {
+        self.last_preview_work
+    }
+
+    /// Counted work of the most recent committed C1–C9 step or C7 label.
+    pub fn last_commit_work(&self) -> PreviewWork {
+        self.last_commit_work
+    }
+
+    /// Counted work of the most recent detached C7 arrival preview.
+    pub fn last_c7_preview_work(&self) -> PreviewWork {
+        self.last_c7_preview_work
+    }
+
+    /// Counted one-time journal replay performed while assembling this agent.
+    pub fn last_restore_work(&self) -> PreviewWork {
+        self.last_restore_work
     }
 
     pub fn last_c7_arrival_epoch(&self) -> Option<u64> {
@@ -1988,15 +2021,15 @@ impl UnifiedAgent {
         let staged_snapshot = engine.snapshot();
         drop(engine);
         let evidence_mass = staged_evidence.total_mass();
-        let (meta_output, _) = self
-            .interconnect
-            .preview(
-                &step_report,
-                observation,
-                previous_precision,
-                evidence_mass,
-                None,
-            )
+        let preview_result = self.interconnect.preview(
+            &step_report,
+            observation,
+            previous_precision,
+            evidence_mass,
+            None,
+        );
+        self.last_preview_work = self.interconnect.last_preview_work();
+        let (meta_output, _) = preview_result
             .map_err(|error| AgentError::Model(format!("metacognition proposal: {error:?}")))?;
         let action_index = step_report.action;
         let distribution_sum = step_report.action_marginal.iter().sum::<f64>();
@@ -2197,15 +2230,15 @@ impl UnifiedAgent {
         prepared: &PreparedLessonStep,
         teacher: Option<crate::meta_cognition::teacher::TeacherRecord>,
     ) -> AgentResult<()> {
-        let (output, frame) = self
-            .interconnect
-            .step(
-                &prepared.engine_step,
-                prepared.pending.step.observation,
-                prepared.previous_precision,
-                prepared.evidence_mass,
-                teacher,
-            )
+        let step_result = self.interconnect.step(
+            &prepared.engine_step,
+            prepared.pending.step.observation,
+            prepared.previous_precision,
+            prepared.evidence_mass,
+            teacher,
+        );
+        self.last_commit_work = self.interconnect.last_commit_work();
+        let (output, frame) = step_result
             .map_err(|error| AgentError::Model(format!("metacognition engine: {error:?}")))?;
         self.metacognition.note_engine_step();
         if let Some(record) = teacher {
@@ -2544,11 +2577,15 @@ impl UnifiedAgent {
                     timing,
                     supplies_confidence: config.supplies_confidence,
                 };
-                self.interconnect
-                    .preview_teacher_label(record, c6_margin, config.default_tau_opt_in)
-                    .map_err(|error| {
-                        AgentError::Model(format!("C7 teacher arrival refused: {error:?}"))
-                    })?;
+                let c7_preview = self.interconnect.preview_teacher_label(
+                    record,
+                    c6_margin,
+                    config.default_tau_opt_in,
+                );
+                self.last_c7_preview_work = self.interconnect.last_preview_work();
+                c7_preview.map_err(|error| {
+                    AgentError::Model(format!("C7 teacher arrival refused: {error:?}"))
+                })?;
                 let marker =
                     encode_c7_arrival_marker(event_id, record.z, c6_margin, record.timing.epoch());
                 Metacognition::journal_marker(
@@ -2560,11 +2597,15 @@ impl UnifiedAgent {
                     marker,
                 )?;
                 self.memory.commit()?;
-                self.interconnect
-                    .observe_teacher_label(record, c6_margin, config.default_tau_opt_in)
-                    .map_err(|error| {
-                        AgentError::Model(format!("C7 teacher arrival commit failed: {error:?}"))
-                    })?;
+                let c7_commit = self.interconnect.observe_teacher_label(
+                    record,
+                    c6_margin,
+                    config.default_tau_opt_in,
+                );
+                self.last_commit_work = self.interconnect.last_commit_work();
+                c7_commit.map_err(|error| {
+                    AgentError::Model(format!("C7 teacher arrival commit failed: {error:?}"))
+                })?;
                 self.metacognition.note_teacher_record(record);
             } else {
                 let unavailable = if self.teacher_reliability.is_none() {
@@ -3803,6 +3844,7 @@ enum IntentFault {
 #[cfg(test)]
 mod gate_checkpoint_tests {
     use super::*;
+    use crate::interconnect::PreviewWork;
 
     #[test]
     fn checkpoint_actual_write_failures_are_never_mixed_exact_states() {
@@ -3892,6 +3934,7 @@ mod gate_checkpoint_tests {
 
     #[test]
     fn actual_staged_action_gate_rejects_ai_emotion_and_both_c9_vetoes_without_publication() {
+        let mut rejected_work = Vec::new();
         for fault in [
             ProposalGateFault::Ai,
             ProposalGateFault::Emotion,
@@ -3914,6 +3957,12 @@ mod gate_checkpoint_tests {
                 agent.prepare_step(0, 0, 0),
                 Err(AgentError::ActionGated)
             ));
+            let work = agent.last_preview_work();
+            assert_eq!(work.engine_steps, 1);
+            assert_eq!(work.replayed_frames, 0);
+            assert!(work.total() > 0);
+            assert!(work.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
+            rejected_work.push(work);
             assert_eq!(agent.model_weights(), factors);
             assert_eq!(format!("{:?}", agent.evidence), evidence);
             assert_eq!(agent.affect, affect);
@@ -3926,6 +3975,7 @@ mod gate_checkpoint_tests {
             assert_eq!(agent.journal().len(), journal + 1);
             assert!(!agent.action_gate_open);
         }
+        println!("rejected proposal work (AI, Emotion, C9 stop, C9 continue)={rejected_work:?}");
     }
 
     #[test]
@@ -4062,6 +4112,37 @@ mod gate_checkpoint_tests {
             u64::from(agent.config.probe_steps)
         );
         assert!(!agent.action_gate_open);
+    }
+
+    #[test]
+    fn accepted_probe_and_checkpoint_resume_expose_measured_work() {
+        let root = std::env::temp_dir().join(format!("soul-work-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut agent = UnifiedAgent::new().unwrap();
+        agent.request_probe(0, 1, Actor::Teacher).unwrap();
+        let preview = agent.last_preview_work();
+        assert_eq!(preview.engine_steps, 1);
+        assert_eq!(preview.replayed_frames, 0);
+        assert!(preview.total() > 0);
+        assert!(preview.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
+        let commit = agent.last_commit_work();
+        assert_eq!(commit.engine_steps, 1);
+        assert!(commit.total() > 0);
+        assert!(commit.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
+
+        agent.checkpoint(&root, Actor::Metacognition).unwrap();
+        drop(agent);
+        let resumed = UnifiedAgent::resume(&root, UnifiedConfig::default(), false).unwrap();
+        let restore = resumed.last_restore_work();
+        assert_eq!(restore.replayed_frames, 1);
+        assert_eq!(restore.engine_steps, 1);
+        assert!(restore.total_including_replay() > 0);
+        assert_eq!(resumed.interconnect.epoch(), 1);
+        println!(
+            "accepted preview work={preview:?}; commit work={commit:?}; restore work={restore:?}"
+        );
+        drop(resumed);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

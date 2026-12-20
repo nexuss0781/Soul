@@ -9,6 +9,7 @@
 //! refit only if it does not exceed the ceiling.
 
 use super::types::MetaError;
+use super::work;
 
 /// Absolute bisection resolution. The root is located to this width; the
 /// iteration count grows as `log(τ_hi / ε)`, which is what makes the count a
@@ -113,14 +114,34 @@ impl Calibrator {
         if z.len() != d.len() || z.is_empty() {
             return Err(MetaError::NoLabels);
         }
-        if d.iter().any(|&x| !x.is_finite()) {
-            return Err(MetaError::NonFinite);
+        for &margin in d {
+            work::record_calibrator_visit();
+            if !margin.is_finite() {
+                return Err(MetaError::NonFinite);
+            }
         }
-        if d.iter().any(|&x| x < 0.0) {
-            return Err(MetaError::BelowZero);
+        for &margin in d {
+            work::record_calibrator_visit();
+            if margin < 0.0 {
+                return Err(MetaError::BelowZero);
+            }
         }
-        let has_hit = z.iter().any(|&x| x);
-        let has_miss = z.iter().any(|&x| !x);
+        let mut has_hit = false;
+        for &label in z {
+            work::record_calibrator_visit();
+            if label {
+                has_hit = true;
+                break;
+            }
+        }
+        let mut has_miss = false;
+        for &label in z {
+            work::record_calibrator_visit();
+            if !label {
+                has_miss = true;
+                break;
+            }
+        }
         if !has_hit || !has_miss {
             return Err(MetaError::BracketFailure);
         }
@@ -129,6 +150,7 @@ impl Calibrator {
             d.iter()
                 .zip(z.iter())
                 .map(|(&margin, &label)| {
+                    work::record_calibrator_visit();
                     margin * (sigmoid(tau * margin) - if label { 1.0 } else { 0.0 })
                 })
                 .sum()
@@ -191,7 +213,10 @@ impl Calibrator {
         self.buffer = z
             .iter()
             .zip(d.iter())
-            .map(|(&label, &margin)| (label, margin))
+            .map(|(&label, &margin)| {
+                work::record_calibrator_visit();
+                (label, margin)
+            })
             .collect::<Vec<_>>()
             .into();
         self.tau_hat = tau;
