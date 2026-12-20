@@ -367,3 +367,32 @@ fn log_sum_exp3(first: f64, second: f64, third: f64) -> f64 {
 fn safe_midpoint(lower: f64, upper: f64) -> f64 {
     lower * 0.5 + upper * 0.5
 }
+
+#[cfg(test)]
+mod comparison_allowance_tests {
+    use super::*;
+
+    /// The refit path performs three select passes per proposal: one on the
+    /// main window and one on each audit half. Sorted, reversed, and
+    /// organ-pipe orderings are the classic quickselect stress inputs; the
+    /// declared 4n² comparison allowance must hold for the combination.
+    #[test]
+    fn refit_select_passes_stay_within_quadratic_allowance() {
+        let n = 256_usize;
+        let ascending: Vec<f64> = (0..n).map(|index| index as f64).collect();
+        let descending: Vec<f64> = (0..n).map(|index| (n - index) as f64).collect();
+        let organ_pipe: Vec<f64> = (0..n).map(|index| index.min(n - 1 - index) as f64).collect();
+        for samples in [&ascending, &descending, &organ_pipe] {
+            work::reset();
+            upper_median(samples);
+            upper_median(&samples[..n / 2]);
+            upper_median(&samples[n / 2..]);
+            let comparisons = work::snapshot().estimator_order_comparisons;
+            assert!(
+                comparisons <= 4 * n * n,
+                "measured {comparisons} comparisons exceeds the 4n² allowance"
+            );
+            println!("select comparisons (n={n}): {comparisons}");
+        }
+    }
+}

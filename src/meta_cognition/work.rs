@@ -27,7 +27,8 @@ pub struct WorkReport {
     pub estimator_sample_visits: usize,
     /// Comparisons made by the estimator's median selection.
     pub estimator_order_comparisons: usize,
-    /// Elements copied into estimator scratch buffers.
+    /// Elements copied into estimator scratch buffers, staged clones of the
+    /// bounded C3 window, and full-window element shifts.
     pub estimator_copy_items: usize,
     /// Elements materialized from append-only C2/C6 histories.
     pub history_copy_items: usize,
@@ -142,7 +143,8 @@ impl WorkReport {
     /// `estimator_samples` is the bounded C3 window size (at most 1000 in the
     /// engine). `change_point_refit` conservatively reserves the full refit
     /// scans even when an early refusal performs fewer. A detached C7 preview
-    /// sets `detached_teacher_label` and has no C1 detector/estimator work.
+    /// sets `detached_teacher_label`, performs no C1 detector or estimator
+    /// fit work, and still clones the bounded C3 window.
     ///
     /// The detector term is exactly its pinned `max(64 log²(t), t/8)` cap.
     /// Consequently this is an honest budget, **not** a universal sublinear
@@ -160,6 +162,9 @@ impl WorkReport {
                 // Two append-only histories (label and margin), one bounded
                 // tail chunk each.
                 history_fork_items: 2 * (super::engine::HISTORY_CHUNK - 1),
+                // Staging still deep-clones the bounded C3 window; applying
+                // the label itself performs no estimator fit work.
+                estimator_copy_items: estimator_samples,
                 ..Self::EMPTY
             };
         }
@@ -193,10 +198,19 @@ impl WorkReport {
         // 512 passes per sample is a conservative bound for each fit. Median
         // selection comparisons and scratch copies are accounted separately.
         let estimator_cap = 1024_usize.saturating_mul(estimator_samples);
+        // One select pass on m elements performs at most m(m+1) comparisons:
+        // a partition round compares each remaining element at most twice,
+        // and each round leaves a strictly smaller side to recurse into. The
+        // main fit's pass plus the two half-window audit passes therefore
+        // stay below 2n², so 4n² is a conservative allowance.
         let comparison_cap = 4_usize
             .saturating_mul(estimator_samples)
             .saturating_mul(estimator_samples);
-        let estimator_copy_cap = 4_usize.saturating_mul(estimator_samples);
+        // Each fit copies at most 2n items (median scratch plus squared
+        // deviations): one main fit and two half-window audits sum to 4n.
+        // Staging additionally deep-clones the window (at most n) and a full
+        // window shifts one element out on the step (at most n).
+        let estimator_copy_cap = 6_usize.saturating_mul(estimator_samples);
         let history_cap = if change_point_refit {
             t.saturating_add(2_usize.saturating_mul(teacher_labels))
         } else {
@@ -215,8 +229,9 @@ impl WorkReport {
             // Two fixed-width Li Chao insertions can each visit a quadratic
             // number of canonical/path nodes in the worst case. Twice the
             // squared word-node count plus one block-tree path is a
-            // conservative implementation bound, checked by the scaling tests;
-            // it is not a claim that detector search itself is constant work.
+            // conservative implementation bound, checked directly by the
+            // staged copy-bound test; it is not a claim that detector search
+            // itself is constant work.
             detector_copy_nodes: 2 * word_nodes * word_nodes + word_nodes,
             // One increment history and, conservatively, a same-frame teacher
             // label/margin pair; each shared tail has at most 63 old items.

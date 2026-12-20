@@ -134,3 +134,45 @@ impl Detector {
         Ok(result)
     }
 }
+
+#[cfg(test)]
+mod copy_bound_tests {
+    use super::*;
+
+    /// One staged `push` performs both Li Chao side insertions and one
+    /// block-tree path against a fully shared tree. Each side's insert
+    /// visits at most `word_nodes²` existing nodes — at most two child forks
+    /// per spine level (≤ `2·word_nodes`) plus the `place` paths across at
+    /// most one canonical segment per depth (≤ `word_nodes(word_nodes−1)/2`)
+    /// — and the block-tree descent visits at most `word_nodes`. The sum is
+    /// exactly the declared `2·word_nodes² + word_nodes` allowance.
+    #[test]
+    fn staged_insert_copies_stay_within_word_node_budget() {
+        let word_nodes = usize::BITS as usize + 1;
+        let budget = 2 * word_nodes * word_nodes + word_nodes;
+
+        // Build a dense live tree: fine-grained increments place lines deep
+        // in the dyadic structure, and wide alternating jumps exercise both
+        // Li Chao spines plus repeated block-tree capacity growth.
+        let mut live = Detector::new(1e6).unwrap();
+        for step in 0..2048_u64 {
+            live.push(1e-13 * ((step % 17) + 1) as f64).unwrap();
+        }
+        for step in 0..2048_u64 {
+            live.push(if step % 2 == 0 { 0.5 } else { -0.4 }).unwrap();
+        }
+
+        // Each probe is one staged proposal: clone shares every node, then a
+        // single insert forks only the nodes it actually rewrites.
+        for probe in [1e-16, 1e-9, 0.25, -0.75, 1.0, -1.0, 1e-300] {
+            let mut staged = live.clone();
+            reset_copy_count();
+            staged.push(probe).unwrap();
+            let copies = copy_count();
+            assert!(
+                copies <= budget,
+                "staged insert copied {copies} nodes; budget {budget} (probe {probe:e})"
+            );
+        }
+    }
+}

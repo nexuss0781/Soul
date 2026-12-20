@@ -103,6 +103,43 @@ impl<T> Drop for History<T> {
     }
 }
 
+/// Bounded C3 observation window: at most 1000 retained samples.
+///
+/// A staged proposal obtains its working engine by cloning this window, and a
+/// full window shifts out its oldest element on every later step. Both are
+/// real element copies, so `Clone` and `remove_oldest` meter them as estimator
+/// copy work instead of letting them hide inside derived trait impls.
+struct SampleWindow {
+    values: Vec<f64>,
+}
+
+impl SampleWindow {
+    fn new() -> Self {
+        Self { values: Vec::new() }
+    }
+    fn len(&self) -> usize {
+        self.values.len()
+    }
+    fn push(&mut self, observation: f64) {
+        self.values.push(observation);
+    }
+    /// Drop the oldest sample, metering the `len - 1` element shift.
+    fn remove_oldest(&mut self) {
+        work::record_estimator_copies(self.values.len().saturating_sub(1));
+        self.values.remove(0);
+    }
+    fn as_slice(&self) -> &[f64] {
+        &self.values
+    }
+}
+
+impl Clone for SampleWindow {
+    fn clone(&self) -> Self {
+        work::record_estimator_copies(self.values.len());
+        Self { values: self.values.clone() }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct CalibrationBin {
     count: usize,
@@ -215,7 +252,7 @@ pub struct Engine<const K: usize> {
     calibrator: Calibrator,
     teacher: TeacherErrorPosterior,
     effort_constants: (f64, f64, f64),
-    samples: Vec<f64>,
+    samples: SampleWindow,
     increments: History<f64>,
     labels: History<bool>,
     calibration_margins: History<f64>,
@@ -275,7 +312,7 @@ impl<const K: usize> Engine<K> {
             calibrator: Calibrator::new(lambda)?,
             teacher: TeacherErrorPosterior::new(),
             effort_constants: effort,
-            samples: Vec::new(),
+            samples: SampleWindow::new(),
             increments: History::new(),
             labels: History::new(),
             calibration_margins: History::new(),
@@ -421,12 +458,12 @@ impl<const K: usize> Engine<K> {
         // 7: robust location/scale certificate; fit at first valid sample and
         // then every hundred epochs on the most recent 1000 residual increments.
         if self.samples.len() > 1000 {
-            self.samples.remove(0);
+            self.samples.remove_oldest();
         }
         let estimator_refit = self.samples.len() >= 32
             && (self.cached_estimate.is_none() || self.epoch.is_multiple_of(100));
         if estimator_refit {
-            self.cached_estimate = Some(self.estimator.fit(&self.samples)?);
+            self.cached_estimate = Some(self.estimator.fit(self.samples.as_slice())?);
         }
         let estimate = self.cached_estimate.unwrap_or(Estimate {
             location: 0.0,
@@ -449,8 +486,8 @@ impl<const K: usize> Engine<K> {
         if self.samples.len() >= 64 && self.epoch > 0 && self.epoch.is_multiple_of(100) {
             let midpoint = self.samples.len() / 2;
             let audit_estimator = SaturatingEstimator::new(self.delta / 2.0)?;
-            let first = audit_estimator.fit(&self.samples[..midpoint])?;
-            let second = audit_estimator.fit(&self.samples[midpoint..])?;
+            let first = audit_estimator.fit(&self.samples.as_slice()[..midpoint])?;
+            let second = audit_estimator.fit(&self.samples.as_slice()[midpoint..])?;
             let first_visits = midpoint.saturating_mul(
                 (first.iterations as usize)
                     .saturating_mul(2)

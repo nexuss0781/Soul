@@ -690,7 +690,10 @@ mod tests {
                 live.preview_teacher_label(label, 0.2, false).unwrap();
                 let teacher_items = engine::history_copy_count();
                 let teacher_work = live.last_preview_work();
-                let teacher_budget = PreviewWork::proposal_budget(0, 0, 0, false, true);
+                // Staging a detached label still clones the bounded C3
+                // window, so declare that window size in the budget.
+                let window = (live.epoch() as usize).min(1000);
+                let teacher_budget = PreviewWork::proposal_budget(0, 0, window, false, true);
                 assert!(teacher_work.within_budget(&teacher_budget));
                 assert_eq!(teacher_work.engine_steps, 0);
                 assert_eq!(teacher_work.replayed_frames, 0);
