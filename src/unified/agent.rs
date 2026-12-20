@@ -3844,6 +3844,7 @@ enum IntentFault {
 #[cfg(test)]
 mod gate_checkpoint_tests {
     use super::*;
+    use crate::interconnect::PreviewWork;
 
     #[test]
     fn checkpoint_actual_write_failures_are_never_mixed_exact_states() {
@@ -3955,6 +3956,11 @@ mod gate_checkpoint_tests {
                 agent.prepare_step(0, 0, 0),
                 Err(AgentError::ActionGated)
             ));
+            let work = agent.last_preview_work();
+            assert_eq!(work.engine_steps, 1);
+            assert_eq!(work.replayed_frames, 0);
+            assert!(work.total() > 0);
+            assert!(work.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
             assert_eq!(agent.model_weights(), factors);
             assert_eq!(format!("{:?}", agent.evidence), evidence);
             assert_eq!(agent.affect, affect);
@@ -4103,6 +4109,34 @@ mod gate_checkpoint_tests {
             u64::from(agent.config.probe_steps)
         );
         assert!(!agent.action_gate_open);
+    }
+
+    #[test]
+    fn accepted_probe_and_checkpoint_resume_expose_measured_work() {
+        let root = std::env::temp_dir().join(format!("soul-work-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut agent = UnifiedAgent::new().unwrap();
+        agent.request_probe(0, 1, Actor::Teacher).unwrap();
+        let preview = agent.last_preview_work();
+        assert_eq!(preview.engine_steps, 1);
+        assert_eq!(preview.replayed_frames, 0);
+        assert!(preview.total() > 0);
+        assert!(preview.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
+        let commit = agent.last_commit_work();
+        assert_eq!(commit.engine_steps, 1);
+        assert!(commit.total() > 0);
+        assert!(commit.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
+
+        agent.checkpoint(&root, Actor::Metacognition).unwrap();
+        drop(agent);
+        let resumed = UnifiedAgent::resume(&root, UnifiedConfig::default(), false).unwrap();
+        let restore = resumed.last_restore_work();
+        assert_eq!(restore.replayed_frames, 1);
+        assert_eq!(restore.engine_steps, 1);
+        assert!(restore.total_including_replay() > 0);
+        assert_eq!(resumed.interconnect.epoch(), 1);
+        drop(resumed);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
