@@ -34,7 +34,7 @@ External teacher LLM integration, AGI claims, autonomous action/placement author
 
 ## Validation status
 
-Local Rust tools (`cargo`, `rustfmt`, and `rustc`) were unavailable in the workspace, so no local compile/test result is claimed. Both repository GitHub Actions workflows have passed on the current PR head, including formatting, strict Clippy, the root debug/release suites, active-inference, Emotion, memory, text-perception, and the CLI demo/resume continuation. The final handoff records the exact validated commit and run links; checks must be re-confirmed after any later change.
+Local Rust tools (`cargo`, `rustfmt`, and `rustc`) were unavailable in the workspace, so no local compile/test result is claimed. The merged baseline `b8b66c6fa395e1f5e7a18537f477f5b76de61f65` passed [model CI](https://github.com/nexuss0781/Soul/actions/runs/50546619532) and [teacher-tools CI](https://github.com/nexuss0781/Soul/actions/runs/50546619526). Those runs validate the baseline, not later experimental heads. The final clean-tree runs and head are recorded below after completion; no experimental diagnostic run is represented as required CI validation.
 
 ### Final preview-cost qualification (PR #58)
 
@@ -47,3 +47,24 @@ Closing this gap requires an exact-semantics-preserving detector/refit design an
 The detector heap now carries references to the same immutable block-tree nodes instead of repeatedly traversing from the root for each bound. The heap key and visit budget are unchanged. A reference-algorithm test compares results and visit counts, including budget exhaustion; an instrumented 512-frame adversarial example reduced root-traversal edges from 8,212 to 9 while still performing 513 heap pops. This is an improvement, **not** a sublinear bound on the search itself.
 
 A discarded preview which would refuse a change point for fewer than 100 labels now returns the same refusal without first scanning increments for a tempo fit. The actual committed engine step retains its previous ordering. Instrumented replay comparisons at 128 and 512 frames show zero preview tempo visits versus 10,449 and 41,553 for the original refusal path. At 100 labels, the successful refit still performs those scans. This does not resolve the full preview-cost acceptance item; successful change-point fits and detector searches can still scale with history.
+
+### Preview-cost conformance review (2026-12-19)
+
+An experimental head, `57dc43b0ac2b66eaead4df22d4f3320195f4013e`, was examined with the temporary [diagnostic workflow run](https://github.com/nexuss0781/Soul/actions/runs/50558094230). That workflow only captured output and always exited successfully; it is **not** either required validation workflow. Its strict Clippy capture passed, while the root library test capture reported 157 passing and four failing tests. The four failures were newly added preview-cost assertions. The adversarial measurement printed by the experiment was:
+
+```text
+(history frames, total counted work, detector visits)
+(128, 276, 129)
+(512, 671, 513)
+(2048, 2207, 2049)
+```
+
+The experiment was reverted. The source files in the final tree match `b8b66c6`; the temporary workflow and its non-production instrumentation were removed. The measurements above are evidence about the experiment, not a claim that the reverted tree passed those new assertions.
+
+**Sign-off blocker under the fixed contract.** The requested exact-semantics-preserving sublinear bound conflicts with the pinned detector behavior:
+
+- `meta_cognition/Verifications/Papers.md` Thm 6.11(i′) explicitly states that the exact maximum is `Θ(T)` in the worst case and constructs the attaining prefix family. `meta_cognition/Verifications/Engineering.md` §5 accordingly specifies the cap `max(64·log₂²T, T/8)` and a typed `Capped` result.
+- `tests/meta_cognition_c5_detector.rs::g512_budget` requires `ops == cap` and `ops == d.maximum_visits`. At `n = 262144`, the cap is `n/8 = 32768`. Preserving that result and honestly counting the visits therefore does not demonstrate sublinear adversarial work. Lowering the cap, reporting fewer visits than were performed, or deleting/weakening the assertion would violate the stated constraints.
+- The successful change-point path still performs full-history tempo estimation and calibration fitting. The existing early refusal for fewer than 100 labels does not bound a successful refit, and no exact bounded replacement was demonstrated.
+
+Consequently `CONFORMANCE_CHECKLIST.md` remains **NOT CONFORMANT**. A CONFORMANT verdict would require an explicit contract decision to relax either the pinned exact/capped detector behavior or the sublinear worst-case requirement; neither decision was made, and no safety assertion was weakened to obtain green CI.
