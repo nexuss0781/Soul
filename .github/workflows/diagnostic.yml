@@ -22,8 +22,9 @@ jobs:
           set -e
           printf '%s\n' "$output"
           if [ "$status" -ne 0 ]; then
-            encoded="$(printf '%s' "$output" | gzip -c | base64 -w0)"
-            echo "::error title=Clippy diagnostic gzip base64::${encoded}"
+            printf '%s' "$output" | gzip -c | base64 -w0 | fold -w 3000 | while IFS= read -r encoded; do
+              echo "::error title=Clippy diagnostic gzip base64 chunk::${encoded}"
+            done
           fi
           exit 0
       - name: Test diagnostic
@@ -36,7 +37,8 @@ jobs:
           set -e
           printf '%s\n' "$output"
           if [ "$status" -ne 0 ]; then
-            encoded="$(printf '%s' "$output" | gzip -c | base64 -w0)"
-            echo "::error title=Test diagnostic gzip base64::${encoded}"
+            printf '%s' "$output" | gzip -c | base64 -w0 | fold -w 3000 | while IFS= read -r encoded; do
+              echo "::error title=Test diagnostic gzip base64 chunk::${encoded}"
+            done
           fi
           exit 0

@@ -338,7 +338,7 @@ impl<const K: usize> Engine<K> {
         &mut self,
         input: StepInput<K>,
         default_tau_opt_in: bool,
-        discarded_preview: bool,
+        _discarded_preview: bool,
     ) -> Result<StepOutput, MetaError> {
         // 1–2: evidence was produced by the body; residual is explicitly supplied.
         if !input.residual.is_finite()

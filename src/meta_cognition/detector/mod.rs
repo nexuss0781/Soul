@@ -1,7 +1,6 @@
 //! C5: two-sided GLR on residuals, not prediction errors (Prop 6.6).
 thread_local! {
     static COPIED_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static LAST_MAXIMUM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn fork_mut<T: Clone>(node: &mut std::sync::Arc<T>) -> &mut T {
@@ -16,9 +15,6 @@ pub(crate) fn reset_copy_count() {
 }
 pub(crate) fn copy_count() -> usize {
     COPIED_NODES.with(std::cell::Cell::get)
-}
-pub(crate) fn last_maximum_visits() -> usize {
-    LAST_MAXIMUM_VISITS.with(std::cell::Cell::get)
 }
 
 mod blocktree;
@@ -117,7 +113,6 @@ impl Detector {
         let result = self
             .blocks
             .search(self.t, self.p, cap, &mut self.maximum_visits);
-        LAST_MAXIMUM_VISITS.with(|visits| visits.set(self.maximum_visits));
         Ok(result)
     }
 }
