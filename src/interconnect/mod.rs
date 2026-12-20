@@ -741,11 +741,16 @@ mod tests {
                 let mut candidate = test_frame(history_len);
                 candidate.residual = 1500.0;
                 candidate.increment = 0.5;
+                let refit_samples = history_len as usize + 1;
                 tempo::reset_residual_visits();
                 let preview = live.preview_frame(candidate);
                 let preview_visits = tempo::residual_visits();
                 let preview_work = live.last_preview_work();
-                assert_eq!(preview_work.tempo_sample_visits, preview_visits);
+                if labels >= 100 {
+                    assert_eq!(preview_work.tempo_sample_visits, preview_visits + refit_samples);
+                } else {
+                    assert_eq!(preview_work.tempo_sample_visits, 0);
+                }
                 assert_proposal_work(
                     preview_work,
                     history_len as usize,
@@ -759,7 +764,7 @@ mod tests {
                 let replayed = reference.step_frame(candidate);
                 let reference_visits = tempo::residual_visits();
                 let reference_work = reference.last_commit_work();
-                assert_eq!(reference_work.tempo_sample_visits, reference_visits);
+                assert_eq!(reference_work.tempo_sample_visits, reference_visits + refit_samples);
                 assert_proposal_work(reference_work, history_len as usize, labels as usize, true);
                 assert!(reference_visits >= history_len as usize);
                 if labels < 100 {

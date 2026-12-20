@@ -15,6 +15,7 @@ use super::{
     types::{LogEvidence, MetaError},
 };
 
+#[cfg(test)]
 thread_local! { static HISTORY_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 pub(crate) fn reset_history_copy_count() {
@@ -58,6 +59,7 @@ impl<T: Clone> History<T> {
         }
         let tail = self.tail.as_mut().expect("tail initialized");
         if std::sync::Arc::strong_count(tail) > 1 {
+            #[cfg(test)]
             HISTORY_COPIES.with(|count| count.set(count.get() + tail.values.len()));
             work::record_history_fork(tail.values.len());
         }

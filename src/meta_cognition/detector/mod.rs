@@ -2,6 +2,7 @@
 use super::work;
 
 thread_local! {
+    #[cfg(test)]
     static COPIED_NODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     #[cfg(test)]
     static LAST_MAXIMUM_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -9,6 +10,7 @@ thread_local! {
 
 fn fork_mut<T: Clone>(node: &mut std::sync::Arc<T>) -> &mut T {
     if std::sync::Arc::strong_count(node) > 1 {
+        #[cfg(test)]
         COPIED_NODES.with(|count| count.set(count.get() + 1));
         work::record_detector_copy();
     }

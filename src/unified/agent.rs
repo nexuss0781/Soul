@@ -3961,7 +3961,7 @@ mod gate_checkpoint_tests {
             assert_eq!(work.replayed_frames, 0);
             assert!(work.total() > 0);
             assert!(work.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
-            println!("rejected {fault:?} proposal work={work:?}");
+            println!("rejected proposal work={work:?}");
             assert_eq!(agent.model_weights(), factors);
             assert_eq!(format!("{:?}", agent.evidence), evidence);
             assert_eq!(agent.affect, affect);

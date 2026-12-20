@@ -6,6 +6,7 @@
 use super::types::MetaError;
 use super::work;
 
+#[cfg(test)]
 thread_local! { static RESIDUAL_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 #[cfg(test)]
 pub(crate) fn reset_residual_visits() {
@@ -174,7 +175,6 @@ impl TempoEstimator {
             return Err(MetaError::InsufficientResiduals);
         }
         for &value in resid {
-            RESIDUAL_VISITS.with(|visits| visits.set(visits.get() + 1));
             work::record_tempo_visit();
             if !value.is_finite() {
                 return Err(MetaError::NonFinite);
@@ -236,6 +236,7 @@ fn innovation_moments(resid: &[f64], k: f64) -> Result<(f64, f64), MetaError> {
     let (mut mean, mut m2) = (0.0, 0.0);
     let (mut mx, mut my, mut cov) = (0.0, 0.0, 0.0);
     for (i, &dy) in resid.iter().enumerate() {
+        #[cfg(test)]
         RESIDUAL_VISITS.with(|visits| visits.set(visits.get() + 1));
         work::record_tempo_visit();
         e = (1.0 - k) * e + dy;
