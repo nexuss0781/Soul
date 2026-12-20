@@ -34,7 +34,9 @@ External teacher LLM integration, AGI claims, autonomous action/placement author
 
 ## Validation status
 
-Local Rust tools (`cargo`, `rustfmt`, and `rustc`) were unavailable in the workspace, so no local compile/test result is claimed. The merged baseline `b8b66c6fa395e1f5e7a18537f477f5b76de61f65` passed [model CI](https://github.com/nexuss0781/Soul/actions/runs/50546619532) and [teacher-tools CI](https://github.com/nexuss0781/Soul/actions/runs/50546619526). Those runs validate the baseline, not later experimental heads. The final clean-tree runs and head are recorded below after completion; no experimental diagnostic run is represented as required CI validation.
+Local Rust tools (`cargo`, `rustfmt`, and `rustc`) were unavailable in the workspace, so no local compile/test result is claimed. The merged baseline `b8b66c6fa395e1f5e7a18537f477f5b76de61f65` passed [model CI](https://github.com/nexuss0781/Soul/actions/runs/50546619532) and [teacher-tools CI](https://github.com/nexuss0781/Soul/actions/runs/50546619526). Those runs validate the baseline, not later experimental heads.
+
+The clean source tree at `89daf8ce648e4b8c76a8a612b1442d63bb7e0f6e` passed both required workflows: [unified-model-ci run 50558442462](https://github.com/nexuss0781/Soul/actions/runs/50558442462) and [unified-teacher-tools run 50558442463](https://github.com/nexuss0781/Soul/actions/runs/50558442463). The model run passed formatting, strict Clippy, debug and release root tests, Stage 8 and negative-affect checks, active-inference, Emotion, memory, text-perception, and CLI demo/resume; the teacher-tools run passed its formatting, strict Clippy, and component suites. These are validation of that head, not evidence that the unresolved preview-cost criterion passed. No experimental diagnostic run is represented as required CI validation.
 
 ### Final preview-cost qualification (PR #58)
 
