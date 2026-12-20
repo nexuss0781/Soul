@@ -832,7 +832,9 @@ mod tests {
                 ));
             }
         }
-        println!("refit evidence (labels, frames, legacy preview/reference tempo, preview total/tempo/calibration/history/detector, reference total/tempo/calibration/history/detector): {evidence:?}");
+        println!(
+            "refit evidence (labels, frames, legacy preview/reference tempo, preview total/tempo/calibration/history/detector, reference total/tempo/calibration/history/detector): {evidence:?}"
+        );
     }
 
     #[test]
