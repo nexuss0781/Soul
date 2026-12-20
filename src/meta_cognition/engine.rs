@@ -366,18 +366,11 @@ impl<const K: usize> Engine<K> {
         let (change_tempo_visits, change_label_visits, change_copy_items) = if change_point {
             self.pending_change = false;
             // Both refits consume the full retained history, so they are counted
-            // as history-linear work. A discarded preview only mutates its own
-            // staged clone, so the change-point histories are read in place
-            // instead of being copied out of the shared history.
-            let owned_increments;
-            let increments: &[f64] = if discarded_preview {
-                self.increments.as_slice()
-            } else {
-                owned_increments = self.increments.to_vec();
-                &owned_increments
-            };
+            // as history-linear work. The staged clone owns its histories; the
+            // contiguous views below preserve the original refit order.
+            let increments = self.increments.to_vec();
             tempo::reset_residual_visits();
-            let estimate = TempoEstimator::estimate_from_residuals(increments);
+            let estimate = TempoEstimator::estimate_from_residuals(&increments);
             let tempo_visits = tempo::residual_visits();
             if let Ok((q_hat, r_hat)) = estimate
                 && q_hat.is_finite()
@@ -397,22 +390,14 @@ impl<const K: usize> Engine<K> {
             if self.labels.len() < 100 {
                 return Err(MetaError::InsufficientSamples);
             }
-            let owned_labels;
-            let owned_margins;
-            let (labels, margins): (&[bool], &[f64]) = if discarded_preview {
-                (self.labels.as_slice(), self.calibration_margins.as_slice())
-            } else {
-                owned_labels = self.labels.to_vec();
-                owned_margins = self.calibration_margins.to_vec();
-                (&owned_labels, &owned_margins)
-            };
-            let tau = self.calibrator.fit(labels, margins)?;
+            let labels = self.labels.to_vec();
+            let margins = self.calibration_margins.to_vec();
+            let tau = self.calibrator.fit(&labels, &margins)?;
             self.calibrator.admit(tau, 0.25)?;
             let label_visits = labels
                 .len()
                 .saturating_mul(self.calibrator.iterations() as usize);
-            let copy_items =
-                usize::from(!discarded_preview) * (increments.len() + labels.len() + margins.len());
+            let copy_items = increments.len() + labels.len() + margins.len();
             self.increments.clear();
             (tempo_visits, label_visits, copy_items)
         } else {

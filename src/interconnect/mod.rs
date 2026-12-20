@@ -825,7 +825,7 @@ mod tests {
         // budget: visits may not grow faster than the declared cap, which is
         // O(max(64 log^2 t, t/8)) and therefore sublinear in t.
         println!("total counted preview work: {visits:?}");
-        for (n, total, searched) in visits {
+        for (n, total, searched) in visits.iter().copied() {
             let cap = ((64.0 * (n as f64).log2().powi(2)) as usize).max(n as usize / 8);
             assert!(
                 searched <= cap,

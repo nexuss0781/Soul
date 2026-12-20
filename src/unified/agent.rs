@@ -35,7 +35,7 @@ use active_inference::model::{
 use active_inference::perceive;
 use active_inference::{EngineConfig, InitialStateFactor};
 
-use crate::interconnect::{Interconnect, InterconnectEvent, InterconnectFrame};
+use crate::interconnect::{Interconnect, InterconnectEvent, InterconnectFrame, PreviewWork};
 use crate::memory::{
     Actor, EmotionSnapshot, Episode, EpisodeOp, EpisodeSnapshot, FLAG_NO_TEACHER, FLAG_PROBE,
     Journal, JournalEntry, LayerDigest, LearningEvidence, LessonMemory, MemoryLayers, OpMarkerKind,
@@ -3830,7 +3830,6 @@ enum IntentFault {
 #[cfg(test)]
 mod gate_checkpoint_tests {
     use super::*;
-    use crate::interconnect::PreviewWork;
 
     /// Every measured proposal reports a real step, never a journal replay.
     fn assert_work_reported(work: PreviewWork, what: &str) {
@@ -4140,7 +4139,7 @@ mod gate_checkpoint_tests {
         // 4. A detached C7 arrival preview is measured, and the preview creates
         //    no C1 decision epoch.
         let mut c7 = UnifiedAgent::new().unwrap();
-        c7.configure_teacher_reliability(TeacherReliabilityConfig {
+        c7.configure_teacher_reliability(Actor::Teacher, TeacherReliabilityConfig {
             error_rate: 0.1,
             sample_count: 100,
             provenance: "host-supplied calibration".to_owned(),
