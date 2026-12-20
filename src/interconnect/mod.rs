@@ -712,6 +712,7 @@ mod tests {
     #[test]
     fn insufficient_label_change_preview_skips_tempo_refit_but_matches_replay_refusal() {
         use crate::meta_cognition::tempo;
+        let mut evidence = Vec::new();
         for labels in [0_u64, 99, 100] {
             for history_len in [128_u64, 512] {
                 let mut live = Interconnect::new().unwrap();
@@ -813,11 +814,19 @@ mod tests {
                         _ => panic!("preview and reference disagree at the refit threshold"),
                     }
                 }
-                println!(
-                    "labels={labels} frames={history_len}: preview={preview_visits}, reference={reference_visits} tempo visits; preview work={preview_work:?}; reference work={reference_work:?}"
-                );
+                evidence.push((
+                    labels,
+                    history_len,
+                    preview_visits,
+                    reference_visits,
+                    preview_work,
+                    reference_work,
+                ));
             }
         }
+        println!(
+            "refit evidence (labels, frames, preview tempo, reference tempo, preview work, reference work): {evidence:?}"
+        );
     }
 
     #[test]

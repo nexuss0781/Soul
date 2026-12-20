@@ -3934,6 +3934,7 @@ mod gate_checkpoint_tests {
 
     #[test]
     fn actual_staged_action_gate_rejects_ai_emotion_and_both_c9_vetoes_without_publication() {
+        let mut rejected_work = Vec::new();
         for fault in [
             ProposalGateFault::Ai,
             ProposalGateFault::Emotion,
@@ -3961,7 +3962,7 @@ mod gate_checkpoint_tests {
             assert_eq!(work.replayed_frames, 0);
             assert!(work.total() > 0);
             assert!(work.within_budget(&PreviewWork::proposal_budget(0, 0, 1, false, false)));
-            println!("rejected proposal work={work:?}");
+            rejected_work.push(work);
             assert_eq!(agent.model_weights(), factors);
             assert_eq!(format!("{:?}", agent.evidence), evidence);
             assert_eq!(agent.affect, affect);
@@ -3974,6 +3975,7 @@ mod gate_checkpoint_tests {
             assert_eq!(agent.journal().len(), journal + 1);
             assert!(!agent.action_gate_open);
         }
+        println!("rejected proposal work (AI, Emotion, C9 stop, C9 continue)={rejected_work:?}");
     }
 
     #[test]

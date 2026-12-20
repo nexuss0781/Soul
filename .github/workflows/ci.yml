@@ -59,7 +59,7 @@ jobs:
         run: |
           set -o pipefail
           cargo test --package soul-model --lib -- --nocapture 2>&1 | tee /tmp/preview-work.log
-          grep -E 'ordinary preview work|actual preview work|labels=|accepted preview work|rejected proposal work|restore work|actual staging' /tmp/preview-work.log | while IFS= read -r line; do
+          grep -E 'ordinary preview work|actual preview work|refit evidence|accepted preview work|rejected proposal work|restore work|actual staging' /tmp/preview-work.log | while IFS= read -r line; do
             echo "::notice::$line"
           done
       - name: Test optimized unified model
