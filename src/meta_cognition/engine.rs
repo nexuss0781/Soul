@@ -136,7 +136,9 @@ impl SampleWindow {
 impl Clone for SampleWindow {
     fn clone(&self) -> Self {
         work::record_estimator_copies(self.values.len());
-        Self { values: self.values.clone() }
+        Self {
+            values: self.values.clone(),
+        }
     }
 }
 

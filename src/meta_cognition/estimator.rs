@@ -381,7 +381,7 @@ mod comparison_allowance_tests {
         let n = 256_usize;
         let ascending: Vec<f64> = (0..n).map(|index| index as f64).collect();
         let descending: Vec<f64> = (0..n).map(|index| (n - index) as f64).collect();
-        let organ_pipe: Vec<f64> = (0..n).map(|index| index.min(n - 1 - index) as f64).collect();
+        let organ_pipe: Vec<f64> = (0..n).map(|i| i.min(n - 1 - i) as f64).collect();
         for samples in [&ascending, &descending, &organ_pipe] {
             work::reset();
             upper_median(samples);
