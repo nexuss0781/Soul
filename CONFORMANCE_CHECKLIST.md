@@ -4,7 +4,7 @@ Contract: `FINAL_IMPLEMENTATION_HANDOFF.md`. **Verdict: NOT CONFORMANT.** This i
 
 ## Review outcome — sign-off blocked (2026-12-19)
 
-The preview-cost experiment did not establish the required bound and was reverted; the final source matches baseline `b8b66c6fa395e1f5e7a18537f477f5b76de61f65`. A temporary diagnostic run (`57dc43b0ac2b66eaead4df22d4f3320195f4013e`, [captured output](https://github.com/nexuss0781/Soul/actions/runs/50558094230)) measured detector visits `129 -> 513 -> 2049` for histories `128 -> 512 -> 2048`, with four failures in the new cost assertions. That diagnostic workflow always exited zero and is not validation of the final tree.
+The preview-cost experiment did not establish the required bound and was reverted; the final source matches baseline `b8b66c6fa395e1f5e7a18537f477f5b76de61f65`. A temporary diagnostic run (`57dc43b0ac2b66eaead4df22d4f3320195f4013e`, [captured output](https://github.com/nexuss0781/Soul/actions/runs/50558094230)) measured detector visits `129 -> 513 -> 2049` for histories `128 -> 512 -> 2048`, with four failures in cost assertions added or extended by the experiment. That diagnostic workflow always exited zero and is not validation of the final tree.
 
 The fixed detector contract itself prevents an honest sublinear claim: Thm 6.11(i′) in `meta_cognition/Verifications/Papers.md` specifies an attained `Θ(T)` worst case, and `g512_budget` pins `ops == max(64·log₂²n, n/8)` and `ops == maximum_visits` (32,768 visits at `n = 262144`). Successful change-point tempo/calibration refits also remain history-dependent. No cap, numerical result, telemetry assertion, or safety test was changed to conceal this blocker. See `AUDIT.md` for the full review note.
 

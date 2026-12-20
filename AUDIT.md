@@ -52,7 +52,7 @@ A discarded preview which would refuse a change point for fewer than 100 labels 
 
 ### Preview-cost conformance review (2026-12-19)
 
-An experimental head, `57dc43b0ac2b66eaead4df22d4f3320195f4013e`, was examined with the temporary [diagnostic workflow run](https://github.com/nexuss0781/Soul/actions/runs/50558094230). That workflow only captured output and always exited successfully; it is **not** either required validation workflow. Its strict Clippy capture passed, while the root library test capture reported 157 passing and four failing tests. The four failures were newly added preview-cost assertions. The adversarial measurement printed by the experiment was:
+An experimental head, `57dc43b0ac2b66eaead4df22d4f3320195f4013e`, was examined with the temporary [diagnostic workflow run](https://github.com/nexuss0781/Soul/actions/runs/50558094230). That workflow only captured output and always exited successfully; it is **not** either required validation workflow. Its strict Clippy capture passed, while the root library test capture reported 157 passing and four failing tests. The four failures occurred in preview-cost assertions added or extended by the experiment; two were in pre-existing tests whose coverage was extended. The adversarial measurement printed by the experiment was:
 
 ```text
 (history frames, total counted work, detector visits)
