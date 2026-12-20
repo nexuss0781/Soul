@@ -12,33 +12,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: rustfmt, clippy
-      - name: Clippy diagnostic
+      - name: Capture clippy and tests
         shell: bash
         run: |
           export CARGO_TERM_COLOR=never
           set +e
-          output="$(cargo clippy --package soul-model --all-targets -- -D warnings 2>&1)"
-          status=$?
+          cargo clippy --package soul-model --all-targets -- -D warnings > /tmp/clippy.log 2>&1
+          echo $? > /tmp/clippy.status
+          cargo test --package soul-model > /tmp/test.log 2>&1
+          echo $? > /tmp/test.status
           set -e
-          printf '%s\n' "$output"
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | gzip -c | base64 -w0 | fold -w 3000 | while IFS= read -r encoded; do
-              echo "::error title=Clippy diagnostic gzip base64 chunk::${encoded}"
-            done
-          fi
+          printf 'clippy status: '; cat /tmp/clippy.status
+          printf 'test status: '; cat /tmp/test.status
           exit 0
-      - name: Test diagnostic
-        shell: bash
-        run: |
-          export CARGO_TERM_COLOR=never
-          set +e
-          output="$(cargo test --package soul-model 2>&1)"
-          status=$?
-          set -e
-          printf '%s\n' "$output"
-          if [ "$status" -ne 0 ]; then
-            printf '%s' "$output" | gzip -c | base64 -w0 | fold -w 3000 | while IFS= read -r encoded; do
-              echo "::error title=Test diagnostic gzip base64 chunk::${encoded}"
-            done
-          fi
-          exit 0
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diagnostic-logs
+          path: |
+            /tmp/clippy.log
+            /tmp/clippy.status
+            /tmp/test.log
+            /tmp/test.status
+          if-no-files-found: ignore
