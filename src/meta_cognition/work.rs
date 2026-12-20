@@ -114,9 +114,7 @@ impl WorkReport {
             teacher_label_ops: self
                 .teacher_label_ops
                 .saturating_add(other.teacher_label_ops),
-            replayed_frames: self
-                .replayed_frames
-                .saturating_add(other.replayed_frames),
+            replayed_frames: self.replayed_frames.saturating_add(other.replayed_frames),
         }
     }
 

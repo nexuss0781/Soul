@@ -2577,9 +2577,11 @@ impl UnifiedAgent {
                     timing,
                     supplies_confidence: config.supplies_confidence,
                 };
-                let c7_preview = self
-                    .interconnect
-                    .preview_teacher_label(record, c6_margin, config.default_tau_opt_in);
+                let c7_preview = self.interconnect.preview_teacher_label(
+                    record,
+                    c6_margin,
+                    config.default_tau_opt_in,
+                );
                 self.last_c7_preview_work = self.interconnect.last_preview_work();
                 c7_preview.map_err(|error| {
                     AgentError::Model(format!("C7 teacher arrival refused: {error:?}"))
@@ -2595,9 +2597,11 @@ impl UnifiedAgent {
                     marker,
                 )?;
                 self.memory.commit()?;
-                let c7_commit = self
-                    .interconnect
-                    .observe_teacher_label(record, c6_margin, config.default_tau_opt_in);
+                let c7_commit = self.interconnect.observe_teacher_label(
+                    record,
+                    c6_margin,
+                    config.default_tau_opt_in,
+                );
                 self.last_commit_work = self.interconnect.last_commit_work();
                 c7_commit.map_err(|error| {
                     AgentError::Model(format!("C7 teacher arrival commit failed: {error:?}"))
