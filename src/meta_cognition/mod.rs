@@ -77,6 +77,7 @@ pub mod telemetry;
 pub mod tempo;
 pub mod tensor;
 pub mod types;
+pub mod work;
 
 pub use belief::LogBelief;
 pub use types::{

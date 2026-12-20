@@ -1,5 +1,6 @@
 //! Stage 8 ordered composition of the ten meta-cognition components.
 use super::telemetry::Telemetry;
+use super::work;
 use super::{
     affect::Affect,
     alarm::EProcess,
@@ -14,20 +15,25 @@ use super::{
     types::{LogEvidence, MetaError},
 };
 
-#[cfg(test)]
 thread_local! { static HISTORY_COPIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
-#[cfg(test)]
 pub(crate) fn reset_history_copy_count() {
     HISTORY_COPIES.with(|count| count.set(0));
 }
-#[cfg(test)]
 pub(crate) fn history_copy_count() -> usize {
     HISTORY_COPIES.with(std::cell::Cell::get)
 }
 
+thread_local! { static HISTORY_MATERIALIZATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+pub(crate) fn reset_history_materialization_count() {
+    HISTORY_MATERIALIZATIONS.with(|count| count.set(0));
+}
+pub(crate) fn history_materialization_count() -> usize {
+    HISTORY_MATERIALIZATIONS.with(std::cell::Cell::get)
+}
+
 // Append-only, path-shared history. Forking a proposal shares completed chunks;
 // appending copies at most one bounded chunk, never the whole history.
-const HISTORY_CHUNK: usize = 64;
+pub(crate) const HISTORY_CHUNK: usize = 64;
 #[derive(Clone)]
 struct HistoryChunk<T> {
     previous: Option<std::sync::Arc<HistoryChunk<T>>>,
@@ -57,9 +63,9 @@ impl<T: Clone> History<T> {
             }));
         }
         let tail = self.tail.as_mut().expect("tail initialized");
-        #[cfg(test)]
         if std::sync::Arc::strong_count(tail) > 1 {
             HISTORY_COPIES.with(|count| count.set(count.get() + tail.values.len()));
+            work::record_history_fork(tail.values.len());
         }
         std::sync::Arc::make_mut(tail).values.push(value);
         self.len += 1;
@@ -79,6 +85,8 @@ impl<T: Clone> History<T> {
         for chunk in chunks.into_iter().rev() {
             result.extend_from_slice(chunk);
         }
+        HISTORY_MATERIALIZATIONS.with(|count| count.set(count.get() + result.len()));
+        work::record_history_copy(result.len());
         result
     }
 }
@@ -579,6 +587,7 @@ impl<const K: usize> Engine<K> {
         c6_margin: f64,
         default_tau_opt_in: bool,
     ) -> Result<(), MetaError> {
+        work::record_teacher_label();
         record.validate_with_opt_in(default_tau_opt_in)?;
         record.half_width(0.05)?;
         if !c6_margin.is_finite() {

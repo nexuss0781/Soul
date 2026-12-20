@@ -12,8 +12,12 @@ use crate::meta_cognition::{
     engine::{Engine, EngineConfig, StepInput, StepOutput},
     teacher::{TeacherRecord, Timestamp},
     types::{LogEvidence, MetaError},
+    work::{self, WorkReport},
 };
 use active_inference::engine::EngineStep;
+
+/// Measured work of a staged proposal, commit, or journal restore.
+pub type PreviewWork = WorkReport;
 
 /// Number of bins used by the metacognition evidence belief. The lesson model
 /// currently has four hidden states; other model dimensions are deterministically
@@ -131,7 +135,11 @@ impl InterconnectFrame {
 pub struct Interconnect {
     engine: Engine<META_STATES>,
     frames: Vec<InterconnectFrame>,
+    // Retain the original scalar accessor for compatibility.
     last_preview_replayed_frames: Cell<usize>,
+    last_preview_work: Cell<PreviewWork>,
+    last_commit_work: Cell<PreviewWork>,
+    last_restore_work: Cell<PreviewWork>,
 }
 
 impl Interconnect {
@@ -160,6 +168,9 @@ impl Interconnect {
             engine,
             frames: Vec::new(),
             last_preview_replayed_frames: Cell::new(0),
+            last_preview_work: Cell::new(PreviewWork::default()),
+            last_commit_work: Cell::new(PreviewWork::default()),
+            last_restore_work: Cell::new(PreviewWork::default()),
         })
     }
 
@@ -173,10 +184,13 @@ impl Interconnect {
         events: impl IntoIterator<Item = InterconnectEvent>,
     ) -> Result<Self, MetaError> {
         let mut interconnect = Self::new()?;
+        let mut restore_work = PreviewWork::default();
+        let mut replayed_frames = 0_usize;
         for event in events {
             match event {
                 InterconnectEvent::Frame(frame) => {
                     interconnect.step_frame(frame)?;
+                    replayed_frames = replayed_frames.saturating_add(1);
                 }
                 InterconnectEvent::TeacherLabel {
                     record,
@@ -186,7 +200,12 @@ impl Interconnect {
                     interconnect.observe_teacher_label(record, c6_margin, default_tau_opt_in)?;
                 }
             }
+            restore_work = restore_work.plus(&interconnect.last_commit_work.get());
         }
+        // Restore is the one intentionally linear journal operation. Keep its
+        // frame count separate from the component work accumulated above.
+        restore_work.replayed_frames = replayed_frames;
+        interconnect.last_restore_work.set(restore_work);
         Ok(interconnect)
     }
 
@@ -198,6 +217,21 @@ impl Interconnect {
     /// Historical frames replayed by the most recent preview (zero for staged-state preview).
     pub fn last_preview_replayed_frames(&self) -> usize {
         self.last_preview_replayed_frames.get()
+    }
+
+    /// Measured work of the most recent staged C1 or detached C7 proposal.
+    pub fn last_preview_work(&self) -> PreviewWork {
+        self.last_preview_work.get()
+    }
+
+    /// Measured work of the most recent committed frame or detached C7 label.
+    pub fn last_commit_work(&self) -> PreviewWork {
+        self.last_commit_work.get()
+    }
+
+    /// Measured work of the most recent successful journal restore.
+    pub fn last_restore_work(&self) -> PreviewWork {
+        self.last_restore_work.get()
     }
 
     /// Strictly increasing C7 arrival time independent of AI action creation.
@@ -221,8 +255,12 @@ impl Interconnect {
         c6_margin: f64,
         default_tau_opt_in: bool,
     ) -> Result<(), MetaError> {
-        self.engine
-            .observe_teacher_label(record, c6_margin, default_tau_opt_in)
+        work::reset();
+        let result = self
+            .engine
+            .observe_teacher_label(record, c6_margin, default_tau_opt_in);
+        self.last_commit_work.set(measured_work(0));
+        result
     }
 
     /// Fail-before-write validation of a detached C7 arrival.
@@ -232,8 +270,12 @@ impl Interconnect {
         c6_margin: f64,
         default_tau_opt_in: bool,
     ) -> Result<(), MetaError> {
+        work::reset();
         let mut staged = self.engine.clone();
-        staged.observe_teacher_label(record, c6_margin, default_tau_opt_in)
+        let result = staged.observe_teacher_label(record, c6_margin, default_tau_opt_in);
+        self.last_preview_work.set(measured_work(0));
+        self.last_preview_replayed_frames.set(0);
+        result
     }
 
     /// Feed one committed active-inference result into C1–C9 and return the
@@ -313,36 +355,67 @@ impl Interconnect {
     /// is also useful for validating replay equivalence without fabricating an
     /// active-inference `EngineStep`.
     pub fn preview_frame(&self, frame: InterconnectFrame) -> Result<StepOutput, MetaError> {
-        self.last_preview_replayed_frames.set(0);
+        work::reset();
         let mut engine = self.engine.clone();
-        let input = StepInput {
-            evidence: LogEvidence::new(frame.evidence_logits)?,
-            residual: frame.residual,
-            observation: frame.observation,
-            increment: frame.increment,
-            teacher: frame.teacher,
+        let mut attempted = false;
+        let result = match LogEvidence::new(frame.evidence_logits) {
+            Ok(evidence) => {
+                let input = StepInput {
+                    evidence,
+                    residual: frame.residual,
+                    observation: frame.observation,
+                    increment: frame.increment,
+                    teacher: frame.teacher,
+                };
+                let default_tau_opt_in = input.teacher.is_some();
+                attempted = true;
+                engine.preview_step(input, default_tau_opt_in)
+            }
+            Err(error) => Err(error),
         };
-        let default_tau_opt_in = input.teacher.is_some();
-        engine.preview_step(input, default_tau_opt_in)
+        self.last_preview_work
+            .set(measured_work(usize::from(attempted)));
+        self.last_preview_replayed_frames.set(0);
+        result
     }
 
     /// Replay one exact C1–C9 input frame.
     pub fn step_frame(&mut self, frame: InterconnectFrame) -> Result<StepOutput, MetaError> {
-        let input = StepInput {
-            evidence: LogEvidence::new(frame.evidence_logits)?,
-            residual: frame.residual,
-            observation: frame.observation,
-            increment: frame.increment,
-            teacher: frame.teacher,
+        work::reset();
+        let mut attempted = false;
+        let result = match LogEvidence::new(frame.evidence_logits) {
+            Ok(evidence) => {
+                let input = StepInput {
+                    evidence,
+                    residual: frame.residual,
+                    observation: frame.observation,
+                    increment: frame.increment,
+                    teacher: frame.teacher,
+                };
+                attempted = true;
+                if input.teacher.is_some() {
+                    self.engine.step_with_default_tau_opt_in(input)
+                } else {
+                    self.engine.step(input)
+                }
+            }
+            Err(error) => Err(error),
         };
-        let output = if input.teacher.is_some() {
-            self.engine.step_with_default_tau_opt_in(input)?
-        } else {
-            self.engine.step(input)?
-        };
+        self.last_commit_work
+            .set(measured_work(usize::from(attempted)));
+        let output = result?;
         self.frames.push(frame);
         Ok(output)
     }
+}
+
+/// Capture the production counters after an operation. Journal replay is
+/// added by `restore_events`, never by an individual staged proposal.
+fn measured_work(engine_steps: usize) -> PreviewWork {
+    let mut report = work::snapshot();
+    report.engine_steps = engine_steps;
+    report.replayed_frames = 0;
+    report
 }
 
 fn parse_f64(value: &str) -> Result<f64, MetaError> {

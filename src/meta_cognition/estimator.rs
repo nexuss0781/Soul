@@ -7,6 +7,7 @@
 //! not a raw sample variance or an average of squared influence scores.
 
 use super::types::MetaError;
+use super::work;
 
 const CANONICAL_B: f64 = 0.5;
 const MIN_SAMPLES: usize = 32;
@@ -108,8 +109,11 @@ impl SaturatingEstimator {
     /// * [`MetaError::ScaleUnavailable`] if the saturating scale has no positive,
     ///   finite estimate.
     pub fn fit(&self, samples: &[f64]) -> Result<Estimate, MetaError> {
-        if samples.iter().any(|sample| !sample.is_finite()) {
-            return Err(MetaError::NonFinite);
+        for &sample in samples {
+            work::record_estimator_visit();
+            if !sample.is_finite() {
+                return Err(MetaError::NonFinite);
+            }
         }
         if samples.len() < MIN_SAMPLES {
             return Err(MetaError::InsufficientSamples);
@@ -266,6 +270,7 @@ fn sample_bounds(samples: &[f64]) -> (f64, f64) {
     let mut lower = f64::INFINITY;
     let mut upper = f64::NEG_INFINITY;
     for &sample in samples {
+        work::record_estimator_visit();
         lower = lower.min(sample);
         upper = upper.max(sample);
     }
@@ -273,9 +278,13 @@ fn sample_bounds(samples: &[f64]) -> (f64, f64) {
 }
 
 fn upper_median(samples: &[f64]) -> f64 {
+    work::record_estimator_copies(samples.len());
     let mut ordered = samples.to_vec();
     let middle = ordered.len() / 2;
-    let (_, median, _) = ordered.select_nth_unstable_by(middle, f64::total_cmp);
+    let (_, median, _) = ordered.select_nth_unstable_by(middle, |left, right| {
+        work::record_estimator_comparison();
+        f64::total_cmp(left, right)
+    });
     *median
 }
 
@@ -283,6 +292,8 @@ fn squared_deviations(samples: &[f64], centre: f64) -> Result<Vec<f64>, MetaErro
     samples
         .iter()
         .map(|sample| {
+            work::record_estimator_visit();
+            work::record_estimator_copy();
             let difference = sample - centre;
             let squared = difference * difference;
             if squared.is_finite() {
@@ -298,6 +309,7 @@ fn score_at(samples: &[f64], location: f64, root_scale: f64, b: f64) -> f64 {
     let mut sum = 0.0_f64;
     let mut correction = 0.0_f64;
     for &sample in samples {
+        work::record_estimator_visit();
         let term = scaled_psi(sample, location, root_scale, b);
         let adjusted = term - correction;
         let next = sum + adjusted;
