@@ -91,7 +91,7 @@ Raw RGB Stream (x_t ∈ [0,1]^{H×W_px×C}, τ_t ns)
 [VP-8] Learning Input Gate (LIG)
   │  Score φ_t (surprisal, residual, epistemic, persistence), token bucket, dual-ascent τ_t
   ▼
-[VP-9] Output Adapter & FactoredSpace Bridge (owns the VisionObservationSink trait)
+[VP-9] Output Adapter (owns the VisionObservationSink trait; std-only — host-owned `FactoredSpace` composition per §8.2)
   │  Emits VisionTokenEvent → active_inference Observation o_t ∈ {0..V}; ABSTAIN = V
 ```
 
@@ -165,6 +165,8 @@ Frame geometry uses `W_px` for pixel width; the encoder weight is `W ∈ R^{D×M
 | `guard_ns = 60 s` | Stream-time starvation guard before `DEGRADED` overlay flags (§7.2–7.3) | — | ns, > 0 |
 | `cap_mult = 4` | Valid-frame phase caps = `cap_mult` × eligible-frame caps (§7.2) | — | integer ≥ 1 |
 
+**Config validation (single rule).** Every `VisionConfig` — at boot and when adopted live on checkpoint resume (WP-13) — must satisfy all domains in the table above plus `B_cap ≥ 1`, `η_W, η_p, η_τ, λ_w, δ_h ≥ 0`, `α0 > 0`, `Δt_max > 0` (incl. `norm_floor > ε0`, `n_dead ∈ (0, 1−γ)`, `τ_min < τ_max`, `k_max < V`, weights ≥ 0 summing to 1); any violation → `VisionError::ConfigInvalid` with **no state mutation**. Resume additionally requires the persisted encoder to satisfy `‖W‖_F ≤ W_max` under the live `W_max` (state-dependent check, WP-13); `allow_config_change` never waives validation.
+
 The **consistency rule**: `consistent_t ≡ (z_prev exists) ∧ ((z_t = z_prev) ∨ (s_t ≤ κ·s_max))`, where `z_prev` is the most recent *eligible* token (§4.8). `κ=0.5` gives threshold `κ·s_max ≈ 4.61` nats, just above the uniform surprisal `s_floor = ln 64 ≈ 4.16`: transitions at least as predictable as uniform count as low-surprise. `κ` is a declared default with domain `(0,1]`, validated by WP-01 — not a hidden constant.
 
 **Canonical feature map.** After VP-3 DCN produces `x̃_t ∈ R^{H×W_px×C}` (standardized values; *not* confined to `[0,1]`):
@@ -236,7 +238,7 @@ $$ \delta = z - \mu,\qquad \mu' = \mu + (1-\beta_w)\,\delta = \beta_w\mu + (1-\b
   $$ p_{t+1} = \mathrm{clip}\!\left(p_t - \eta_p\, e^p_t \odot h_{prev},\ [-1,1]^D\right). $$
 
 **Lemma 2 (Bounded, well-defined output).**
-(i) If `‖ẑ_t‖_2 ≥ norm_floor`, then `‖h_t‖_2 = 1` exactly (unit sphere) and `h_t` is well-defined. (ii) If `‖ẑ_t‖_2 < norm_floor` the frame is a `BelowNormFloor` abstention and excluded from eligibility. (iii-a) **Static-scene decay — proven only under the explicit configuration (StaticFrozenStats):** `W` constant, identical structurally valid frames `u_t = u*` for all `t`, **and statistics updated on every frame** (operationally: V0/V1 operation, or the StaticDecay test configuration of §9.3 which forces statistic updates with learning disabled). Then `z_raw_t = z*` is constant, `μ_{W,t} → z*` geometrically (exact recursion `μ_{t} − z* = β_w(μ_{t−1} − z*)` from the West update), `σ²_{W,t} → 0` geometrically (homogeneous decay `β_w` plus forcing `O(β_w^{2t})`), hence `‖ẑ_t‖₂ ≤ ‖z* − μ_{W,t−1}‖₂/sqrt(ε0) → 0` and the stream crosses `norm_floor` in finitely many steps, reaching a stable `BelowNormFloor`/`ABSTAIN` state (intended — nothing left to learn). **Under frozen statistics (V2/V3) the antecedent fails and (iii-a) asserts nothing:** with `(μ_W, σ²_W)` fixed, `ẑ_t` is identical on every repeated frame, so no decay toward `BelowNormFloor` occurs. (iii-b) Under V1 learning (`W` updating on admitted frames, statistics updating) the eventual token behavior on a static scene is **not** asserted; it is an empirical hypothesis tested by the StaticLearning control (§9.3).
+(i) If `‖ẑ_t‖_2 ≥ norm_floor`, then `‖h_t‖_2 = 1` exactly (unit sphere) and `h_t` is well-defined. (ii) If `‖ẑ_t‖_2 < norm_floor` the frame is a `BelowNormFloor` abstention and excluded from eligibility. (iii-a) **Static-scene decay — proven only under the explicit configuration (StaticUpdatingStats):** `W` constant, identical structurally valid frames `u_t = u*` for all `t`, **and statistics updated on every frame** (operationally: V0/V1 operation, or the StaticDecay test configuration of §9.3 which forces statistic updates with learning disabled). Then `z_raw_t = z*` is constant, `μ_{W,t} → z*` geometrically (exact recursion `μ_{t} − z* = β_w(μ_{t−1} − z*)` from the West update), `σ²_{W,t} → 0` geometrically (homogeneous decay `β_w` plus forcing `O(β_w^{2t})`), hence `‖ẑ_t‖₂ ≤ ‖z* − μ_{W,t−1}‖₂/sqrt(ε0) → 0` and the stream crosses `norm_floor` in finitely many steps, reaching a stable `BelowNormFloor`/`ABSTAIN` state (intended — nothing left to learn). **Under frozen statistics (V2/V3) the antecedent fails and (iii-a) asserts nothing:** with `(μ_W, σ²_W)` fixed, `ẑ_t` is identical on every repeated frame, so no decay toward `BelowNormFloor` occurs. (iii-b) Under V1 learning (`W` updating on admitted frames, statistics updating) the eventual token behavior on a static scene is **not** asserted; it is an empirical hypothesis tested by the StaticLearning control (§9.3).
 
 *Proof.* (i) `norm_floor = 1e-3 > ε0 = 1e-4`, so for `‖ẑ‖ ≥ norm_floor` the denominator `max(‖ẑ‖, ε0) = ‖ẑ‖` and `‖h‖ = ‖ẑ‖/‖ẑ‖ = 1`. (ii) By the step-4 rule. (iii-a) `μ_t − z* = β_w μ_{t−1} + (1−β_w)z* − z* = β_w(μ_{t−1} − z*)`, so `|μ_t − z*| = β_w^t |μ_0 − z*|`. For the variance, `σ²_t = β_w σ²_{t−1} + β_w(1−β_w)(z*−μ_{t−1})²` with `(z*−μ_{t−1})² = β_w^{2(t−1)}(z*−μ_0)²`; unrolling gives `σ²_t = β_w^t σ²_0 + Σ_{j≤t} β_w^{t−j+1}(1−β_w)β_w^{2(j−1)}(z*−μ_0)² ≤ β_w^t σ²_0 + β_w^t (z*−μ_0)² → 0`. Finally `‖ẑ_t‖₂² = Σ_d (z*_d − μ_{t−1,d})²/(σ²_{t−1,d}+ε0) ≤ ‖z*−μ_{t−1}‖₂²/ε0 → 0`; a geometrically decaying nonnegative sequence crosses any positive floor in finite steps. ∎
 
@@ -268,7 +270,7 @@ Each of the `V` slots carries: state ∈ {`Unseeded`, `Active`, `Dormant`, `Reti
 `n_{k*} ← γ n_{k*} + (1−γ)`, `m_{k*} ← γ m_{k*} + (1−γ) h_t`, `c_{k*} ← m_{k*}/n_{k*}`.
 For every other **Active** code `j≠k*`: `n_j ← γ n_j`, `m_j ← γ m_j` (the ratio `m_j/n_j` — hence `c_j` — is unchanged; only the mass decays). If after decay `n_j < n_dead`, slot `j` transitions `Active → Dormant` and its `(m_j, n_j, c_j)` are frozen as-is. The selected code satisfies `n_{k*} ≥ 1−γ = 0.01 > n_dead`, so it never becomes dormant on its own update. Dormancy is therefore reachable, with `ε0 = 1e-4 < n_dead = 1e-3` ensuring the `max(n_k, ε0)` guard never binds for an Active code.
 
-**Dead-code recycling (V1 only, pre-`READY`; permanently disabled from V2 onward — §7.2).** Eligibility: the **within-V1 admitted counter** `v1_admitted` (reset to 0 on V1 entry; incremented on admitted V1 frames only — V0 admissions do not count) is `≥ N_warm`, at least one `Dormant` slot exists, and the residual cache is present (below). The **highest-residual cache** (owned by VP-5, single bounded slot `O(D)` memory) holds `(h_best, r_best, frame_id_best, present)`, initialized at V1 entry to `present=false` (`r_best` undefined until then). On each V1 admitted frame with defined `r_t` (§4.6): if `¬present ∨ r_t > r_best` (strict), replace with `(h_t, r_t, t, true)`; ties keep the earlier frame (deterministic). Recycle action (evaluated after the current frame's assignment and EMA update — the cache already includes the current frame — and takes effect next frame): choose the **lowest-index** `Dormant` slot and reset it consistently — `m_k=(1−γ)h_best`, `n_k=1−γ`, `c_k=h_best`, `usage_k=0`, `state=Active` — preserving the invariant `c_k=m_k/n_k` and `‖c_k‖=1` (Proposition 1 unaffected: the generation bump `generation_k` is *not* incremented by recycling, which is a pre-`READY` construction step invisible to the host). The cache is cleared (`present=false`) after a recycle; if no `Dormant` slot exists, recycling is a no-op and the cache is retained.
+**Dead-code recycling (V1 only, pre-`READY`; permanently disabled from V2 onward — §7.2).** Eligibility: the **within-V1 admitted counter** `v1_admitted` (reset to 0 on V1 entry; incremented on admitted V1 frames only — V0 admissions do not count) is `≥ N_warm`, at least one `Dormant` slot exists, and the residual cache is present (below). The **highest-residual cache** (owned by VP-5, single bounded slot `O(D)` memory) holds `(h_best, r_best, frame_id_best, present)`, initialized at V1 entry to `present=false` (`r_best` undefined until then). On each V1 admitted frame with defined `r_t` (§4.6): if `¬present ∨ r_t > r_best` (strict), replace with `(h_t, r_t, t, true)`; ties keep the earlier frame (deterministic). Recycle action (evaluated after the current frame's assignment and EMA update, with `v1_admitted` already incremented for the current frame — pseudocode step 9 order, so recycling is first eligible **on** the `N_warm`-th admitted V1 frame and takes effect from the next frame; the cache already includes the current frame): choose the **lowest-index** `Dormant` slot and reset it consistently — `m_k=(1−γ)h_best`, `n_k=1−γ`, `c_k=h_best`, `usage_k=0`, `state=Active` — preserving the invariant `c_k=m_k/n_k` and `‖c_k‖=1` (Proposition 1 unaffected: the generation bump `generation_k` is *not* incremented by recycling, which is a pre-`READY` construction step invisible to the host). The cache is cleared (`present=false`) after a recycle; if no `Dormant` slot exists, recycling is a no-op and the cache is retained.
 
 **V1-exit invariant (≥ 1 Active code).** Dormancy must never strand the pipeline with zero `Active` codes: at the V1→V2 transition, if no slot is `Active`, the lowest-index `Dormant` slot is revived (`m=(1−γ)h`, `n=1−γ`, `c=h`, `usage=0`, `state=Active`) with `h` = residual-cache `h_best` if present, else the most recent eligible `h` (`h_prev` at transition time). (V0→V1 guarantees `K ≥ 1` seeded by the first-spawn rule whenever V1 is entered with `K ≥ 1`, §7.2; V2/V3 cannot change slot states, so the invariant persists to `READY`.)
 
@@ -328,12 +330,12 @@ All quantities are defined for **eligible** frames; abstaining/invalid frames ta
 | Eligible, no prior (first / post-reset / post-gap) | true | `z_t` | `s_floor` | `r_t` if cache exists else `0` sentinel | `1` | updated per §4.8 (`consistent=false`) | set | as above |
 | Unseen context / zero-count source | true | `z_t` | `ln V = s_floor` (uniform) | normal | `1/(N_i+1)` | per §4.8 | set | as above; Markov on admission (V2/V3) |
 | Eligible computed, pre-READY phase (V0/V1/V2) | true | `z_t`, `abstain_reason=NotReady` | per formula | per formula | per formula | per phase mode (§4.8) | set | as above; host withholds by **status**, not token (§7.3) |
-| No `Active` code (non-V0; unreachable after seeding under §4.4/§5.2 invariants, defined for totality) | true | `ABSTAIN`, `NotReady` | `s_floor` | `0` sentinel | `1` | frozen; `g_t=0` | unchanged | Enc↓ iff V0/V1 |
+| No `Active` code (non-V0; unreachable after seeding under §4.4/§5.2 invariants, defined for totality) | true | `ABSTAIN`, `NotReady` | `s_floor` | `0` sentinel | `1` | frozen; `g_t=0` | unchanged | Enc↓ iff V0/V1; Res↓ **never** (no `r_t` is computed on this path) |
 | `BelowNormFloor` | true | `ABSTAIN` | `s_floor` | `0` sentinel | `1/(N_{z_prev}+1)` if `z_prev` else `1` | **frozen** (ineligible) | unchanged | Enc↓ iff V0/V1 (valid frame); Res↓ never; `g_t=0` |
-| `ResetHold` (reset unacknowledged) | per VP-1 | `ABSTAIN` | `s_floor` | `0` sentinel | `1` | frozen; `g_t=0` | unchanged (cleared at reset) | Enc↓ iff phase V0 (reset sets phase V0) ∧ valid; Res↓ never |
+| `ResetHold` (reset unacknowledged; freeze sub-state of V0, §5.4) | per VP-1 | `ABSTAIN` | `s_floor` | `0` sentinel | `1` | frozen; `g_t=0`; **no phase counter increments** (`valid_in_phase` unchanged — hold frames count toward no cap) | unchanged (cleared at reset) | Enc↓ **never**; Res↓ **never** (all statistics frozen during hold; only timestamp bookkeeping updates — §4.8 step 2) |
 | Invalid: `DimensionMismatch`/`NonFinitePixel`/`PixelOutOfRange`/non-monotonic `τ_t`/gap `Δt_t > Δt_max` | **false** | `ABSTAIN` | `s_floor` | `0` sentinel | `1` | frozen | **cleared** (context reset) | none; `g_t=0` |
 | Duplicate/equal timestamps | true | `z_t` | normal | normal | normal | per §4.8 | set | normal (monotonicity is non-strict) |
-| Long-static scene | true | stable `ABSTAIN` **only** under (StaticFrozenStats) (Lemma 2(iii-a)); constant token-or-ABSTAIN behavior under V1 learning is empirical (iii-b); under frozen V2/V3 stats the token is constant (no decay asserted) | `s_floor` / normal | defined when eligible | per formula | frozen while abstaining | unchanged while abstaining | Enc↓ continues on valid frames **in V0/V1 only**; frozen in V2/V3 |
+| Long-static scene | true | stable `ABSTAIN` **only** under (StaticUpdatingStats) (Lemma 2(iii-a)); constant token-or-ABSTAIN behavior under V1 learning is empirical (iii-b); under frozen V2/V3 stats the token is constant (no decay asserted) | `s_floor` / normal | defined when eligible | per formula | frozen while abstaining | unchanged while abstaining | Enc↓ continues on valid frames **in V0/V1 only**; frozen in V2/V3 |
 | Extreme gain/contrast (`x' = a·x+b`, kept in `[0,1]`) | true | `z_t` | finite | finite | finite | per §4.8 | set | finite (Lemma 1 up to `ε0`) |
 | Noise burst (adversarial) | true | varies | finite | finite | finite | per §4.8 | set on eligible | **Theorem 1 bound applies only in the bucket-governed regime (V2/V3)**; in V0/V1 bypass admissions = eligible count (control arm (g) runs post-`READY`, §9.3) |
 | Saturation (no `Unseeded` slots; post-`READY` always) | true | nearest `Active` code | finite | finite | finite | per §4.8 | set | no new POID ever (§5) |
@@ -356,48 +358,72 @@ $$ \phi_t = w_s \frac{s_t}{s_{\max}} + w_r \tanh(u_t^{res}) + w_I I_t + w_c\, c_
 **Exact per-frame operation order (whole pipeline, VP-1…VP-9; authoritative):**
 
 ```
-Inputs: frame (x_t, τ_t); persisted pipeline state (§5.4); phase Φ ∈ {V0,V1,V2,V3}.
+Inputs: frame (x_t, τ_t); persisted pipeline state (§5.4); phase Φ ∈ {V0,V1,V2,V3};
+reset_unacked flag. Every outcome flows through the shared TAIL (step T) — no early
+return skips cap/overlay bookkeeping. Within a frame, the VisionTokenEvent is emitted
+before any VisionReadyEvent produced by TAIL.
 
-1. VP-1 validate (precedence §4.7). On ANY arrived frame: compare τ_t with τ_prev_arrived
-   (non-strict), then set τ_prev_arrived ← τ_t. If invalid: emit sentinel event (§4.7),
-   clear z_prev/h_prev, done. (frame_id = next_frame_id; next_frame_id += 1 on every
-   arrived frame, valid or not.)
-2. Valid frame: τ_last_valid ← τ_t; valid_in_phase += 1; STARVE_VALID flag refresh (§7.3);
-   VP-2 store raw frame; VP-3 DCN + summaries → u_t.
-3. VP-4 forward with PRE-update stats → ẑ_t, h_t (§4.3 steps 1–3); distortion inputs ready.
-4. Encoder stats update with z_raw_t  IFF Φ ∈ {V0,V1} (valid frames; frozen in V2/V3).
-5. If reset unacknowledged: ResetHold event (§4.7), done (caches unchanged).
-   Else if ‖ẑ_t‖ < norm_floor: BelowNormFloor event (§4.7), done (caches unchanged).
-6. VP-5: if Φ = V0: consume exactly ONE spawn-stream uniform u (unconditional);
-   d² = min over Active codes of ‖h_t−c_k‖² (d² := d²_max if none);
-   p_spawn = min(1, d²/d²_max); if u < p_spawn ∧ ∃ Unseeded slot ∧ codes_seeded < V:
-   seed lowest-index Unseeded slot (§4.4). Then assignment over Active codes
-   (hysteresis vs z_prev) → z_t; record D_t = ‖h_t − c_{z_t}‖² into the distortion
-   ring IFF Φ = V1; usage_{z_t} += 1 IFF Φ ∈ {V1,V2}.  [frame is now ELIGIBLE]
-   If no Active code (non-V0 only): NotReady-noActive event (§4.7), done.
-7. VP-7: P̂_t ← VP-6 prob (pre-update distribution); s_t (s_floor if no z_prev);
+1. frame_id ← next_frame_id; next_frame_id += 1.                    # every ARRIVED frame
+   VP-1 validate against τ_prev_arrived (COMPARE BEFORE WRITE; precedence §4.7);
+   then τ_prev_arrived ← τ_t.                                       # every arrived frame
+   If invalid: emit sentinel event (§4.7); clear z_prev/h_prev; → TAIL(INVALID).
+2. Valid frame: STARVE_VALID ← (τ_last_valid set ∧ τ_t − τ_last_valid > guard_ns)
+   [compare BEFORE write; false when τ_last_valid unset]; τ_last_valid ← τ_t.
+   If reset_unacked: outcome RESETHOLD — emit ResetHold event (§4.7); caches unchanged;
+   NO phase counter, statistic, ring, or overlay flag (other than STARVE_VALID above)
+   changes; valid_in_phase is NOT incremented during hold; → TAIL(RESETHOLD).
+   Else: valid_in_phase += 1; VP-2 store raw frame; VP-3 DCN + summaries → u_t.
+3. VP-4 forward with PRE-update stats → ẑ_t, h_t (§4.3 steps 1–3).
+4. Encoder stats update with z_raw_t  IFF Φ ∈ {V0,V1}.   (valid non-hold frames only,
+   reached only past step 2's hold branch; frozen in V2/V3.)
+5. Outcome dispatch for valid non-hold frames:
+   a. ‖ẑ_t‖ < norm_floor → BELOWFLOOR: STARVE_ELIGIBLE raise-check (below); emit
+      BelowNormFloor event (§4.7); caches unchanged; → TAIL(BELOWFLOOR).
+   b. VP-5: if Φ = V0: consume exactly ONE spawn-stream uniform u (unconditional);
+      d² = min over Active codes of ‖h_t−c_k‖² (d² := d²_max if none);
+      p_spawn = min(1, d²/d²_max); if u < p_spawn ∧ ∃ Unseeded slot ∧ codes_seeded < V:
+      seed lowest-index Unseeded slot (§4.4). Then assignment over Active codes
+      (hysteresis vs z_prev) → z_t. If no Active code (non-V0 only) → NOACTIVE:
+      STARVE_ELIGIBLE raise-check; emit NotReady-noActive event (§4.7); → TAIL(NOACTIVE).
+      STARVE_ELIGIBLE raise-check (outcomes a/b, valid-but-ineligible):
+        if τ_last_eligible unset ∨ τ_t − τ_last_eligible > guard_ns: SET STARVE_ELIGIBLE.
+   c. ELIGIBLE (assignment produced z_t): τ_last_eligible ← τ_t; CLEAR STARVE_ELIGIBLE;
+      record D_t = ‖h_t − c_{z_t}‖² into distortion ring IFF Φ = V1;
+      usage_{z_t} += 1 IFF Φ ∈ {V1,V2}. Continue at step 6.
+6. VP-7: P̂_t ← VP-6 prob (pre-update distribution); s_t (s_floor if no z_prev);
    r_t if h_prev exists else undefined; u^res_t from PRE-update residual stats
    (0 sentinel if undefined); I_t ← 1/(N_{z_prev}+1) (N:=0 if no z_prev).
-8. Residual stats update with r_t  IFF Φ ∈ {V0,V1} ∧ r_t defined.
-9. VP-8: c_t update (consistent_t per §4.8); φ_t computed (both modes).
+   scored := (Φ = V2 ∧ z_prev existed)   # scored-transition predicate (§7.2.1)
+7. Residual stats update with r_t  IFF Φ ∈ {V0,V1} ∧ r_t defined.
+8. VP-8: c_t update (consistent_t per §4.8); φ_t computed (both modes).
    bypass (Φ ∈ {V0,V1}): g_t = 1; b ← min(B_cap, b + ρ*) (refill-track, no consume);
      τ unchanged (τ_min). Emitted gate_threshold = τ_t (= τ_min).
    bucket-governed (Φ ∈ {V2,V3}):
      b' ← min(B_cap, b + ρ*); admit ← (φ_t ≥ τ_t) ∧ (b' ≥ 1); g_t ← admit ? 1 : 0;
      b ← b' − g_t;  IFF Φ = V2: τ ← clip(τ + η_τ·(g_t − ρ*), [τ_min, τ_max])  (V3: τ frozen).
-10. If g_t = 1: phase-table updates (§7.2) —
-    V1: codebook EMA + dormancy decay; residual-cache update (r_t defined; §4.4);
-        recycle check (§4.4); p/W updates from PRE-update snapshots IFF h_prev exists
-        (h_prev here is still the pre-step-11 cache).
-        v1_admitted += 1 (V1 admitted frames only, counted here).
-    V2/V3: Markov decay/increment + N_i  IFF z_prev exists (else no transition to learn).
-    V0: nothing further (spawning applied at step 6).
-11. h_prev ← h_t; z_prev ← z_t.                        # eligible frames only
-12. Counters/rings: eligible_in_phase += 1; admission ring push g_t (Φ ∈ {V2,V3});
-    surprisal ring push s_t (Φ = V2 ∧ z_prev existed at step 7 — scored transitions, §7.2.1);
-    STARVE_ELIGIBLE clear; phase-exit checks (§7.2/§7.2.1) → transitions, READY freeze,
-    overlay changes; VisionReadyEvent on every status/phase/overlay transition.
-13. Emit VisionTokenEvent (abstain_reason per §8.1 truth table: NotReady iff Φ ≠ V3).
+9. If g_t = 1: phase-table updates (§7.2) —
+   V1: codebook EMA + dormancy decay; v1_admitted += 1 (increment BEFORE the recycle
+       check, so recycling is first eligible on the N_warm-th admitted V1 frame —
+       §4.4); residual-cache update (r_t defined; §4.4); recycle check (§4.4);
+       p/W updates from PRE-update snapshots IFF h_prev exists (pre-step-10 cache).
+   V2/V3: Markov decay/increment + N_i  IFF z_prev exists (else no transition to learn).
+   V0: nothing further (spawning applied at step 5b).
+10. h_prev ← h_t; z_prev ← z_t.                        # eligible frames only
+11. Counters/rings: eligible_in_phase += 1; admission ring push g_t (Φ ∈ {V2,V3});
+    if scored: surprisal ring push s_t; scored_in_V2 += 1 (§7.2.1). Emit VisionTokenEvent
+    (abstain_reason per §8.1 truth table). → TAIL(ELIGIBLE).
+
+TAIL(outcome):   # reached by EVERY outcome; INVALID/RESETHOLD change no counter → no-op
+  if outcome ∈ {BELOWFLOOR, NOACTIVE, ELIGIBLE}:
+     normal_exit := (outcome = ELIGIBLE ∧ Φ's §7.2.1 criteria met on current windows)
+     cap_exit    := (valid_in_phase ≥ cap_mult · eligible_cap(Φ))
+                    ∨ (outcome = ELIGIBLE ∧ eligible_in_phase ≥ eligible_cap(Φ))
+     Precedence: normal-exit criteria are evaluated BEFORE caps — if both trigger on
+     the same frame, the exit is NORMAL. At most one phase transition per frame.
+     Apply the §7.2 transition for Φ (normal or cap path, incl. V0 K=0 hold and
+     estimator-availability recording §7.2.1); set/clear overlay flags (§7.3);
+     perform READY freeze when entering V3.
+  Emit VisionReadyEvent iff (status, phase, overlay_flags) changed during TAIL.
 ```
 
 **Initial gate state:** `b_0 = B_cap`, `τ_0 = τ_min`, `c_0 = 0` (fractional bucket levels are permitted; admission consumes exactly 1).
@@ -410,7 +436,7 @@ Inputs: frame (x_t, τ_t); persisted pipeline state (§5.4); phase Φ ∈ {V0,V1
 
 **Dual-ascent threshold — engineering hypothesis (not proved; labelled empirical).** Over eligible frames the recurrence `τ ← clip(τ + η_τ(g−ρ*), …)` drives `τ` toward the `ρ*`-quantile of `φ_t` over eligible frames: raising `τ` lowers `E[g] = P(φ_t ≥ τ_t)` over eligible frames, so mean drift `η_τ(E[g]−ρ*)` vanishes near `τ*` with `P(φ_t ≥ τ* | eligible) ≈ ρ*`. This is a *stochastic-adaptation* claim, not a convergence proof.
 - **Metric:** `ρ̂` = mean of the admission ring over the trailing `W_win = 2000` **eligible** frames (§7.2.1); defined only when the ring is full.
-- **Acceptance:** at V2 exit (which requires ≥ 2000 eligible frames in V2, §7.2), `ρ̂ ∈ [0.5ρ*, 1.5ρ*]` is checked: out-of-band sets the `RHO_BAND` overlay (§7.3) — it does **not** block the READY transition (the bucket bound guarantees anti-flooding regardless of `τ` calibration), but `DEGRADED` status withholds tokens until the band is met again in V3. On the **static control** (§9.3) eligible frames decay to (near) zero and admissions are 0 — the expectation is "no spurious admission", not a `ρ̂` value on an empty window.
+- **Acceptance:** whenever `ρ̂` is defined (§7.2.1 — at normal V2 exit the ≥2000-eligible minimum guarantees this; on cap paths or in V3 it may be unavailable), `ρ̂ ∈ [0.5ρ*, 1.5ρ*]` is checked: out-of-band sets the `RHO_BAND` overlay (§7.3) — it does **not** block the READY transition (the bucket bound guarantees anti-flooding regardless of `τ` calibration), but `DEGRADED` status withholds tokens until the band is met again in V3. Unavailable `ρ̂` neither raises nor clears `RHO_BAND`. On the **static control** (§9.3) eligible frames decay to (near) zero and admissions are 0 — the expectation is "no spurious admission", not a `ρ̂` value on an empty window.
 - If the band is not met, `η_τ` or `ρ*` is recalibrated (still adaptive, never a hard-coded rule).
 
 **Gate state across phases:** V0/V1 — bypass (bucket refill-tracked to `B_cap`, `τ` held at `τ_min`, `φ_t` computed, `c_t` updated per eligible frame); V2 — bucket-governed, `τ` adapting; V3 — bucket-governed, `τ` frozen at its calibrated value. `b_t`, `τ_t`, `c_t` are part of persisted state (§7.3, WP-13).
@@ -460,11 +486,11 @@ Trigger: host calls `request_reset()` on the pipeline (host API, WP-11/WP-16; pe
 2. `W ← W_0` redrawn from the `domain=0` stream seeded `stream_seed(seed, 0, reset_count)` (§4.3); spawn stream recreated from `stream_seed(seed, 1, reset_count)`; `p ← 0`; `(μ_W,σ²_W) ← (0,0)`; `(μ_r,σ²_r) ← (0,0)`; residual cache cleared (`present=false`).
 3. Markov tables cleared (`w,ρ,N_i,W_i = 0`, tracked sets empty); gate re-initialized (`b=B_cap`, `τ=τ_min`, `c=0`); `z_prev`/`h_prev` cleared; phase `:= V0`; status `:= RESET` (unacknowledged); overlay flags `:= 0`; phase rings (distortion/surprisal/admissions) cleared; all counters (eligible/valid per phase and total, `v1_admitted`, `v0_hold_count`) `:= 0`; `τ_prev_arrived`, `τ_last_valid`, `τ_last_eligible` `:= None`. **Not reset:** `next_frame_id` (monotonic across versions), `seed`/`config`.
 4. Ring buffer contents cleared (all slots invalidated).
-5. Emit `VisionResetEvent{version, reset_count, frame_id, timestamp_ns}` via `VisionObservationSink::on_reset` and `VisionReadyEvent{status: RESET, …}` (§7.3); `frame_id` is the current `next_frame_id`. Both are counted in `reset_count` and persisted.
+5. Set `reset_unacked := true`. Emit `VisionResetEvent{version, reset_count, frame_id, timestamp_ns}` via `VisionObservationSink::on_reset` and `VisionReadyEvent{status: RESET, …}` (§7.3); `frame_id` is the current `next_frame_id`. Both are counted in `reset_count` and persisted.
 
-Until the host calls `acknowledge_reset(version)` (must match the current `version`; stale acknowledgements are rejected with `StreamStateInvalid`), valid frames emit `ResetHold` abstentions (§4.7) and the host must keep feeding `ABSTAIN`. On acknowledgement: status `:= NOT_READY`, phase V0 begins. The host (not perception) resets vision-dependent model state upon `on_reset` — perception never writes `A`/`B`/`C`/`D`/`E` (§8.3).
+**Hold semantics (single rule).** `phase := V0` takes effect at request time (item 3), *not* at acknowledgement; `reset_unacked` is a freeze sub-state of V0. While `reset_unacked`, arrived frames perform **timestamp bookkeeping only** (`frame_id`/`next_frame_id`, `τ_prev_arrived`, `τ_last_valid` and the `STARVE_VALID` flag — §4.8 steps 1–2): statistics, codebook, Markov, gate, rings, phase counters (`valid_in_phase` is **not** incremented, so hold frames count toward no cap), overlay flags (other than `STARVE_VALID`), and caches are all frozen; valid frames emit `ResetHold` abstentions (§4.7) and the host must keep feeding `ABSTAIN`. The host calls `acknowledge_reset(version)` (must match the current `version`; stale acknowledgements are rejected with `StreamStateInvalid`): on acknowledgement `reset_unacked := false`, status `:= NOT_READY` (phase is already V0 with zeroed counters — acknowledgement starts no phase transition), and a `VisionReadyEvent` is emitted. The host (not perception) resets vision-dependent model state upon `on_reset` — perception never writes `A`/`B`/`C`/`D`/`E` (§8.3). A second `request_reset()` while unacknowledged is a no-op error (`StreamStateInvalid`) — resets never stack.
 
-**Persistence** (§7.3, WP-13) includes every lifecycle field: per-slot `state`, `c_k, m_k, n_k, usage_k, generation_k`; pipeline `phase`, overlay flags, lifecycle `version`, `reset_count`, unacknowledged-reset flag; `codes_seeded`; `z_prev`, `h_prev`; residual cache; Markov tables + `N_i` + `W_i`; LIG `b, τ, c`; distortion/surprisal/admission rings + fill counts; all phase/total counters; `τ_prev_arrived`, `τ_last_valid`, `τ_last_eligible`; `next_frame_id`; all statistics; `W`, `p`; both RNG stream states; ring contents; full config; checkpoint schema version (distinct from lifecycle `version`, §8.1/WP-13).
+**Persistence** (§7.3, WP-13) includes every lifecycle field: per-slot `state`, `c_k, m_k, n_k, usage_k, generation_k`; pipeline `phase`, overlay flags, lifecycle `version`, `reset_count`, unacknowledged-reset flag; `codes_seeded`; `z_prev`, `h_prev`; residual cache; Markov tables + `N_i` + `W_i`; LIG `b, τ, c`; distortion/surprisal/admission rings + fill counts; all phase/total counters (incl. `scored_in_V2`); `τ_prev_arrived`, `τ_last_valid`, `τ_last_eligible`; `next_frame_id`; all statistics; `W`, `p`; both RNG stream states; ring contents; full config; checkpoint schema version (distinct from lifecycle `version`, §8.1/WP-13).
 
 ---
 
@@ -479,13 +505,34 @@ All storage is `f64` except ring frames (`f32`, 4 B/value). DCN output is `f64`:
 | **VP-3** DCN + summaries | `O(P)` | `O(T·P)` | `O(P·C·8)` B (f64 output) | 4096·3·8 = 98,304 B ≈ 0.098 MB |
 | **VP-4** Encoder | `O(P + D·M)` | `O(T(P+D·M))` | `O(D·M + D)` f64 (+ stats) | W 98,304 + p/μ/σ² 768 ≈ 99 KB |
 | **VP-5** EMA-VQ (+ dormancy, seeding, cache) | `O(V·D)` | `O(T·V·D)` | per slot `c`256+`m`256+`n`8+`usage`8+`gen`8+`state`1 = 537 B; cache 273 B | 537·64 = 34,368 B ≈ 34 KB |
-| **VP-6** Markov | `O(k_max)` | `O(T·k_max)` | per source ≤8·16+24 = 152 B (`w` entries + `ρ` + `W_i` + `N_i`) | 152·64 = 9,728 B ≈ 10 KB |
+| **VP-6** Markov | `O(k_max)` | `O(T·k_max)` | per source ≤ k_max·12+25 = 121 B (entries: dest `u32` + `w` f64; `ρ`, `W_i` f64; `N_i` u64; count `u8`) | 121·64 = 7,744 B ≈ 8 KB |
 | **VP-7** Stats (+ residual cache feed) | `O(D + k_max)` | `O(T(D+k_max))` | `O(D)` | < 1 KB |
 | **VP-8** LIG | `O(1)` | `O(T)` | `O(1)` | < 1 KB |
 | **VP-9** Adapter | `O(1)` | `O(T)` | `O(1)` | < 1 KB |
-| **Phase rings/counters/RNG** | `O(1)` | `O(T)` | distortion 1000·8 + surprisal 1000·8 + admissions 2000·1 | 18,000 B |
-| **Persistence (WP-13)** | `O(B_ring·(P·C·4+16) + D·M·8 + V·D·16 + V·k_max·12 + rings)` per save (transient) | — | ring 786,688 + W 98,304 + stats/p 1,280 + codebook 34,368 + Markov ≈7,744 + rings 18,000 + caches/misc ≈3 KB | ≈ 0.95 MB during save, not resident |
-| **Total resident** | **`O(P + D·M + V·D)`** | **`O(T(P + D·M + V·D))`** | **`O(B_ring·P·C + D·M + V·D + V·k_max + windows)`** | **786,688+98,304+99,072+34,368+9,728+18,000+misc ≈ 1.05 MB** (budget ≤ 4 MB, HQ-6) |
+| **Phase rings/counters/RNG** | `O(1)` | `O(T)` | distortion 1000·8 + surprisal 1000·8 + admissions 2000·1 + 3 fill counts·4 | 18,012 B |
+| **Persistence (WP-13)** | `O(B_ring·(P·C·4+16) + D·M·8 + V·D·16 + V·(k_max·12+25) + rings)` per save (transient) | — | per-field table below (ring 786,688 + `W` 98,304 + stats/`p` 784 + codebook 34,368 + Markov 7,744 + rings 18,012 + caches/counters/timestamps/RNG/header/checksum 978) | 946,878 B ≈ 0.95 MB during save, not resident |
+| **Total resident** | **`O(P + D·M + V·D)`** | **`O(T(P + D·M + V·D))`** | **`O(B_ring·P·C + D·M + V·D + V·k_max + windows)`** | **786,688+99,072+34,368+7,744+18,012+714 = 946,598 B ≈ 0.95 MB** (budget ≤ 4 MB, HQ-6) |
+
+**Persisted state — one per-field size table (normative; WP-13 `VISION-CHK-v1`, big-endian).** These widths define both the serialized form and the resident logical sums above (header/config/checksum rows are serialization-only and excluded from the resident total):
+
+| Field group | Layout | Bytes (v0) |
+|---|---|---|
+| Header | `schema_version` u32 (4) + 11 dims (`H,W_px,C,p_patch,D,V,M,G,k_max,B_ring,W_win`) u32 (44) | 48 |
+| `VisionConfig` mutable group | 28 fields big-endian (23×f64 + `N_warm,guard_ns,Δt_max,cap_mult,seed` u64) | 224 |
+| Ring buffer | 16 × (4096·3 f32 frames + `τ_t` u64 + `frame_id` u64) | 786,688 |
+| Encoder `W` | `D·M` f64 | 98,304 |
+| Predictor `p` / stats | `p` 256 + `(μ_W,σ²_W)` 512 + `(μ_r,σ²_r)` 16 | 784 |
+| Codebook | per slot (`state` u8 1 + `c_k` 256 + `m_k` 256 + `n_k` 8 + `usage_k` u64 8 + `generation_k` u64 8 = 537) × 64 | 34,368 |
+| Residual cache | `present` u8 1 + `h_best` 256 + `r_best` f64 8 + `frame_id_best` u64 8 | 273 |
+| Ephemeral caches | `h_prev` (exists u8 + 256) + `z_prev` (exists u8 + token u32) | 262 |
+| Markov | per source (`count` u8 1 + `ρ_i` 8 + `W_i` 8 + `N_i` u64 8 + ≤8×(dest u32 4 + `w` f64 8)) ≤ 121 × 64 | 7,744 |
+| LIG state | `b`, `τ`, `c_t` (3×f64) | 24 |
+| Phase rings | distortion (1000×f64 + fill u32) + surprisal (1000×f64 + fill u32) + admissions (2000×u8 + fill u32) | 18,012 |
+| Counters/flags | u64 counters (`next_frame_id, version, reset_count, v0_hold_count, valid_in_phase, eligible_in_phase, v1_admitted, scored_in_V2`, totals×3) + `codes_seeded` u32 + `phase` u8 + `overlay_flags` u16 + `reset_unacked` u8 | 96 |
+| Timestamps | `τ_prev_arrived`, `τ_last_valid`, `τ_last_eligible` (3×(u64 + tag u8)) | 27 |
+| RNG states | both SplitMix64 stream states (domains 0/1), 2×u64 | 16 |
+| Checksum | trailing FNV-1a64 (repo convention, `src/memory/format.rs`), big-endian u64 | 8 |
+| **Total persisted** | | **946,878 B ≈ 0.95 MB** (resident excl. header/config/checksum: 946,598 B) |
 
 The operation-count budget (HQ-6) is consistent with these rows: ≈12k (ingest) + ≈50k (DCN + patch summaries) + ≈12k (`W u_t`) + ≈2k (VQ) + `O(k_max)` (Markov) + `O(V)` (dormancy decay, V1 admitted frames) + `O(1)` (gate, seeding draw, ring pushes) ≈ `8·10^4` operations per frame, under the `2.5·10^5` budget with margin for the `p`-update and Welford passes. Dormancy decay touches `O(V)` scalars on admitted V1 frames — dominated by the `O(V·D)` assignment already counted; the residual cache update is `O(D)` on admitted V1 frames, dominated by the encoder row; distortion recording reuses the assignment distance (`O(1)` extra).
 
@@ -529,37 +576,41 @@ Stream assumptions for all phases: nominal 10–20 Hz with `Δt_t ≤ Δt_max` e
 
 | Phase | Goal | Entry (state resets) | Exit criterion (eligible caps; valid caps in parentheses) | On cap-not-met |
 |---|---|---|---|---|
-| **V0 Seed** | Build `V` distinct codes (§7.1) | stream start / post-reset ack (all counters/rings zero) | `codes_seeded = V`, or 300 eligible without `V` codes → log warning (internal trace; no status change) and extend to hard cap 600 eligible (2400 valid) | proceed to V1 with seeded subset `K` (`1 ≤ K ≤ V`): set `CAP_V0` overlay, log; subset codes are the vocabulary (unused POIDs never emitted; §5.2 freeze at `READY`). If `K = 0` after 2400 valid frames: **starvation hold** — reset V0 counters, `v0_hold_count += 1`, remain in V0 (status `DEGRADED` via `STARVE_ELIGIBLE`); resumes automatically when eligible frames arrive |
-| **V1 Emerge** | Encoder/predictor + codebook learning | V0 done (`CAP_V0` carried; distortion ring cleared, `v1_admitted=0`, residual cache cleared) | `eligible_in_V1 ≥ 1000` ∧ `U ≥ 0.75` ∧ distortion plateau (§7.2.1), or 3000 eligible (12000 valid) | at cap: set `CAP_V1`, log `DEGRADED`, proceed to V2; V1-exit invariant (§4.4) applied on either path. Normal exit clears `CAP_V0` |
-| **V2 Calibrate** | Markov predictor + dual-ascent `τ` on a **stationary** token process (representation and statistics frozen — hence the freeze column above) | V1 done (`CAP_V1` carried; surprisal + admission rings cleared) | `eligible_in_V2 ≥ 2000` ∧ `ΔS_win ≥ 0.35·ln V` (§7.2.1), or 3000 eligible (12000 valid). At exit, `ρ̂` (2000-ring, necessarily full) is evaluated: out-of-band sets `RHO_BAND` | at cap: set `CAP_V2`, log `DEGRADED`, proceed to `READY` freeze with current `τ` (and evaluate `ρ̂` likewise). Normal exit clears `CAP_V1` |
-| **V3 Ready** | Consolidated operation (§5.3 freeze) | V2 done ⇒ `READY` freeze + `VisionReadyEvent` | — (terminal until reset/checkpoint). `RHO_BAND`/`CAP_V2` clear in V3 when trailing-2000 `ρ̂` enters band (§7.3) | — |
+| **V0 Seed** | Build `V` distinct codes (§7.1) | stream start / post-reset ack (all counters/rings zero) | `codes_seeded = V`, or 300 eligible without `V` codes → log warning (internal trace; no status change) and extend to hard cap 600 eligible (2400 valid) | proceed to V1 with seeded subset `K` (`1 ≤ K ≤ V`): set `CAP_V0` overlay, log; subset codes are the vocabulary (unused POIDs never emitted; §5.2 freeze at `READY`). If `K = 0` when the valid cap (2400) binds: **starvation hold** — reset `eligible_in_V0 = valid_in_phase = 0` (spawn stream state is *not* reset), `v0_hold_count += 1`, remain in V0 (status `DEGRADED` via `STARVE_ELIGIBLE`); the hold repeats indefinitely while `K=0` and resumes automatically: the next eligible frame seeds slot 0 (§7.1) and counters accumulate from 0 |
+| **V1 Emerge** | Encoder/predictor + codebook learning | V0 done (`CAP_V0` carried; distortion ring cleared, `v1_admitted=0`, residual cache cleared) | `eligible_in_V1 ≥ 1000` ∧ `U ≥ 0.75` ∧ distortion plateau (§7.2.1) — the distortion ring holds exactly one value per eligible V1 frame, so ≥1000 eligible ⟺ ring full — or cap: 3000 eligible / 12000 valid | at cap (either kind sets the same `CAP_V1` flag): proceed to V2; V1-exit invariant (§4.4) applied on either path. **Any** V1 exit clears `CAP_V0` (§7.3) |
+| **V2 Calibrate** | Markov predictor + dual-ascent `τ` on a **stationary** token process (representation and statistics frozen — hence the freeze column above) | V1 done (`CAP_V1` carried; surprisal + admission rings cleared, `scored_in_V2=0`) | normal: `eligible_in_V2 ≥ 2000` ∧ `scored_in_V2 ≥ 1000` ∧ `ΔS_win ≥ 0.35·ln V` (§7.2.1 — explicit scored count guarantees the surprisal ring is full; ≥2000 eligible guarantees the admission ring is full, so `ρ̂` is defined and band-checked at exit: out-of-band sets `RHO_BAND`). Cap: 3000 eligible / 12000 valid | at cap (either kind): set `CAP_V2` marker; `ΔS_win`/`ρ̂` are **evaluated iff their rings are full, else recorded unavailable** (§7.2.1 — never a mean over partial data); proceed to `READY` freeze with current `τ`. **Any** V2 exit clears `CAP_V1` |
+| **V3 Ready** | Consolidated operation (§5.3 freeze) | V2 done ⇒ `READY` freeze + `VisionReadyEvent` | — (terminal until reset/checkpoint). `RHO_BAND` clears when `ρ̂` is defined and in band; `CAP_V2` marker clears under the same condition but never affects status (§7.3) | — |
 
-**Termination.** Each phase exits on its eligible cap or its valid cap (both finite), except the V0 `K=0` hold, which resets its own counters and re-attempts seeding; progress from the hold requires eligible frames to exist in the stream (no algorithm can seed without one). Hence: on any stream containing eligible frames at density ≥ `1/cap_mult` within each phase window, `READY` is reached within `(600+3000+3000)` eligible frames (valid-cap exits may substitute earlier). Worst-case eligible training frames to `READY`: 6600 (HQ-5 budget). The train split provides 12600 stream frames (§9.2); WP-12 acceptance requires ≥ 60% eligible on the train split (≥ 7560 — comfortably above 6600), per split, so caps are reachable on the fixture. No phase rollback except `VISION_RESET` or the defined V0 hold.
+**Exit precedence and caps.** On any frame, normal-exit criteria are evaluated before caps (TAIL, §4.8): if both trigger, the exit is normal. Eligible-cap exits are evaluated on eligible frames; valid-cap exits on every valid non-hold outcome (TAIL is reached on `BelowNormFloor`/`NOACTIVE`/`ELIGIBLE` outcomes) — so an all-`BelowNormFloor` stream reaches the V0 hold / V1 / V2 valid caps in bounded valid frames. Eligible-cap and valid-cap exits set the **same** `CAP_V*` flag for that phase.
+
+**Termination.** Every phase transition is reachable from the shared TAIL on any valid non-hold stream: each phase exits on its normal criteria, its eligible cap, or its valid cap (all finite), except the V0 `K=0` hold (host/stream-paced: it persists only while zero eligible frames arrive, and resumes on the first eligible frame) and the reset-hold sub-state (exits only on host acknowledgement, §5.4). Estimator availability (§7.2.1) never blocks a transition — unavailable estimators are recorded, not compared. Worst-case eligible training frames to `READY`: 6600 (HQ-5 budget). The train split provides 12600 stream frames (§9.2); WP-12 acceptance requires ≥ 60% eligible on the train split (≥ 7560), per split, so caps are reachable on the fixture. No phase rollback except `VISION_RESET` or the defined V0 hold.
 
 #### 7.2.1 Phase-exit and monitoring estimators (normative)
 
-- **Distortion (V1).** `D_e = ‖h_e − c_{z_e}‖²` at assignment time (pre-update prototype), recorded for eligible frames in V1 into a ring of the last 1000 values. `mean_recent` = mean of the last 500, `mean_prev` = mean of the preceding 500. **Plateau** ⟺ `mean_prev = 0`, or `(mean_prev − mean_recent)/mean_prev ≤ 0.01`. Evaluated on each eligible V1 frame once the ring holds 1000 values.
+Availability rule (applies to every estimator below): an estimator is **defined only when its ring is full**; otherwise it is *unavailable* and is never compared to a threshold (no means over partial data). Availability is a pure function of the persisted fill counts, so any observer can recompute it; cap exits record availability implicitly through those counts (and WP-11 logs it).
+
+- **Distortion (V1).** `D_e = ‖h_e − c_{z_e}‖²` at assignment time (pre-update prototype), recorded for eligible frames in V1 into a ring of the last 1000 values (`D_e ≥ 0` always; finite by the Corollary). `mean_recent` = mean of the last 500 ring values, `mean_prev` = mean of the preceding 500. **Plateau (two-sided, total):** `Plateau ⟺ (mean_prev = 0 ∧ mean_recent = 0) ∨ (mean_prev > 0 ∧ mean_recent ≤ mean_prev ∧ (mean_prev − mean_recent)/mean_prev ≤ 0.01)`. Worsening distortion (`mean_recent > mean_prev`) therefore yields **false** always, including the zero branch (zero→positive is not a plateau); equal positive means yield true (relative change 0). Evaluated on each eligible V1 frame once the ring is full (1000 values ⟺ `eligible_in_V1 ≥ 1000`, since exactly one value is recorded per eligible V1 frame); the first evaluation is on the frame that fills the ring.
 - **Utilization.** `usage_k` increments at assignment in V1/V2 only (§4.4). `U(t) = |{k : usage_k ≥ 1}| / K_seeded` (`K_seeded ≥ 1` whenever V1 is entered; if `K_seeded = 0` the pipeline is in the V0 hold and `U` is undefined/not evaluated). HQ-4 uses the same definition at `READY`.
-- **Scored surprisal & `ΔS` (V2 exit).** For each eligible V2 frame with a prior eligible token, the **prequential** score `s^pre = −ln P̂_{pre}(z_t | z_prev)` is computed from the predictor distribution *before* this frame's Markov update (pseudocode step 7 precedes step 10) and pushed to a ring of the last 1000 scored values. `S_learned = mean(ring)`; `S_uniform := ln V` (the uniform distribution over `V` tokens); **`ΔS_win = ln V − S_learned`**. V2 exit requires `ΔS_win ≥ 0.35·ln V` (with the ≥2000-eligible minimum of §7.2, so the 1000-ring is full and non-stale).
-- **Token-order-shuffle control (estimator).** Take the window's token subsequence, permute it (Fisher–Yates: for `i = n−1 downto 1`, draw `u`, `j = ⌊u·(i+1)⌋`, swap positions `i,j`; stream `stream_seed(seed, 2, reset_count)`, fresh per invocation), score prequentially against a **fresh** predictor (zero state, §4.5 updates on every shuffled transition), giving `S_shuf`, `ΔS_shuf = ln V − S_shuf`. Logged at V2 exit and in HQ-5 evaluation; acceptance sanity: `ΔS_shuf ≤ 0.05·ln V` (a working predictor/scoring path must collapse under shuffling).
-- **Admission rate `ρ̂`.** Mean of the admission ring (last `W_win=2000` eligible frames' `g` values, recorded in V2/V3 only; ring cleared at V2 entry, continuous across V2→V3). Defined iff the ring is full (2000 values). Band `[0.5ρ*, 1.5ρ*]` per §4.8.
+- **Scored surprisal & `ΔS` (V2).** A **scored transition** is an eligible V2 frame with a prior eligible token (`z_prev` exists at pseudocode step 6; invalid frames and context resets clear `z_prev`, so invalid/gap stretches reduce scored counts — counters make this explicit). The **prequential** score `s^pre = −ln P̂_{pre}(z_t | z_prev)` (predictor distribution *before* this frame's Markov update — step 6 precedes step 9) is pushed to the surprisal ring (last 1000 scored values, wrapping) and `scored_in_V2` increments (persisted; reset at V2 entry). `ΔS_win` is **defined iff the ring is full (`scored_in_V2 ≥ 1000`)**, with `S_learned = mean(ring)`, `S_uniform := ln V`, `ΔS_win = ln V − S_learned`. Normal V2 exit requires `eligible_in_V2 ≥ 2000 ∧ scored_in_V2 ≥ 1000 ∧ ΔS_win ≥ 0.35·ln V` — the scored minimum, not the eligible minimum, guarantees fullness on streams with invalid-frame context resets.
+- **Token-order-shuffle control (estimator).** Defined iff `ΔS_win` is defined, over the same 1000-token scored window: permute the window tokens (Fisher–Yates: for `i = n−1 downto 1`, draw `u`, `j = ⌊u·(i+1)⌋`, swap positions `i,j`; stream `stream_seed(seed, 2, reset_count)`, fresh per invocation), score prequentially against a **fresh** predictor (zero state, §4.5 updates on every shuffled transition), giving `S_shuf`, `ΔS_shuf = ln V − S_shuf`. Logged at V2 exit (or recorded unavailable with the window) and in HQ-5 evaluation; acceptance sanity: `ΔS_shuf ≤ 0.05·ln V` (a working predictor/scoring path must collapse under shuffling).
+- **Admission rate `ρ̂`.** Mean of the admission ring (last `W_win=2000` eligible frames' `g` values, recorded in V2/V3 only; ring cleared at V2 entry, continuous across V2→V3). **Defined iff the ring is full** (2000 recorded admissions ⟺ ≥2000 eligible frames since V2 entry). Band `[0.5ρ*, 1.5ρ*]` per §4.8. On cap exits or in V3 before the ring fills, `ρ̂` is unavailable: `RHO_BAND` is then neither raised nor cleared by it (§7.3); once defined, the band check applies at V2-exit evaluation and on each eligible V3 frame.
 
 ### 7.3 Vision status mapping, overlay flags, and ready/reset handshake
 
-`VisionPhase ∈ {V0Seed, V1Emerge, V2Calibrate, V3Ready}` (persisted; internal). The host-visible `VisionStatus ∈ {NOT_READY, CALIBRATING, READY, DEGRADED, RESET}` is derived with precedence: `RESET` (unacknowledged reset) > `DEGRADED` (any overlay flag set) > phase status (V0/V1 → `NOT_READY`; V2 → `CALIBRATING`; V3 → `READY`). While status ≠ `READY` the host withholds tokens (feeds `ABSTAIN`); token events still carry their computed `token_id` and `abstain_reason` (§8.1) for logging/evaluation.
+`VisionPhase ∈ {V0Seed, V1Emerge, V2Calibrate, V3Ready}` (persisted; internal). The host-visible `VisionStatus ∈ {NOT_READY, CALIBRATING, READY, DEGRADED, RESET}` is derived with precedence: `RESET` (unacknowledged reset) > `DEGRADED` (withholding condition below) > phase status (V0/V1 → `NOT_READY`; V2 → `CALIBRATING`; V3 → `READY`). While status ≠ `READY` the host withholds tokens (feeds `ABSTAIN`); token events still carry their computed `token_id` and `abstain_reason` (§8.1) for logging/evaluation.
 
-**Overlay flags** (`overlay_flags: u16`, persisted; bit values normative):
+**Overlay flags** (`overlay_flags: u16`, persisted; bit values normative). Lifetime policy (decided): every flag has a reachable clear; `CAP_V0`/`CAP_V1` are phase-scoped (they exist only during the next phase and clear at that phase's exit **on either path**); `CAP_V2` is a non-withholding quality marker in V3; only the transient flags and in-phase `CAP_V0`/`CAP_V1` withhold.
 
-| Bit | Flag | Raised when | Cleared when |
-|---|---|---|---|
-| 1 | `STARVE_VALID` | a valid frame arrives with `τ_t − τ_last_valid > guard_ns` | next valid frame arrives with gap ≤ `guard_ns` (re-evaluated per valid frame) |
-| 2 | `STARVE_ELIGIBLE` | a valid-but-ineligible frame arrives with (`τ_last_eligible` unset ∨ `τ_t − τ_last_eligible > guard_ns`) | next eligible frame arrives |
-| 4 | `CAP_V0` | V0 exits with `1 ≤ K < V` (cap path) | V1 exits normally (criteria met; §7.2) |
-| 8 | `CAP_V1` | V1 exits by cap | V2 exits normally |
-| 16 | `CAP_V2` | V2 exits by cap | trailing-2000 `ρ̂` (full ring) enters `[0.5ρ*,1.5ρ*]` in V3 |
-| 32 | `RHO_BAND` | at V2 exit `ρ̂` is out of band | trailing-2000 `ρ̂` enters band (checked on each eligible V3 frame once the ring is full) |
+| Bit | Flag | Raised when | Cleared when | Withholds? |
+|---|---|---|---|---|
+| 1 | `STARVE_VALID` | valid frame with `τ_t − τ_last_valid(prev) > guard_ns` (compare-before-write) | next valid frame with gap ≤ `guard_ns` (re-evaluated per valid frame) | Yes (any phase) |
+| 2 | `STARVE_ELIGIBLE` | valid-ineligible frame (`BelowNormFloor`/`NOACTIVE`) with `τ_last_eligible` unset ∨ `τ_t − τ_last_eligible > guard_ns` | next eligible frame | Yes (any phase) |
+| 4 | `CAP_V0` | V0 exits by cap with `1 ≤ K < V` | at V1 exit (normal **or** cap) | Yes, during V1 only (its whole lifetime) |
+| 8 | `CAP_V1` | V1 exits by cap (eligible or valid) | at V2 exit (normal **or** cap) | Yes, during V2 only |
+| 16 | `CAP_V2` | V2 exits by cap (eligible or valid) | in V3 when `ρ̂` is defined and in band; may persist for the rest of the version as a marker | **No** — quality marker only; `READY` with this flag set is consumable |
+| 32 | `RHO_BAND` | when `ρ̂` is defined (V2-exit evaluation, or in V3 once the ring fills) and out of `[0.5ρ*,1.5ρ*]` | when `ρ̂` is defined and in band (checked per eligible frame) | Yes (any phase) |
 
-Flags persist across phase boundaries until their clear condition; `VISION_RESET` clears all (§5.4). Multiple flags may be set simultaneously; status is `DEGRADED` iff `overlay_flags ≠ 0` (and not `RESET`).
+Flags persist across phase boundaries only within their stated lifetimes; `VISION_RESET` clears all (§5.4). **Status rule:** `DEGRADED` iff not `RESET` and (`STARVE_VALID ∨ STARVE_ELIGIBLE ∨ RHO_BAND ∨ CAP_V0 ∨ CAP_V1`) — by construction `CAP_V0` is set only during V1 and `CAP_V1` only during V2, and `CAP_V2` never contributes. Hence every reachable cap path reaches a consumable `READY` in V3 (with the `CAP_V2` marker possibly set, reported in `overlay_flags`), and no flag can become permanently sticky: cap flags clear at the next phase exit, transient flags clear on their stream conditions, and `CAP_V2` is non-blocking.
 
 `VisionReadyEvent{status, phase, version, reset_count, codes_seeded, codes_active, overlay_flags, frame_id, timestamp_ns}` is emitted on **every** status, phase, or overlay-flags transition (including `READY`, each flag raise/clear, `RESET`, and reset acknowledgement). On `READY` with a reduced vocabulary (`codes_seeded < V`, §7.2 V0 cap path) the event reports the reduced counts; `N_O` is unchanged.
 
@@ -587,28 +638,51 @@ Checkpoint/resume preserves **all** vision state (§5.4 schema: phases, overlay 
 | `event_boundary` | `bool` | eligible ∧ `z_prev` existed ∧ `z_t ≠ z_prev` ∧ `consistent_t` |
 | `version` | `u64` | token-lifecycle version (§5.1) |
 
-**`abstain_reason` truth table (unique):**
-- `valid = false` ⟺ reason ∈ {`CorruptFrame`, `DimensionMismatch`, `NonFinitePixel`, `PixelOutOfRange`, `FrameGapExceeded`} (and then `token_id = V`).
-- `token_id = V` ⟺ reason ∈ {`BelowNormFloor`, `ResetHold`, `NotReady` (no-Active case only), `CorruptFrame`, `DimensionMismatch`, `NonFinitePixel`, `PixelOutOfRange`, `FrameGapExceeded`}.
-- reason = `NotReady` ∧ `token_id ≠ V` ⟺ eligible token computed in a pre-`READY` phase (V0/V1/V2); learning proceeded per the phase table; the host withholds consumption by status (§7.3).
-- reason = `None` ⟺ `token_id ≠ V` ∧ phase = V3 (`READY`).
+**Event semantics (single rule):** `abstain_reason` describes the **emitted token event**; host consumption is governed separately by `VisionStatus` (§7.3) and is never inferred from the reason alone. In particular an eligible token in phase V3 carries `reason = None` whether the current status is `READY` or `DEGRADED` (host withholds by status in the latter case).
+
+**`abstain_reason` truth table (unique; rows are exhaustive and disjoint):**
+
+| Case | `valid` | `token_id` | `abstain_reason` | `admitted_to_learning` |
+|---|---|---|---|---|
+| Invalid frame (any phase) | false | `V` | ∈ {`CorruptFrame`, `DimensionMismatch`, `NonFinitePixel`, `PixelOutOfRange`, `FrameGapExceeded`} | false |
+| ResetHold (valid frame, unacknowledged reset) | true | `V` | `ResetHold` | false |
+| `BelowNormFloor` | true | `V` | `BelowNormFloor` | false |
+| No `Active` code (valid, above floor) | true | `V` | `NotReady` | false |
+| Eligible, phase V0/V1/V2 | true | `z_t` | `NotReady` | per gate (phase table) |
+| Eligible, phase V3 (status `READY` **or** `DEGRADED`) | true | `z_t` | `None` | per bucket |
+| Eval-mode event (§8.4) | per row above with reported phase V3 | per row above | per row above (`None` for eligible) | **false always** (pass-local `frame_id`) |
+
+Equivalently: `valid = false` ⟺ reason ∈ invalid set; `token_id = V` ⟺ reason ∈ {`BelowNormFloor`, `ResetHold`, `NotReady`-noActive, invalid set}; reason `None` ⟺ eligible ∧ phase V3 (operational or eval).
 
 `AbstainReason ∈ {NotReady, ResetHold, BelowNormFloor, CorruptFrame, DimensionMismatch, NonFinitePixel, PixelOutOfRange, FrameGapExceeded}`. `VisionError ∈ {ConfigInvalid(String), PersistenceCorrupt, PersistenceVersionMismatch{expected_schema, found_schema}, StreamStateInvalid}` (schema-version mismatch vs state/config incompatibility distinguished in WP-13). `VisionResetEvent{version, reset_count, frame_id, timestamp_ns}` (§5.4) and `VisionReadyEvent{…}` (§7.3) are emitted through the sink, not as token events.
 
-### 8.2 Mapping to `active_inference` and `FactoredSpace`
+### 8.2 Mapping to `active_inference` and `FactoredSpace` (host-owned; vision crate is dependency-free)
 
-- Vision exposes observation cardinality `N_O = V+1 = 65` (`V` reserved for `ABSTAIN`).
-- Single-modality room: `o_t = event.token_id` satisfies `active_inference::model::Observation` (`usize`).
-- Multimodal room: `FactoredSpace::new(vec![V+1, N_intero, N_proprio, N_touch])` composes modalities without altering the vision encoder.
+- Vision exposes observation cardinality `N_O = V+1 = 65` (`V` reserved for `ABSTAIN`) as plain `usize` token ids. **The `vision-perception` crate has zero dependencies (std only) and never imports `active_inference`** in production code or tests.
+- The **host** (WP-16 contract, §8.3) maps `o_t = event.token_id` to `active_inference::model::Observation` (`pub type Observation = usize`, `types.rs:17`) and, for multimodal composition, constructs the factored space host-side, e.g. `FactoredSpace::new(vec![V+1, N_intero, N_proprio, N_touch])` (verified signature `pub fn new(cardinalities: Vec<usize>) -> ModelResult<Self>`, `factored.rs:26` in the `active_inference` crate), handling its `Result` in host code. This composition lives outside the vision crate and does not alter the vision encoder.
 - **Boundary guarantee:** Vision never writes `A`/`B`/`C`/`D`/`E` in `SparseGenerativeModel`, never invokes or alters the 13 frozen JSON teacher tools.
 
 ### 8.3 Host integration boundary (deferred delivery; contract defined)
 
 The conversion of `VisionTokenEvent` → `active_inference::Observation` and its injection into the `UnifiedAgent` passive-perception/`Learner` path is a **host/runtime responsibility** (deferred to a later host increment, WP-16 in `ENGINEERING.md`). This document defines the seam: a `VisionObservationSink` trait — **owned by VP-9 (`adapter.rs`, WP-10)** — with `fn emit(&mut self, event: &VisionTokenEvent)` and `fn on_reset(&mut self, event: &VisionResetEvent)` (default no-op `on_reset` permitted for sinks that never reset), plus the reset acknowledgement handshake of §5.4 (`acknowledge_reset(version)`). The orchestrator (WP-11) passes status/phase/version/overlay values to the adapter as plain arguments; the adapter does not import the orchestrator (no dependency cycle, WP-10/WP-11). Implementation of that seam does **not** modify the 13 tool schemas.
 
-### 8.4 Read-only evaluation mode (normative)
+### 8.4 Frozen-model evaluation mode (read-only; normative)
 
-Held-out scoring must never mutate trained state. The pipeline therefore provides an evaluation mode with these exact semantics: a **snapshot** is taken of the frozen-at-`READY` parameter set `{W, p, (μ_W,σ²_W), (μ_r,σ²_r), c_k/m_k/n_k/usage_k/state_k ∀k, τ, δ_h}` plus the Markov distribution tables `(w, ρ, N_i, W_i)` as **read-only** scoring tables. An evaluation pass over a frame sequence maintains only **ephemeral** caches (`z_prev`, `h_prev`, initialized empty at pass start) and runs pseudocode steps 1–7 (ingest/DCN/forward/assignment/statistics reads — with statistic *updates* suppressed, consistent with their V3 freeze) and emits events with `g_t = 0` for all frames; **no** Markov, gate, codebook, statistics, counter, or ring state is updated, and the trained pipeline state is bitwise unchanged by the pass (WP-12 asserts snapshot-hash equality before/after). Surprisals use the snapshot distribution (hence HQ-5's frozen-predictor estimator, §7.2.1). Because token assignment depends only on frozen parameters and the ephemeral `z_prev` sequence, an evaluation pass over a sequence previously presented operationally in V3 reproduces its `token_id` stream exactly (HQ-7 replay check, §9.5). Training streams are strictly train-split; held-out frames are presented **only** via evaluation mode.
+`FrozenModelEvaluation` (§7.1) scores frame sequences against trained state with **zero mutation**: persistent state is bitwise unchanged by a pass (WP-12 asserts snapshot-hash equality before/after). Mechanically it is a **lightweight mutable view**: a working copy derived from a snapshot temporarily replaces the model's working fields, the pass runs on the view, and the fields are restored byte-identically (restore-and-verify on an in-memory copy). A pass is a **replay** of a recorded sequence, not a continuation of the operational stream; no (informal, not normative) equivalence is claimed between replay outputs and any continuously-run model.
+
+**Snapshot object (normative).** A snapshot is a deep copy of the **entire persistent model state** (§6 per-field table; WP-13 schema): hyper-parameters, codebook/encoder, Markov predictor tables `(w, ρ, N_i, W_i)`, gate state `b`, `τ`, `c_t`, statistics `(μ_W,σ²_W)`, `(μ_r,σ²_r)`, counters/rings incl. fill counts, `overlay_flags`, `phase`, `τ_prev_arrived`, `τ_last_valid`, `τ_last_eligible` (with unset bits), `next_frame_id`, and ephemeral caches `h_prev`/`z_prev` with existence flags. Capture points (declared; either may be used): **(a) at READY** — immediately after the V2-exit frame's TAIL commits V3 and emits `VisionReadyEvent{READY}` (§7.3); **(b) at end of train** — after the operational run's last train-split frame (§9.2), in whatever phase it reached. Both captures have this shape; the operational model is never written by the pass.
+
+**Pass initialization (normative).** The view starts from the snapshot **copies**: codebook/encoder/predictor/`τ`/`b`/`c_t` frozen at snapshot values; ephemeral caches `h_prev`/`z_prev`, `τ_prev_arrived`, `τ_last_valid`, `τ_last_eligible` := snapshot copies (**non-empty passes carry the copies** — never empty-initialized; absent in snapshot ⟹ absent in pass); `reset_unacked := false` in the view (a pass has no host handshake). Pass-local fresh state: `frame_id`/`next_frame_id` := 0 (the snapshot's operational `next_frame_id` is provenance only, never used); phase counters, `v1_admitted`, `scored_in_V2`, ring fill counts := 0 (snapshot counters are not carried into pass decisions and are restored untouched); reported phase := V3 for `abstain_reason` regardless of snapshot phase (eligible ⟹ `reason = None`, §8.1 truth table — including when copied `overlay_flags` would make operational status `DEGRADED`; withholding is by status, never encoded in the reason); `λ` fixed at its snapshot value.
+
+**Per-frame algorithm (normative).** Both modes replay the **identical frames with identical timestamps** in stream order (strided batches of 64 change grouping only, never order; sequential within and across batches), differing only in the admission switch (item 3). Non-time-ordered replay input is undefined behavior.
+
+1. Run the §4.8 pseudocode on the view with snapshot hyper-parameters and the full §5.3 freeze (reported Φ = V3): VP-1 validation, forward, assignment, Montrer/residual reads exactly as operationally; statistic updates (steps 4, 7) suppressed as in V3; no spawning (step 5b is V0-only); no phase transitions (TAIL performs pass-local overlay bookkeeping only; the pass emits token events only — no `VisionReadyEvent`/`VisionResetEvent`).
+2. **Ephemeral machine runs (never cancelled):** step-10 cache update (`h_prev ← h_t`, `z_prev ← z_t`, eligible frames only) and step-8 `c_t`/`φ_t` computation execute pass-locally from the snapshot copies, exactly as operationally. Suppressed (V3 freeze): step-9 learning (codebook/encoder/predictor updates), dual-ascent `τ` update, bucket refill/consume. Counters/rings (step 11) update pass-locally; `scored` (step-6 predicate, Φ = V2) is false throughout (reported V3). `admitted_to_learning = false` in every pass event (§8.1).
+3. **Admission switch:** (a) *bucket mode* — pass-local admission ⟺ `φ_t ≥ τ_snap ∧ b_snap ≥ 1`, with `τ`/`b` read-only (no refill, no consume); (b) *bypass mode* — admission unconditional on eligible frames (`g_t = 1`, as in operational bypass; `φ_t` still computed and emitted). The pass-local decision is recorded as `FrameOutcome.admitted`; it never mutates the model.
+4. STARVE bookkeeping (§4.8 steps 2/5, §7.3) runs pass-locally from the snapshot copies of `τ_last_valid`/`τ_last_eligible`; `τ_prev_arrived` for frame *k* is frame *k−1*'s replayed `τ_t` (snapshot copy before the first). Gap/monotonicity comparisons always use replayed-stream timestamps, never operational ones.
+5. `FrameOutcome::from_snapshot` is defined as this algorithm: fresh pass-local `FrameOutcome` store + fresh counters (above), snapshot-frozen parameters, per-frame records (`valid`, `token_id`, `abstain_reason`, `admitted`, `eligible`, `D_e`, `code_distance`, `surprisal`, `score`, `ρ̂`, `g_t`, timestamp). Observation rings start empty unless §9.3 states otherwise. Restore-and-verify after each batch and at pass end (checksum, §6/WP-13).
+
+**Use:** capture (a) + replay of the post-`READY` operational sequence reproduces its `token_id` stream exactly (HQ-7, §9.5; Proposition 2 made executable — the cache copies are the reason). Capture (b) is the held-out scoring snapshot for HQ-1…HQ-6. Training uses train-split frames only; held-out frames are presented **only** via this mode.
 
 ---
 
@@ -620,7 +694,7 @@ Held-out scoring must never mutate trained state. The pipeline therefore provide
 |---|---|---|
 | Lemma 1 affine invariance | **Proven** | §4.2 proof |
 | Lemma 2(i)(ii) bounded/well-defined output | **Proven** | §4.3 proof |
-| Lemma 2(iii-a) static decay **under (StaticFrozenStats): constant `W`, identical valid frames, statistics updated every frame** | **Proven (conditional)** | §4.3 proof; executed by StaticDecay control (§9.3); explicitly **not** asserted under frozen V2/V3 stats |
+| Lemma 2(iii-a) static decay **under (StaticUpdatingStats): constant `W`, identical valid frames, statistics updated every frame** | **Proven (conditional)** | §4.3 proof; executed by StaticDecay control (§9.3); explicitly **not** asserted under frozen V2/V3 stats |
 | Lemma 2(iii-b) static-scene eventual constancy under V1 learning | **Empirical hypothesis** | StaticLearning control (§9.3) |
 | Lemma 2′ `W` boundedness by projection | **Proven** | §4.3 (projection; `W_0` init in ball) |
 | Lemma 4 bounded canonical features (domain `[0,1]` enforced by VP-1 range validation) | **Proven** | §4.3 proof + §4.7 precedence |
@@ -662,7 +736,7 @@ B/C initial state (scene-stream draws 3…, in order B then C): `cx = 10 + 44u`,
 **Arms and transforms (exact).** Transform stream per arm: `stream_seed(fixture_seed, 17, arm_id)`, arm ids: base=0 (no per-frame draws), jitter=1, nuisance=2, burst=3. Scene stream (domain 16) is shared: identical scene init across arms.
 - *Jitter (HQ-1 arm):* per frame draw `Δx = ⌊u·3⌋−1`, `Δy = ⌊u·3⌋−1` (in that order); translate base bytes by `(Δx,Δy)` with zero fill. (Generator motion ≤2 px/frame is already in the base frames.)
 - *Nuisance (HQ-2 arm):* per frame draws `g = 0.75 + 0.5u`, `b = −0.1 + 0.2u` (per frame, all channels), then per-pixel-channel Gaussian noise `σ=0.03` via Box–Muller over the flattened (pixel, channel) sequence in row-major/channel order (pairs from consecutive uniforms: `z0 = sqrt(−2·ln(1−u1))·cos(2πu2)`, `z1 = sqrt(−2·ln(1−u1))·sin(2πu2)`; an odd tail value generates a pair and discards the second). Pipeline: `x' = clamp(byte/255 · g + b, 0, 1)`, add `σ·z`, clamp `[0,1]`, emit byte `⌊x·255 + 0.5⌋`.
-- *Burst (control (g)):* frames with `(t mod 3000) ∈ [1000,1200)` get `σ=0.5` Box–Muller noise added to `byte/255` (draws consumed only on burst frames, in frame order), clamped and re-quantized as above; other frames are base bytes.
+- *Burst (control (g) only; §9.3(g)):* applied to the 3000-frame **control segment** at segment-relative positions `p ∈ [1000,1200)`: `σ=0.5` Box–Muller noise added to `byte/255` (Gaussian draws consumed from the arm-3 transform stream `stream_seed(fixture_seed, 17, 3)` in segment order, only on burst positions), clamped and re-quantized as above; other segment positions are base bytes.
 - *Static arms:* §9.3 (no transform draws).
 **Determinism scope:** scene init, jitter, timing, and labels use only exact integer/`f64` arithmetic; object A's path and Box–Muller noise use `sin/cos/ln` — byte-identical per seed for a fixed binary/platform (CI `ubuntu-latest`); recorded hashes are per-platform test vectors (last-ulp libm differences across platforms may flip boundary pixels; WP-14's determinism test is within-platform).
 
@@ -677,7 +751,7 @@ B/C initial state (scene-stream draws 3…, in order B then C): `cx = 10 + 44u`,
   (d) **(Z,Y) pairing shuffle (HQ-3 null):** 200 permutations of the held-out `Y` sequence (Fisher–Yates per §7.2.1; **one** `domain=2` stream seeded `stream_seed(seed, 2, reset_count)`, shuffles consumed sequentially); null threshold = 190th smallest of the 200 null Î values (95th percentile order statistic).
   (e) **Nuisance arm:** HQ-2 (§9.2).
   (f) **Jitter arm:** HQ-1 (§9.2). (The static arms (a),(b) are *controls*, not HQ-1's scene.)
-  (g) **Noise-burst arm (Theorem 1 regime):** pipeline driven to `READY` on the train split, then burst-arm frames (3000) presented operationally in V3; assert admissions over the burst segment ≤ `B_cap + ρ*·E_burst`. (In V0/V1 bypass the same stream admits every eligible frame by design; the control is defined post-`READY` only.)
+  (g) **Noise-burst arm (Theorem 1 regime; train-only control segment):** the operational model is driven to `READY` on the train split and the capture-(b) snapshot taken (§8.4); the control then continues **operationally** in V3 (Markov learning active — control-only mutation after snapshotting) on a **3000-frame train-only segment**: the last 3000 train frames (fixture `t ∈ [9600, 12600)`) re-presented with **segment-local monotonic timestamps** `τ_p = p·50 ms` (`p` = segment position) — no fixture timestamp is ever replayed backward into the live model and no held-out frame is presented operationally. Burst transform (§9.2) applies at segment positions `[1000,1200)`. Let `E_seg`/`A_seg` be eligible/admitted counts over the whole segment, `E_burst`/`A_burst` over positions `[1000,1200)`, `E_pre` over `[0,1000)`. **Assertions (Theorem 1, V3 bucket regime):** `A_seg ≤ B_cap + ρ*·E_seg` and `A_burst ≤ B_cap + ρ*·(E_pre + E_burst)`; burst-window admission rate `A_burst/max(E_burst,1)` reported. (In V0/V1 bypass the same stream admits every eligible frame by design; the control is defined post-`READY` only.)
 - **MI estimator (HQ-3, exact):** over held-out pairs `(Z_t, Y_t)` with `Z_t` eligible (eval-mode tokens, §8.4), counts `n_{zy}`, `n = Σ n_{zy}`, `p̂_{zy} = n_{zy}/n`, marginals `p̂_z, p̂_y`. James–Stein-type shrinkage toward independence with moment intensity `λ̂ = min(1, [Σ_{zy} p̂_{zy}(1−p̂_{zy})/n] / Σ_{zy} (p̂_{zy} − p̂_z p̂_y)²)` (if the denominator is 0, `λ̂ = 1`); shrunk joint `p̃_{zy} = (1−λ̂)·p̂_{zy} + λ̂·p̂_z·p̂_y`; marginals `q_z, q_y` from `p̃`. `Î = Σ_{zy} p̃_{zy} · ln(p̃_{zy}/(q_z q_y))` (natural log; terms with `p̃_{zy}=0` contribute 0); `Ĥ(Y_t) = −Σ_y q_y ln q_y`. **Decision rule:** `Î ≥ 0.60·Ĥ(Y_t)` and `Î` above the control-(d) null threshold, on ≥ 4/5 seeds.
 - **HQ-4 estimators:** `U` per §7.2.1 at `READY` (operational run); entropy = plug-in `Ĥ(Z) = −Σ_k (n_k/n) ln(n_k/n)` over held-out eligible eval tokens (`n_k` = eval-pass assignment counts), normalized by `ln K_seeded` (undefined/failing if `K_seeded < 2`); both conditions on ≥ 4/5 seeds.
 
@@ -685,7 +759,7 @@ B/C initial state (scene-stream draws 3…, in order B then C): `cx = 10 + 44u`,
 
 - **Primary (enforced):** deterministic **operation-count** budget per frame = sum of the per-component operation counts of §6 (≈ `8·10^4` for v0 sizes); target `≤ 2.5·10^5` FLOP-equivalents. Hardware-independent, CI-enforced by a counting harness over a fixed 2000-frame fixture segment.
 - **Secondary (reported, not gated):** wall-clock p99 over `≥ 2000` frames after a 50-frame warm-up on the CI runner class (`ubuntu-latest`), covering VP-1…VP-9 excluding I/O.
-- **Memory:** incremental **resident data-structure footprint** = sum of the §6 space column (≈ 1.05 MB for v0; budget `≤ 4 MB`), measured as the sum of allocated component buffers; whole-process RSS (Rust runtime baseline) is explicitly excluded from the budget and not gated.
+- **Memory:** incremental **resident data-structure footprint** = sum of the §6 space column (946,598 B ≈ 0.95 MB for v0; budget `≤ 4 MB`), measured as the sum of allocated component buffers; whole-process RSS (Rust runtime baseline) is explicitly excluded from the budget and not gated.
 
 ### 9.5 HQ-7 semantic-identity test
 
@@ -705,6 +779,22 @@ All deterministic per seed.
 ## 10. Upgrade Path and Non-Claims
 
 **Explicit non-claims for v0:** no object labels, no view/translation invariance, no motion or depth reasoning, no object-centric/slot representations. The v0 layer is a low-level visual tokenizer. A further accepted limitation (R-10): the post-`READY` representation is frozen, so slow environmental drift cannot be tracked within a version; adaptation requires an explicit `VISION_RESET` and re-run of V0–V2.
+
+**Trigger-gated upgrade (Vision v1+):** if HQ-3 fails on a majority of seeds (`I(Z_t;Y_t) < 0.60·H(Y_t)`) after V2, or behavioural probes show missing spatial discrimination, upgrade the encoder (VP-4) to a **linear-time local/hierarchical predictive-coding** or **streaming local-convolution** architecture (both `O(P)` per frame, no attention). The token interface (`VisionTokenEvent`, `N_O`, lifecycle) is unchanged, so the upgrade is localized to VP-4 and does not alter downstream contracts.
+
+---
+
+## 11. References
+
+1. Da Costa, L., Parr, T., Sajid, N., Veselic, S., Neacsu, V., & Friston, K. (2020). Active inference on discrete state-spaces: A synthesis. *Journal of Mathematical Psychology*, 99, 102447.
+2. Van den Oord, A., Vinyals, O., & Kavukcuoglu, K. (2017). Neural discrete representation learning (VQ-VAE). *NeurIPS*, 30.
+3. Welford, B. P. (1962). Note on a method for calculating corrected sums of squares and products. *Technometrics*, 4(3), 419–420.
+4. West, D. H. D. (1979). Updating mean and variance estimates: An improved method. *Communications of the ACM*, 22(9), 532–535.
+5. Carandini, M., & Heeger, D. J. (2012). Normalization as a canonical neural computation. *Nature Reviews Neuroscience*, 13(1), 51–62.
+6. `active_inference/src/model/types.rs`, `active_inference/src/model/factored.rs` — `Observation`/`FactoredSpace` APIs (`nexuss0781/Soul`, `2ab2b2a`).
+7. `ROADMAP.md`, `Curriculum.md`, `SPECS/UNIFIED_DESIGN.md`, `SPECS/INTERCONNECTION.md` — scope, honesty contract, runtime boundaries.
+8. `src/unified/tool-catalog.json` — frozen 13-tool surface (unchanged).
+motion or depth reasoning, no object-centric/slot representations. The v0 layer is a low-level visual tokenizer. A further accepted limitation (R-10): the post-`READY` representation is frozen, so slow environmental drift cannot be tracked within a version; adaptation requires an explicit `VISION_RESET` and re-run of V0–V2.
 
 **Trigger-gated upgrade (Vision v1+):** if HQ-3 fails on a majority of seeds (`I(Z_t;Y_t) < 0.60·H(Y_t)`) after V2, or behavioural probes show missing spatial discrimination, upgrade the encoder (VP-4) to a **linear-time local/hierarchical predictive-coding** or **streaming local-convolution** architecture (both `O(P)` per frame, no attention). The token interface (`VisionTokenEvent`, `N_O`, lifecycle) is unchanged, so the upgrade is localized to VP-4 and does not alter downstream contracts.
 
