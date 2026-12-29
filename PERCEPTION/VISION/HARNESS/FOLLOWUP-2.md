@@ -73,7 +73,7 @@ Line numbers below refer to commit `2bed739`; relocate after edits.
 
 ---
 
-## Blocking findings to close (F1–F9)
+## Blocking findings to close (F1–F8)
 
 Every F item is blocking. “Resolved” means the document contains a precise, consistent,
 implementable rule or proof, and the matching engineering WP/tests/CI gates are updated.
@@ -330,10 +330,10 @@ WP-03/WP-04/WP-13/WP-15; footprint still within budgets or budget revised honest
   define whether job goes in `ci.yml` or another workflow and ensure exact commands
   (including package/manifest path if workspace membership differs).
 - Update WP-13 state schema/complexity for new lifecycle/initialization state; ensure
-  every new rule from F1–F5 has an owning WP, test, CI gate, and traceability entry.
+  every new rule from F1–F8 has an owning WP, test, CI gate, and traceability entry.
 
 **Required resolution:** Make dependency edges match every WP’s actual imports/composition;
-update wave table and critical path; complete every WP contract affected by F1–F5; ensure
+update wave table and critical path; complete every WP contract affected by F1–F8; ensure
 bidirectional traceability matrix has no missing requirements; fix wording/facts above.
 
 **Acceptance:** Dependency graph passes topological check with no missing direct edges;
@@ -351,10 +351,10 @@ every `PAPER.md` requirement maps to a WP/test/CI gate; no orphan WP/requirement
   dynamic behavior empirical/hypothesis.
 - `I_t = 1/(N_{z_{t−1}}+1)` in §4.6 uses `N_i` without defining it (Markov state uses
   `W_i`, `ρ_i`; define admitted-count or probability-mass semantics explicitly).
-- Any new/revised proof must state all assumptions and remain valid after F1–F6; update
+- Any new/revised proof must state all assumptions and remain valid after F1–F8; update
   the proof-vs-empirical matrix in §9.1 and the ENGINEERING acceptance list. Do not
   label a conditional statement “proven” without its condition.
-- Check all defaults added for F1–F5 are in the symbol/default table with domains and
+- Check all defaults added for F1–F8 are in the symbol/default table with domains and
   validation invariants in WP-01.
 
 **Acceptance:** Proof audit finds no unstated assumptions in “proven” items; every symbol
@@ -366,7 +366,7 @@ used is defined; empirical/hypothesis items have metric + acceptance test.
 
 1. All new symbols/defaults/equations/phases/lifecycle fields appear in both documents
    and in WP-01/WP-11/WP-13 contracts; no stale values remain.
-2. Update `ENGINEERING.md` risks R-1..R-8 (and add any new risk from F1–F5), milestones
+2. Update `ENGINEERING.md` risks R-1..R-8 (and add any new risk from F1–F8), milestones
    M1–M5, traceability matrix, and delivery checklist to reflect every change.
 3. Keep all previous findings B1–B7, E1–E5, Q1–Q5 closed; do not regress them.
 4. Re-verify frozen 13-tool list matches `TOOL_NAMES`; no raw factor writes; docs-only
