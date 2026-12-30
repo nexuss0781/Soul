@@ -12,7 +12,7 @@ memory-systems = { path = "memory/facade" }
 text-perception = { path = "Perception/Text" }
 
 [workspace]
-members = ["Perception/Text"]
+members = ["Perception/Text", "PERCEPTION/VISION"]
 resolver = "2"
 exclude = ["Emotion", "active_inference", "memory"]
 
