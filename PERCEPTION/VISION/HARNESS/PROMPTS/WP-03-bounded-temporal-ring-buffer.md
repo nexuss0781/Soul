@@ -76,3 +76,38 @@ Completion: WP id; `git status --short`; test command + counts; gate checklist t
 ## 9. Hard prohibitions
 
 No Python. No external crates. No `unsafe`. No edits outside `src/ring.rs`. No validation logic (that's WP-02). No unbounded growth. No network.
+
+## 10. Local verification & GitHub CI evidence gate (mandatory — completes §6)
+
+Your §6 checklist is necessary but not sufficient. Sign-off evidence = **locally green on the pinned temporary toolchain, then GitHub CI green on your pushed commit**. Local-only green does not complete your gate.
+
+**1. Temporary toolchain (create once under `/tmp/rust-toolchain`, reuse):** verify with rustc/cargo **1.99.0**, rustfmt **1.10.0**, Clippy **0.1.99**:
+
+```bash
+export RUSTUP_HOME=/tmp/rust-toolchain/rustup
+export CARGO_HOME=/tmp/rust-toolchain/cargo
+export PATH="/tmp/rust-toolchain/cargo/bin:$PATH"
+if ! cargo +1.99.0 --version >/dev/null 2>&1; then
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none
+  rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
+fi
+cargo +1.99.0 --version && rustc +1.99.0 --version && rustfmt +1.99.0 --version && cargo +1.99.0 clippy --version
+```
+
+If any printed version differs from the pinned set (cargo/rustc 1.99.0, rustfmt 1.10.0, Clippy 0.1.99), STOP and file a BLOCKED report (§8) — do not substitute another toolchain, and do not use a system/default toolchain for gate evidence.
+
+**2. Local gate (all must pass; run from repo root):**
+
+```bash
+cargo +1.99.0 test --offline --test meta_cognition_c9_effort -- --nocapture
+cargo +1.99.0 test --manifest-path PERCEPTION/VISION/Cargo.toml
+cargo +1.99.0 test --release --manifest-path PERCEPTION/VISION/Cargo.toml
+cargo +1.99.0 clippy --manifest-path PERCEPTION/VISION/Cargo.toml --all-targets -- -D warnings
+cargo +1.99.0 fmt --manifest-path PERCEPTION/VISION/Cargo.toml --check
+```
+
+The first command is the repo-root `soul-model` regression sentinel — you own no `soul-model` files; a failure there is a BLOCKED report with the output attached, never a fix outside your owned files.
+
+**3. GitHub CI gate (only after local green):** push your branch; open a PR against `main` if none exists for it (reuse your wave's PR if the lead opened one). Watch the checks: `gh pr checks <PR-number> --watch`. On any failure: read the CI log, fix **only within your owned files**, commit, push, re-watch — iterate until every check on the PR is green. Do not merge your own PR unless the lead explicitly instructs it.
+
+**4. Evidence rule:** your §8 completion report must include (a) the local results on the pinned `/tmp/rust-toolchain` toolchain and (b) the PR URL + final CI status (all checks green, with run URL). Until WP-15 lands the `vision-perception` CI job, "CI green" means every check that exists on your PR is green and no pre-existing check regressed; after WP-15, the `vision-perception` job must be green too. No CI evidence ⇒ no SIGN OFF: CONFORMANT.
