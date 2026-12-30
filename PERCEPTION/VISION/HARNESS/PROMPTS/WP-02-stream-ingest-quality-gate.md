@@ -77,6 +77,8 @@ Completion: WP id; `git status --short` output; test command + counts; gate chec
 
 No Python. No external crates. No `unsafe`. No edits outside `src/ingest.rs`. No panics on malformed input (return reasons; checked arithmetic for lengths). No network.
 
+**Network-scope clarification (lead amendment):** the §9 prohibition above bans network use in code, tests, and shipped artifacts. The sole permitted network operations are the TOOLCHAIN.md bootstrap (§10.1) and git push / `gh` PR-check operations (§10.3). All other network use remains prohibited.
+
 ## 10. Local verification & GitHub CI evidence gate (mandatory — completes §6)
 
 Your §6 checklist is necessary but not sufficient. Sign-off evidence = **locally green on the pinned temporary toolchain, then GitHub CI green on your pushed commit**. Local-only green does not complete your gate.

@@ -86,6 +86,8 @@ Completion: WP id; `git status --short` + `git diff --stat`; §5 command outputs
 
 No Python in committed artifacts (a local YAML-parse one-liner for validation is tooling, not project code — keep it out of the repo). No edits outside the two owned files. No new dependencies in any manifest. No changes to existing CI jobs. No `soul-model → vision-perception` edge. Frozen tool catalog untouchable. No network beyond the CI actions already used in this file's conventions (adding the upload-artifact action itself is the labelled, approved exception).
 
+**Network-scope clarification (lead amendment):** the §9 prohibition above bans network use in code, tests, and shipped artifacts. The sole permitted network operations are the TOOLCHAIN.md bootstrap (§10.1) and git push / `gh` PR-check operations (§10.3). All other network use remains prohibited.
+
 ## 10. Local verification & GitHub CI evidence gate (mandatory — completes §6)
 
 Your §6 checklist is necessary but not sufficient. Sign-off evidence = **locally green on the pinned temporary toolchain, then GitHub CI green on your pushed commit**. Local-only green does not complete your gate.
