@@ -82,6 +82,8 @@ Completion report (in your final message to the lead): WP id; files created/edit
 
 No Python. No external crates. No `unsafe`. No edits outside your owned files. No edits to root `Cargo.toml`, `.github/`, `src/unified/`, or any SPEC/HARNESS doc. No stubbing of your own deliverables (stubs are only for *other* WPs' modules, §1). No network calls.
 
+**Network-scope clarification (lead amendment):** the §9 prohibition above bans network use in code, tests, and shipped artifacts. The sole permitted network operations are the TOOLCHAIN.md bootstrap (§10.1) and git push / `gh` PR-check operations (§10.3). All other network use remains prohibited.
+
 ## 10. Local verification & GitHub CI evidence gate (mandatory — completes §6)
 
 Your §6 checklist is necessary but not sufficient. Sign-off evidence = **locally green on the pinned temporary toolchain, then GitHub CI green on your pushed commit**. Local-only green does not complete your gate.

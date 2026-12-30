@@ -70,6 +70,8 @@ Completion: WP id; `git status --short`; test command + counts; §8.3 trait quot
 
 No Python. No external crates. No `unsafe`. No edits outside `src/adapter.rs`. Never import `active_inference`, `soul-model`, or `pipeline`. Never write `A/B/C/D/E`. No state, no I/O, no network in this module.
 
+**Network-scope clarification (lead amendment):** the §9 prohibition above bans network use in code, tests, and shipped artifacts. The sole permitted network operations are the TOOLCHAIN.md bootstrap (§10.1) and git push / `gh` PR-check operations (§10.3). All other network use remains prohibited.
+
 ## 10. Local verification & GitHub CI evidence gate (mandatory — completes §6)
 
 Your §6 checklist is necessary but not sufficient. Sign-off evidence = **locally green on the pinned temporary toolchain, then GitHub CI green on your pushed commit**. Local-only green does not complete your gate.

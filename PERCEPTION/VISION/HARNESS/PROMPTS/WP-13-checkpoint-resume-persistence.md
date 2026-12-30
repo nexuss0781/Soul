@@ -94,6 +94,8 @@ Completion: WP id; `git status --short` (micro-amendments called out first if us
 
 No Python. No external crates (no serde/bincode — hand-rolled BE only). No `unsafe`. No edits beyond `src/persistence.rs` + the one flagged micro-amendment. Never mutate on failed validation. No panic on malformed input. No network.
 
+**Network-scope clarification (lead amendment):** the §9 prohibition above bans network use in code, tests, and shipped artifacts. The sole permitted network operations are the TOOLCHAIN.md bootstrap (§10.1) and git push / `gh` PR-check operations (§10.3). All other network use remains prohibited.
+
 ## 10. Local verification & GitHub CI evidence gate (mandatory — completes §6)
 
 Your §6 checklist is necessary but not sufficient. Sign-off evidence = **locally green on the pinned temporary toolchain, then GitHub CI green on your pushed commit**. Local-only green does not complete your gate.
