@@ -629,9 +629,36 @@ mod tests {
     fn immutable_group_ignores_mutable_fields_and_detects_every_dimension() {
         let base = VisionConfig::default();
         let mut mutable = base.clone();
-        mutable.η_W = 0.006;
         mutable.seed = 99;
+        mutable.ε0 = 0.0002;
+        mutable.β_w = 0.998;
+        mutable.λ_w = 0.0002;
+        mutable.norm_floor = 0.002;
+        mutable.W_max = 11.0;
+        mutable.η_p = 0.02;
+        mutable.η_W = 0.006;
+        mutable.γ = 0.98;
+        mutable.n_dead = 0.002;
+        mutable.N_warm = 101;
+        mutable.δ_h = 0.06;
+        mutable.α0 = 0.2;
+        mutable.λ = 0.998;
+        mutable.B_cap = 201.0;
+        mutable.rho_star = 0.3;
+        mutable.η_τ = 0.02;
+        mutable.τ_min = 0.06;
+        mutable.τ_max = 0.94;
+        mutable.β_c = 0.96;
+        mutable.κ = 0.6;
+        mutable.w_s = 0.4;
+        mutable.w_r = 0.2;
+        mutable.w_I = 0.2;
+        mutable.w_c = 0.2;
+        mutable.Δt_max_ns = 500_000_001;
+        mutable.guard_ns = 60_000_000_001;
+        mutable.cap_mult = 5;
         assert!(base.same_immutable_group(&mutable));
+        mutable.validate().unwrap();
 
         let variants = [
             changed(|config| config.H = 32),
