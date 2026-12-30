@@ -103,3 +103,23 @@ jobs:
           cargo fmt --package text-perception -- --check
           cargo clippy --package text-perception --all-targets -- -D warnings
           cargo test --package text-perception
+
+  vision-perception:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.89.0
+        with:
+          components: rustfmt, clippy
+      - name: Check vision-perception (fmt, clippy, test)
+        run: |
+          set -o pipefail
+          cargo fmt --package vision-perception -- --check
+          cargo clippy --package vision-perception --all-targets -- -D warnings
+          cargo test --package vision-perception
+          cargo test --release --package vision-perception --tests 2>&1 | tee vision-perception-results.txt
+      # new-for-this-job: release test (verify-job precedent); artifact upload is new to this repo
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vision-perception-evidence
+          path: vision-perception-results.txt
