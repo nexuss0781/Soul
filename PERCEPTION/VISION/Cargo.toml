@@ -1,0 +1,23 @@
+[package]
+name = "vision-perception"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Deterministic, bounded low-level visual-token perception contracts"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+
+[features]
+fixtures = []
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[[bench]]
+name = "opcount"
+harness = false
